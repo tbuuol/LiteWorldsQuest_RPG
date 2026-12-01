@@ -75,22 +75,23 @@ export function createAudio() {
   let lastFlash = 0;
   return {
     get on() { return !!ctx && !muted; },
-    /** weather (weather.js), gust: the wind's strength where the player is, covered: under a roof or a crown,
-     *  flash: the lightning now (0..1) */
+    /** weather (weather.js), gust: the wind's strength where the player is, covered: how sheltered (0 in the open,
+     *  0.35 under a roof or a crown, 0.6 in a house with its door open, 1 in a shut house), flash: lightning (0..1) */
     update(weather, gust, covered, flash) {
+      const c = Math.max(0, Math.min(1, Number(covered) || 0)), mix = (a, b) => a + (b - a) * c;
       if (!ctx || !nodes) return;
       const t = ctx.currentTime, n = nodes, set = (p, v) => p.setTargetAtTime(v, t, 0.25);
       const r = weather.snow ? 0 : weather.rain;
       const drizzle = weather.drizzle && !weather.snow;
       // rain
       const loud = r <= 0 ? 0 : drizzle ? 0.06 : 0.1 + 0.32 * r;
-      set(n.rainG.gain, loud * (covered ? 0.45 : 1));
-      set(n.rainLP.frequency, covered ? 900 : drizzle ? 4000 : 5000 + 3000 * r);
-      set(n.patG.gain, r <= 0 ? 0 : (covered ? 0.32 : 0.1) * (0.4 + r));   // drumming on the roof
-      set(n.patBP.frequency, covered ? 380 : 1400);
+      set(n.rainG.gain, loud * mix(1, 0.3));
+      set(n.rainLP.frequency, mix(drizzle ? 4000 : 5000 + 3000 * r, 650));
+      set(n.patG.gain, r <= 0 ? 0 : mix(0.1, 0.3) * (0.4 + r) * (c > 0.9 ? 0.75 : 1));   // drumming on the roof
+      set(n.patBP.frequency, mix(1400, 340));
       // wind (a little of it always; snow muffles the land)
       const w = Math.max(0, gust);
-      set(n.windG.gain, Math.min(0.9, 0.03 + 0.35 * w * w) * (covered ? 0.7 : 1));
+      set(n.windG.gain, Math.min(0.9, 0.03 + 0.35 * w * w) * mix(1, 0.45));
       set(n.windLP.frequency, 220 + 700 * Math.min(1.6, w));
       set(n.whG.gain, Math.max(0, w - 1.0) * 0.05);
       set(n.whBP.frequency, 700 + 500 * Math.min(1, w - 0.8));

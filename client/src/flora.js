@@ -144,7 +144,7 @@ function impostorTexture(renderer, v, bare = false) {
 // the impostors were drawn once in daylight: they are tinted by the light there is now (dusk, moonlight)
 const impostorTint = { value: new THREE.Color(1, 1, 1) };
 function impostorMaterial(tex, bareTex, deciduous) {
-  return new THREE.ShaderMaterial({
+  return new THREE.ShaderMaterial({ name: 'flora:147',
     uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), map: { value: tex }, mapBare: { value: bareTex }, uTint: impostorTint,
                 uDecid: { value: deciduous ? 1 : 0 }, ...seasonU, ...wind.uniforms },
     fog: true, side: THREE.DoubleSide,

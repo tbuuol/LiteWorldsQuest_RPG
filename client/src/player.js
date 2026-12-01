@@ -27,7 +27,7 @@ export function createPlayer(camera, dom, ground, net) {
   // touch: left half moves, right half looks
   dom.addEventListener('touchstart', e => {
     for (const t of e.changedTouches) {
-      if (t.clientX < innerWidth / 2 && !touch.move) touch.move = { id: t.identifier, x: t.clientX, y: t.clientY };
+      if (t.clientX < document.documentElement.clientWidth / 2 && !touch.move) touch.move = { id: t.identifier, x: t.clientX, y: t.clientY };
       else if (!touch.look) touch.look = { id: t.identifier, x: t.clientX, y: t.clientY };
     }
   }, { passive: true });

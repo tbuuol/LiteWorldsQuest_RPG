@@ -10,11 +10,12 @@ export const LEVELS = [
 ];
 const LOW = 28, HIGH = 50, DOWN_AFTER = 2500, UP_AFTER = 9000;
 
-export function createQuality(apply, start = 2) {
+// max: the highest level the governor climbs to by itself (touch devices: 1, no shadows)
+export function createQuality(apply, start = 2, max = LEVELS.length - 1) {
   const history = [];   // [time, from, to, fps]: why the level changed (dev)
   let started = false, level = start, fixed = null, frames = 0, since = performance.now(), fps = 60;
   // the first seconds (shaders compiling, the world loading in) say nothing about the device
-  let lowFor = 0, highFor = 0, ceiling = LEVELS.length - 1, lastChange = performance.now() + 4000;
+  let lowFor = 0, highFor = 0, ceiling = max, lastChange = performance.now() + 4000;
   apply(LEVELS[level], level);
   function set(l, now) {
     l = Math.max(0, Math.min(LEVELS.length - 1, l));
@@ -43,7 +44,7 @@ export function createQuality(apply, start = 2) {
       if (lowFor >= DOWN_AFTER && level > 0) {
         ceiling = level - 1;   // the level that was too much is only tried again after a long good stretch
         set(level - 1, now);
-      } else if (highFor >= UP_AFTER && level < LEVELS.length - 1) {
+      } else if (highFor >= UP_AFTER && level < max) {
         if (level + 1 <= ceiling || highFor >= UP_AFTER * 4) { ceiling = Math.max(ceiling, level + 1); set(level + 1, now); }
       }
     },

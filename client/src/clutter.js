@@ -15,6 +15,8 @@ const CELL = 64;
 // how far each kind is drawn at quality scale 1, and how many of a variant at most
 const REACH = { stone: 55, boulder: 260, fern: 34, bush: 70, log: 60, cliff: 240 };
 const CAP = { stone: 3000, boulder: 1500, fern: 6000, bush: 1500, log: 400, cliff: 1400 };
+// how far each kind spreads over the ground (metres at scale 1): it sits at the lowest ground under that
+const SPREAD = { stone: 0.3, boulder: 0.7, fern: 0.45, bush: 0.8 };
 
 function hash3(x, y, z, s) { const v = Math.sin(x * 127.1 + y * 311.7 + z * 74.7 + s * 19.3) * 43758.5453; return v - Math.floor(v); }
 function vnoise(x, y, z, s) {
@@ -167,18 +169,35 @@ export async function loadClutter(contentBase, ground, scene, say = () => {}) {
     const vs = variants[kind]; if (!vs || !vs.length) continue;
     const key = Math.floor((x - x0) / CELL) + ',' + Math.floor((z - z0) / CELL);
     if (!cells.has(key)) cells.set(key, []);
-    const y = ground.height(x, z) - (kind === 'cliff' ? s * 0.45 : kind === 'boulder' ? s * 0.18 : kind === 'stone' ? s * 0.1 : 0.02);
-    cells.get(key).push({ x, y, z, s, r, v: vs[i % vs.length], kind });
+    // on the ground where it lies, not over it: a plant or a stone at the lowest ground under its spread (on a slope
+    // it sinks a little on the high side rather than float on the low one); a fallen log follows the slope end to end
+    let y, lean = 0;
+    if (kind === 'log') {
+      const hl = 2.1 * s, ex = Math.cos(r) * hl, ez = -Math.sin(r) * hl;
+      const h1 = ground.height(x - ex, z - ez), h2 = ground.height(x + ex, z + ez), hc = ground.height(x, z);
+      lean = Math.atan2(h2 - h1, 2 * hl);
+      y = Math.min((h1 + h2) / 2, hc) - 0.06 * s;
+    } else {
+      const spread = (SPREAD[kind] || 0) * s;
+      let h = ground.height(x, z);
+      if (spread > 0) for (let a = 0; a < 6; a++) h = Math.min(h, ground.height(x + Math.cos(a * 1.047) * spread, z + Math.sin(a * 1.047) * spread));
+      y = h - (kind === 'cliff' ? s * 0.45 : kind === 'boulder' ? s * 0.18 : kind === 'stone' ? s * 0.1 : 0.03);
+    }
+    cells.get(key).push({ x, y, z, s, r, lean, v: vs[i % vs.length], kind });
   }
 
-  let scale = 1, lastX = 1e9, lastZ = 1e9, time = 0, fernK = 1;
+  let scale = 1, lastX = 1e9, lastZ = 1e9, time = 0, fernK = 1, mask = null;
+  const masked = (x, z) => {   // inside a house, the smithy, the well, the fire (places.js's mask, as the grass's)
+    const i = Math.floor((x - mask.x0) / mask.res), j = Math.floor((z - mask.z0) / mask.res);
+    return i >= 0 && j >= 0 && i < mask.w && j < mask.h && mask.data[j * mask.w + i] > 0;
+  };
   function showAll() {
     for (const v of all) for (const im of v.meshes) {
       const on = scale > 0 && (v.kind !== 'fern' || fernK > 0.05);
       im.visible = on; if (im.pre) im.pre.visible = on;
     }
   }
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), tq = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), side = new THREE.Vector3(1, 0, 0), p = new THREE.Vector3(), sc = new THREE.Vector3();
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), tq = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), side = new THREE.Vector3(1, 0, 0), fwd = new THREE.Vector3(0, 0, 1), p = new THREE.Vector3(), sc = new THREE.Vector3();
   function refill(px, pz) {
     for (const v of all) v.n = 0;
     const reach = Math.max(...Object.values(REACH)) * scale, cr = Math.ceil(reach / CELL);
@@ -189,7 +208,8 @@ export async function loadClutter(contentBase, ground, scene, say = () => {}) {
         const R = REACH[o.kind] * scale, dx = o.x - px, dz = o.z - pz;
         if (dx * dx + dz * dz > R * R) continue;
         const v = o.v; if (v.n >= CAP[o.kind]) continue;
-        q.setFromAxisAngle(up, o.r); if (v.tilt) q.multiply(tq.setFromAxisAngle(side, v.tilt)); p.set(o.x, o.y, o.z); sc.setScalar(o.s * v.unit);
+        if (mask && masked(o.x, o.z)) continue;
+        q.setFromAxisAngle(up, o.r); if (o.lean) q.multiply(tq.setFromAxisAngle(fwd, o.lean)); if (v.tilt) q.multiply(tq.setFromAxisAngle(side, v.tilt)); p.set(o.x, o.y, o.z); sc.setScalar(o.s * v.unit);
         m4.compose(p, q, sc);
         for (const im of v.meshes) im.setMatrixAt(v.n, m4);
         v.n++;
@@ -199,6 +219,8 @@ export async function loadClutter(contentBase, ground, scene, say = () => {}) {
   }
   return {
     configure(s) { scale = s; lastX = 1e9; showAll(); },
+    /** where nothing may lie (places.js: houses, the smithy, the well, the fire) */
+    setMask(m) { mask = m; lastX = 1e9; },
     /** the season (seasons.js): ferns unroll in spring, brown in autumn, gone in winter */
     setSeason(season) {
       fernK = season.fern;

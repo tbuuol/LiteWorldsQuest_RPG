@@ -34,7 +34,7 @@ export function createRain(scene, renderer) {
     uOcc: { value: occRT.texture }, uOccC: { value: new THREE.Vector3(1e9, 0, 1e9) },
     uCol: { value: new THREE.Color(0.6, 0.65, 0.7) }, uAlpha: { value: 0.3 }, uSnow: { value: 0 }, ...wind.uniforms, ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
   };
-  const m = new THREE.ShaderMaterial({
+  const m = new THREE.ShaderMaterial({ name: 'rain:37',
     uniforms: u, transparent: true, depthWrite: false, fog: true, side: THREE.DoubleSide,
     vertexShader: `
       #include <common>

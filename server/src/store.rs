@@ -77,6 +77,21 @@ impl Store {
         let _ = self.tx.send(Job::Save { key: key.to_string(), tag: tag.to_string(), saved });
     }
 
+    /// The doors' states ({id: open}), kept beside the players so a restart leaves them as they were.
+    pub fn save_doors(&self, doors: &serde_json::Map<String, serde_json::Value>) {
+        let Some(dir) = self.path.parent() else { return };
+        let (tmp, path) = (dir.join("doors.json.tmp"), dir.join("doors.json"));
+        let body = serde_json::to_string(doors).unwrap_or_default();
+        if let Err(e) = std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, &path)) {
+            eprintln!("store: doors: {e}");
+        }
+    }
+
+    pub fn load_doors(&self) -> Option<serde_json::Map<String, serde_json::Value>> {
+        let s = std::fs::read_to_string(self.path.parent()?.join("doors.json")).ok()?;
+        serde_json::from_str(&s).ok()
+    }
+
     /// Read on joining (rare; its own connection, so it never waits behind the writer's queue for long).
     pub fn load(&self, key: &str) -> Option<Saved> {
         let c = Connection::open(&self.path).ok()?;

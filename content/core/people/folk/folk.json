@@ -1,0 +1,558 @@
+{
+ "about": "The folk kit (tools/bake/folk.py, client/src/standard.js, server/src/look.rs): the people the game ships, cut piece by piece from the core (Quaternius base characters and fantasy outfits, CC0). A look names a set and a colour for every slot; extras are worn where they fit.",
+ "bases": [
+  "m",
+  "f"
+ ],
+ "sets": {
+  "peasant": {
+   "colours": [
+    1,
+    2
+   ],
+   "maps": {
+    "2": "tex/peasant_2.webp"
+   }
+  },
+  "ranger": {
+   "colours": [
+    1,
+    3
+   ],
+   "maps": {
+    "3": "tex/ranger_3.webp"
+   }
+  },
+  "shirt": {
+   "colours": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "palette": "cloth",
+   "own": true
+  },
+  "tunic": {
+   "colours": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "palette": "cloth",
+   "own": true
+  },
+  "robe": {
+   "colours": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "palette": "cloth",
+   "own": true,
+   "hides": [
+    "legs"
+   ]
+  },
+  "longsleeve": {
+   "colours": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "palette": "cloth",
+   "own": true
+  },
+  "shortsleeve": {
+   "colours": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "palette": "cloth",
+   "own": true
+  },
+  "trousers": {
+   "colours": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "palette": "cloth",
+   "own": true
+  },
+  "breeches": {
+   "colours": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "palette": "cloth",
+   "own": true
+  },
+  "boots": {
+   "colours": [
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "palette": "leather",
+   "own": true
+  },
+  "shoes": {
+   "colours": [
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "palette": "leather",
+   "own": true
+  },
+  "apron": {
+   "colours": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "palette": "cloth",
+   "own": true
+  },
+  "smithapron": {
+   "colours": [
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "palette": "leather",
+   "own": true
+  },
+  "cloak": {
+   "colours": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "palette": "cloth",
+   "own": true
+  },
+  "cap": {
+   "colours": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "palette": "cloth",
+   "own": true
+  },
+  "cowl": {
+   "colours": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "palette": "cloth",
+   "own": true
+  },
+  "scarf": {
+   "colours": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "palette": "cloth",
+   "own": true
+  },
+  "brimhat": {
+   "colours": [
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "palette": "leather",
+   "own": true
+  }
+ },
+ "slots": {
+  "torso": {
+   "need": true,
+   "sets": [
+    "peasant",
+    "ranger",
+    "shirt",
+    "tunic",
+    "robe"
+   ]
+  },
+  "arms": {
+   "need": true,
+   "sets": [
+    "peasant",
+    "ranger",
+    "longsleeve",
+    "shortsleeve"
+   ]
+  },
+  "legs": {
+   "need": true,
+   "sets": [
+    "peasant",
+    "ranger",
+    "trousers",
+    "breeches"
+   ]
+  },
+  "feet": {
+   "need": true,
+   "sets": [
+    "peasant",
+    "ranger",
+    "boots",
+    "shoes"
+   ]
+  },
+  "hood": {
+   "sets": [
+    "ranger"
+   ],
+   "hides": [
+    "hair"
+   ]
+  },
+  "pauldrons": {
+   "sets": [
+    "ranger"
+   ]
+  },
+  "bracers": {
+   "sets": [
+    "ranger"
+   ],
+   "with": {
+    "arms": "ranger"
+   }
+  },
+  "belt": {
+   "sets": [
+    "ranger"
+   ],
+   "with": {
+    "torso": "ranger"
+   }
+  },
+  "apron": {
+   "sets": [
+    "apron",
+    "smithapron"
+   ]
+  },
+  "cloak": {
+   "sets": [
+    "cloak"
+   ]
+  },
+  "hat": {
+   "sets": [
+    "cap",
+    "cowl",
+    "scarf",
+    "brimhat"
+   ],
+   "hides": [
+    "hair"
+   ],
+   "excludes": [
+    "hood"
+   ]
+  }
+ },
+ "palettes": {
+  "cloth": [
+   "#d9cfb6",
+   "#9a8463",
+   "#5e4430",
+   "#7a3226",
+   "#33506e",
+   "#4a6238",
+   "#8c7432",
+   "#5d5c5e",
+   "#2b2a2b",
+   "#6a3f66"
+  ],
+  "leather": [
+   "#7a5536",
+   "#563a26",
+   "#9a744c",
+   "#352820",
+   "#6e4a30"
+  ]
+ },
+ "parts": {
+  "beard": "parts/beard.glb",
+  "brows_female": "parts/brows_female.glb",
+  "brows_regular": "parts/brows_regular.glb",
+  "f_apron_apron": "parts/f_apron_apron.glb",
+  "f_boots_feet": "parts/f_boots_feet.glb",
+  "f_breeches_legs": "parts/f_breeches_legs.glb",
+  "f_brimhat_hat": "parts/f_brimhat_hat.glb",
+  "f_cap_hat": "parts/f_cap_hat.glb",
+  "f_cloak_cloak": "parts/f_cloak_cloak.glb",
+  "f_cowl_hat": "parts/f_cowl_hat.glb",
+  "f_head": "parts/f_head.glb",
+  "f_longsleeve_arms": "parts/f_longsleeve_arms.glb",
+  "f_peasant_arms": "parts/f_peasant_arms.glb",
+  "f_peasant_feet": "parts/f_peasant_feet.glb",
+  "f_peasant_legs": "parts/f_peasant_legs.glb",
+  "f_peasant_torso": "parts/f_peasant_torso.glb",
+  "f_ranger_arms": "parts/f_ranger_arms.glb",
+  "f_ranger_belt": "parts/f_ranger_belt.glb",
+  "f_ranger_bracers": "parts/f_ranger_bracers.glb",
+  "f_ranger_feet": "parts/f_ranger_feet.glb",
+  "f_ranger_hood": "parts/f_ranger_hood.glb",
+  "f_ranger_legs": "parts/f_ranger_legs.glb",
+  "f_ranger_pauldrons": "parts/f_ranger_pauldrons.glb",
+  "f_ranger_torso": "parts/f_ranger_torso.glb",
+  "f_robe_torso": "parts/f_robe_torso.glb",
+  "f_scarf_hat": "parts/f_scarf_hat.glb",
+  "f_shirt_torso": "parts/f_shirt_torso.glb",
+  "f_shoes_feet": "parts/f_shoes_feet.glb",
+  "f_shortsleeve_arms": "parts/f_shortsleeve_arms.glb",
+  "f_smithapron_apron": "parts/f_smithapron_apron.glb",
+  "f_trousers_legs": "parts/f_trousers_legs.glb",
+  "f_tunic_torso": "parts/f_tunic_torso.glb",
+  "hair_buns": "parts/hair_buns.glb",
+  "hair_buzzed": "parts/hair_buzzed.glb",
+  "hair_buzzedfemale": "parts/hair_buzzedfemale.glb",
+  "hair_long": "parts/hair_long.glb",
+  "hair_simpleparted": "parts/hair_simpleparted.glb",
+  "m_apron_apron": "parts/m_apron_apron.glb",
+  "m_boots_feet": "parts/m_boots_feet.glb",
+  "m_breeches_legs": "parts/m_breeches_legs.glb",
+  "m_brimhat_hat": "parts/m_brimhat_hat.glb",
+  "m_cap_hat": "parts/m_cap_hat.glb",
+  "m_cloak_cloak": "parts/m_cloak_cloak.glb",
+  "m_cowl_hat": "parts/m_cowl_hat.glb",
+  "m_head": "parts/m_head.glb",
+  "m_longsleeve_arms": "parts/m_longsleeve_arms.glb",
+  "m_peasant_arms": "parts/m_peasant_arms.glb",
+  "m_peasant_feet": "parts/m_peasant_feet.glb",
+  "m_peasant_legs": "parts/m_peasant_legs.glb",
+  "m_peasant_torso": "parts/m_peasant_torso.glb",
+  "m_ranger_arms": "parts/m_ranger_arms.glb",
+  "m_ranger_belt": "parts/m_ranger_belt.glb",
+  "m_ranger_bracers": "parts/m_ranger_bracers.glb",
+  "m_ranger_feet": "parts/m_ranger_feet.glb",
+  "m_ranger_hood": "parts/m_ranger_hood.glb",
+  "m_ranger_legs": "parts/m_ranger_legs.glb",
+  "m_ranger_pauldrons": "parts/m_ranger_pauldrons.glb",
+  "m_ranger_torso": "parts/m_ranger_torso.glb",
+  "m_robe_torso": "parts/m_robe_torso.glb",
+  "m_scarf_hat": "parts/m_scarf_hat.glb",
+  "m_shirt_torso": "parts/m_shirt_torso.glb",
+  "m_shoes_feet": "parts/m_shoes_feet.glb",
+  "m_shortsleeve_arms": "parts/m_shortsleeve_arms.glb",
+  "m_smithapron_apron": "parts/m_smithapron_apron.glb",
+  "m_trousers_legs": "parts/m_trousers_legs.glb",
+  "m_tunic_torso": "parts/m_tunic_torso.glb"
+ },
+ "materials": {
+  "MI_Hair_2": {
+   "map": "tex/T_Hair_2_BaseColor.webp",
+   "normal": "tex/T_Hair_2_Normal.webp",
+   "hair": true
+  },
+  "MI_Eyes": {
+   "map": "tex/T_Eye_Brown.webp"
+  },
+  "MI_Superhero_Female": {
+   "map": "tex/T_Superhero_Female_Dark_BaseColor.webp",
+   "mr": "tex/T_Superhero_Female_Roughness.webp",
+   "normal": "tex/T_Superhero_Female_Normal.webp"
+  },
+  "MI_Peasant": {
+   "map": "tex/T_Peasant_BaseColor.webp",
+   "mr": "tex/T_Peasant_ORM.webp",
+   "normal": "tex/T_Peasant_Normal.webp",
+   "set": "peasant"
+  },
+  "MI_Peasant.001": {
+   "map": "tex/T_Peasant_BaseColor.webp",
+   "mr": "tex/T_Peasant_ORM.webp",
+   "normal": "tex/T_Peasant_Normal.webp",
+   "set": "peasant"
+  },
+  "MI_Ranger": {
+   "map": "tex/T_Ranger_BaseColor.webp",
+   "mr": "tex/T_Ranger_ORM.webp",
+   "normal": "tex/T_Ranger_Normal.webp",
+   "set": "ranger"
+  },
+  "MI_Regular_Female": {
+   "map": "tex/T_Regular_Female_Dark_BaseColor.webp",
+   "mr": "tex/T_Regular_Female_Roughness.webp",
+   "normal": "tex/T_Regular_Female_Normal.webp"
+  },
+  "MI_Hair_1": {
+   "map": "tex/T_Hair_1_BaseColor.webp",
+   "normal": "tex/T_Hair_1_Normal.webp",
+   "hair": true
+  },
+  "MI_Superhero_Male": {
+   "map": "tex/T_Superhero_Male_Dark.webp",
+   "mr": "tex/T_Superhero_Male_Roughness.webp",
+   "normal": "tex/T_Superhero_Male_Normal.webp"
+  },
+  "MI_Regular_Male": {
+   "map": "tex/T_Regular_Male_Dark_BaseColor.webp",
+   "mr": "tex/T_Regular_Male_Roughness.webp",
+   "normal": "tex/T_Regular_Male_Normal.webp"
+  },
+  "MI_Ranger.001": {
+   "map": "tex/T_Ranger_BaseColor.webp",
+   "mr": "tex/T_Ranger_ORM.webp",
+   "normal": "tex/T_Ranger_Normal.webp",
+   "set": "ranger"
+  },
+  "LWQ_linen": {
+   "map": "tex/linen.webp",
+   "normal": "tex/linen_n.webp",
+   "tint": true,
+   "rough": 0.95
+  },
+  "LWQ_wool": {
+   "map": "tex/wool.webp",
+   "normal": "tex/wool_n.webp",
+   "tint": true,
+   "rough": 0.95
+  },
+  "LWQ_leather": {
+   "map": "tex/leather.webp",
+   "normal": "tex/leather_n.webp",
+   "tint": true,
+   "rough": 0.72
+  }
+ },
+ "hair": {
+  "m": [
+   "simpleparted",
+   "buzzed",
+   "long"
+  ],
+  "f": [
+   "buns",
+   "long",
+   "buzzedfemale",
+   "simpleparted"
+  ]
+ },
+ "beard": [
+  "m"
+ ],
+ "brows": {
+  "m": "regular",
+  "f": "female"
+ },
+ "hairColors": [
+  "#141210",
+  "#2a1a10",
+  "#3a2a1a",
+  "#5a3a20",
+  "#7a4a20",
+  "#9a6a30",
+  "#c8a060",
+  "#e0c890",
+  "#7a2a18",
+  "#8a8a8a",
+  "#d8d8d8"
+ ]
+}

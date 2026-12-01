@@ -88,7 +88,7 @@ pub struct World {
     places: Places,
     store: Store,
     looks: Looks,
-    spawn: [f32; 2],
+    spawn: [f32; 3],
     players: HashMap<u64, Player>, // by connection
     next_id: u32,
     tick: u32,
@@ -101,7 +101,11 @@ fn cell_of(x: f32, z: f32) -> (i32, i32) {
 }
 
 impl World {
-    pub fn new(ground: Arc<Ground>, places: Places, store: Store, looks: Looks, spawn: [f32; 2]) -> World {
+    pub fn new(ground: Arc<Ground>, places: Places, store: Store, looks: Looks, spawn: [f32; 3]) -> World {
+        let mut places = places;
+        if let Some(m) = store.load_doors() {
+            places.set_door_states(&m);
+        }
         World { dev: false, ground, places, store, looks, spawn, players: HashMap::new(), next_id: 1, tick: 0, npc_changed: HashSet::new() }
     }
 
@@ -158,6 +162,29 @@ impl World {
                     self.set_look(conn, &v["look"]);
                     return;
                 }
+                if v["t"] == "door" || v["t"] == "use" {
+                    // use what one stands by: a door opens or shuts (everyone walks against it shut), candles go on
+                    // or out; everyone sees it, and it is kept
+                    let id = v["id"].as_str().unwrap_or("").to_string();
+                    let Some(p) = self.players.get(&conn) else { return };
+                    let (x, z) = (p.pos[0], p.pos[2]);
+                    if let Some(on) = self.places.toggle_switch(&id, x, z) {
+                        self.store.save_doors(&self.places.kept_states());
+                        let msg = json!({"t": "switch", "id": id, "on": on});
+                        for q in self.players.values() {
+                            q.send_text(msg.clone());
+                        }
+                        return;
+                    }
+                    if let Some(open) = self.places.toggle_door(&id, x, z) {
+                        self.store.save_doors(&self.places.kept_states());
+                        let msg = json!({"t": "door", "id": id, "open": open});
+                        for q in self.players.values() {
+                            q.send_text(msg.clone());
+                        }
+                    }
+                    return;
+                }
                 if v["t"] == "talk" {
                     let id = v["id"].as_u64().unwrap_or(0) as u32;
                     self.talk(conn, id);
@@ -210,8 +237,8 @@ impl World {
         let (pos, yaw) = match saved {
             Some(s) if self.ground.inside(s.pos[0], s.pos[2]) => (s.pos, s.yaw),
             _ => {
-                let [x, z] = self.spawn;
-                ([x, self.ground.height(x, z) + 0.05, z], 0.0)
+                let [x, z, yaw] = self.spawn;
+                ([x, self.ground.height(x, z) + 0.05, z], yaw)
             }
         };
         let id = self.next_id;
@@ -236,7 +263,7 @@ impl World {
             talked: HashMap::new(),
             look,
         };
-        p.send_text(json!({"t": "welcome", "id": id, "tag": p.tag, "zone": "world", "pos": pos, "yaw": yaw, "hz": HZ, "look": p.look}));
+        p.send_text(json!({"t": "welcome", "id": id, "tag": p.tag, "zone": "world", "pos": pos, "yaw": yaw, "hz": HZ, "look": p.look, "doors": self.places.door_states(), "switches": self.places.switch_states()}));
         eprintln!("join {} ({}), {} playing", if p.tag.is_empty() { "guest" } else { &p.tag }, ident.address, self.players.len() + 1);
         self.players.insert(conn, p);
     }

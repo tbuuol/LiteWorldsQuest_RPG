@@ -46,6 +46,10 @@ export function connect(url, on) {
       ws.send(b);
     },
     talk(id) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'talk', id })); },
+    /** open or shut the house door one stands by (the house checks, everyone sees it) */
+    door(id) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'door', id })); },
+    /** use the thing one stands by and looks at (a door, candles) */
+    use(id) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'use', id })); },
     say(text) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'say', text })); },
     /** how this player chose to look (creator.js); the house checks it, keeps it and shows it to everyone */
     look(look) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'look', look })); },

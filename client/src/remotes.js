@@ -102,12 +102,28 @@ export function createRemotes(scene, camera, hudEl, contentBase) {
           r.obj.rotation.y = yaw;
         }
         v.copy(r.obj.position); v.y += 2.05; v.project(camera);
-        const vis = v.z < 1 && camera.position.distanceTo(r.obj.position) < 25;
+        const vis = v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1 && camera.position.distanceTo(r.obj.position) < 25;
         r.label.style.display = vis ? '' : 'none';
-        if (vis) { r.label.style.left = `${(v.x + 1) / 2 * innerWidth}px`; r.label.style.top = `${(1 - v.y) / 2 * innerHeight}px`; }
+        if (vis) { r.label.style.left = `${(v.x + 1) / 2 * hudEl.clientWidth}px`; r.label.style.top = `${(1 - v.y) / 2 * hudEl.clientHeight}px`; }
       }
     },
     /** the nearest villager within d metres of (x, z): {id, name} or null */
+    /** the villager the camera looks at (the crosshair on or near the body), within d metres, or null */
+    aimedNpc(cam, d = 3.5) {
+      const f = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion), v = new THREE.Vector3();
+      let best = null, bs = 0;
+      for (const [id, r] of all) {
+        if (!r.npc || !r.samples.length) continue;
+        v.set(r.obj.position.x, r.obj.position.y + 1.2, r.obj.position.z).sub(cam.position);
+        const dist = v.length(); if (dist > d || dist < 0.1) continue;
+        // how far off the line of sight the body's middle is, in metres there: a body is ~0.5 m wide and 1.8 tall
+        const along = v.dot(f); if (along <= 0) continue;
+        const off = Math.sqrt(Math.max(0, dist * dist - along * along));
+        const score = 1 - off / 0.55;
+        if (score > bs) { bs = score; best = { id, name: r.name }; }
+      }
+      return best;
+    },
     nearestNpc(x, z, d) {
       let best = null;
       for (const [id, r] of all) {

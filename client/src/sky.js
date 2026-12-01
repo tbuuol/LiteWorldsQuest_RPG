@@ -69,7 +69,7 @@ function skyDome() {
     uMoonDir: { value: [0, 1, 2].map(() => new THREE.Vector4()) }, uMoonCol: { value: [0, 1, 2].map(() => new THREE.Color()) },
     uAurora: { value: 0 }, uT: { value: 0 },
   };
-  const m = new THREE.ShaderMaterial({
+  const m = new THREE.ShaderMaterial({ name: 'sky:72',
     uniforms: u, side: THREE.BackSide, depthWrite: false, fog: false,
     vertexShader: `varying vec3 vDir; void main() { vDir = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }`,
     fragmentShader: `uniform vec3 zenith, horizon, below, sunDir, sunColor, uGlow; uniform float uSunVis, uGlowK, uNight;
@@ -178,7 +178,7 @@ async function loadStars(contentBase) {
   g.setAttribute('mag', new THREE.BufferAttribute(mag, 1));
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   const u = { uEq: { value: new THREE.Matrix3() }, uVis: { value: 0 }, uTime: { value: 0 }, uPx: { value: 1 } };
-  const m = new THREE.ShaderMaterial({
+  const m = new THREE.ShaderMaterial({ name: 'sky:181',
     uniforms: u, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
     vertexShader: `attribute float mag; attribute vec3 color; uniform mat3 uEq; uniform float uVis, uTime, uPx; varying vec3 vC; varying float vA;
       void main() {
@@ -205,7 +205,7 @@ async function loadStars(contentBase) {
 function makeMoon(m) {
   const u = { uDir: { value: new THREE.Vector3() }, uR: { value: m.radius * Math.PI / 180 }, uSun: { value: new THREE.Vector3() },
               uCol: { value: new THREE.Color(...m.color) }, uDay: { value: 0 }, uSeed: { value: m.period } };
-  const mat = new THREE.ShaderMaterial({
+  const mat = new THREE.ShaderMaterial({ name: 'sky:208',
     uniforms: u, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide,
     vertexShader: `uniform vec3 uDir; uniform float uR; varying vec2 vQ; varying vec3 vRight, vUp;
       void main() {
@@ -254,7 +254,7 @@ function makeMoon(m) {
 function cloudLayer() {
   const u = { uTime: { value: 0 }, uCover: { value: 0.4 }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, uLitCol: { value: new THREE.Color() },
               uShadeCol: { value: new THREE.Color() }, uHorizon: { value: new THREE.Color() }, uWindDir: wind.uniforms.uWindDir };
-  const m = new THREE.ShaderMaterial({
+  const m = new THREE.ShaderMaterial({ name: 'sky:257',
     uniforms: u, side: THREE.BackSide, transparent: true, depthWrite: false, fog: false,
     vertexShader: `varying vec3 vDir; void main() { vDir = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }`,
     fragmentShader: `uniform float uTime, uCover; uniform vec3 sunDir, uLitCol, uShadeCol, uHorizon; uniform vec2 uWindDir; varying vec3 vDir;

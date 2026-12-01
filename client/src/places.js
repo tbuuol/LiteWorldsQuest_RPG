@@ -1,97 +1,39 @@
 // Places of content/core/places (villages, camps): what stands there, built from its parts with the CC0 building
-// materials of content/core/assets/building. Nordic huts (stone footing, log walls, steep thatch, plank gables, lit
-// windows, chimney), a palisade with its gate, the well, the fire with its light, the forge and the props. The paths
-// are painted into the ground as earth. Solids (baked by tools/bake/places.py) are what one cannot walk through.
+// materials of content/core/assets/building. Nordic huts (a footing of field stones, round log walls with clay
+// chinking and crossed corners, a thick layered thatch with a ridge, plank gables with crossed barge boards, framed
+// windows with painted shutters, a battened door), a palisade with its gates (one where each road leaves the village),
+// the well with its roof and winch, the fire (stone ring, charred logs, flames, sparks and smoke), the smithy and
+// the props. The paths are painted into the ground as earth. Solids (baked by tools/bake/places.py) are what one
+// cannot walk through.
+// Every thing is put together from many small parts, merged into one mesh per material (kit): few draw calls.
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { lamps } from './lamps.js';
 
-const WALL = 0.32, WALL_H = 2.7, DOOR = 1.3;
+import { material, tinted, boxG, cylG, latheG, discG, stoneG, rng, kit, at, halo, flameSprite, row, smooth, barrelG, flameMaterial, NOISE } from './build.js';
+import { house } from './houses.js';
 
-async function material(base, name, meters, extra = {}) {
-  const L = new THREE.TextureLoader();
-  const [c, n] = await Promise.all([L.loadAsync(`${base}/${name}-color.webp`), L.loadAsync(`${base}/${name}-normal.webp`)]);
-  for (const t of [c, n]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; }
-  c.colorSpace = THREE.SRGBColorSpace;
-  const m = new THREE.MeshStandardMaterial({ map: c, normalMap: n, roughness: 0.92, metalness: 0, ...extra });
-  m.userData.meters = meters;   // one repeat of the texture covers this many metres
-  return m;
-}
-
-// a box whose UVs are in metres / the material's repeat, so every size shows the texture at the same scale
-function box(w, h, d, m) {
-  const g = new THREE.BoxGeometry(w, h, d);
-  const uv = g.attributes.uv, k = 1 / (m.userData.meters || 1);
-  const dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];   // px nx py ny pz nz
-  for (let f = 0; f < 6; f++) for (let i = 0; i < 4; i++) {
-    const j = f * 4 + i; uv.setXY(j, uv.getX(j) * dims[f][0] * k, uv.getY(j) * dims[f][1] * k);
-  }
-  const mesh = new THREE.Mesh(g, m); mesh.castShadow = mesh.receiveShadow = true;
-  return mesh;
-}
-function cyl(r0, r1, h, m, seg = 12) {
-  const g = new THREE.CylinderGeometry(r1, r0, h, seg, 1);
-  const uv = g.attributes.uv, k = 1 / (m.userData.meters || 1);
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * Math.PI * 2 * Math.max(r0, r1) * k, uv.getY(i) * h * k);
-  const mesh = new THREE.Mesh(g, m); mesh.castShadow = mesh.receiveShadow = true;
-  return mesh;
-}
-const at = (o, x, y, z, ry = 0) => { o.position.set(x, y, z); o.rotation.y = ry; return o; };
-
-function hut(h, M, lights) {
-  const g = new THREE.Group(), [w, d] = h.size, hw = w / 2, hd = d / 2;
-  // footing
-  g.add(at(box(w + 0.35, 0.55, d + 0.35, M.stone), 0, 0.1, 0));
-  // log walls (back, sides, and the front either side of the door) and a lintel over the door
-  const t = WALL, y = 0.38 + WALL_H / 2;
-  g.add(at(box(w, WALL_H, t, M.walls), 0, y, hd - t / 2));
-  g.add(at(box(t, WALL_H, d, M.walls), -hw + t / 2, y, 0));
-  g.add(at(box(t, WALL_H, d, M.walls), hw - t / 2, y, 0));
-  const side = (hw - DOOR / 2);
-  g.add(at(box(side, WALL_H, t, M.walls), -hw + side / 2, y, -hd + t / 2));
-  g.add(at(box(side, WALL_H, t, M.walls), hw - side / 2, y, -hd + t / 2));
-  g.add(at(box(DOOR, WALL_H - 2.1, t, M.walls), 0, 0.38 + 2.1 + (WALL_H - 2.1) / 2, -hd + t / 2));
-  // the door, a little open, and its frame
-  const door = box(DOOR - 0.12, 2.05, 0.08, M.planks); door.position.set(-DOOR / 2 + 0.06, 0.38 + 1.03, 0); door.geometry.translate((DOOR - 0.12) / 2, 0, 0);
-  const hinge = new THREE.Group(); hinge.position.set(0, 0, -hd + 0.05); hinge.add(door); hinge.rotation.y = -0.5; g.add(hinge);
-  // windows: a dark frame, warm light inside when lit, shutters open
-  const glow = new THREE.MeshStandardMaterial({ color: 0x241a10, emissive: h.lit ? 0xffa64a : 0x000000, emissiveIntensity: h.lit ? 1.4 : 0 });
-  for (const sx of [-1, 1]) {
-    const win = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.55), glow);
-    win.position.set(sx * (hw + 0.005), 0.38 + 1.55, 0); win.rotation.y = sx * Math.PI / 2; g.add(win);
-    for (const s of [-1, 1]) {
-      const sh = box(0.38, 0.6, 0.05, M.planks); sh.position.set(sx * (hw + 0.04), 0.38 + 1.55, s * 0.58); sh.rotation.y = sx * Math.PI / 2 + s * 0.25; g.add(sh);
+// ----------------------------------------------------------------------------------------------- the palisade
+// "gates": [{ side: n|s|e|w, at: [from, to] (along that side), main }] (or the old single "gate" on the south side)
+function palisade(f, ground, M, group, lights) {
+  const [x0, z0, x1, z1] = f.rect;
+  const gates = f.gates || [{ side: 's', at: f.gate || [0, 0], main: true }];
+  const SIDES = { n: [z0, x0, x1, true], s: [z1, x0, x1, true], w: [x0, z0, z1, false], e: [x1, z0, z1, false] };
+  const pts = [];
+  const line = (ax, az, bx, bz) => { const n = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / 0.42)); for (let i = 0; i <= n; i++) pts.push([ax + (bx - ax) * i / n, az + (bz - az) * i / n]); };
+  for (const [side, [c, a0, a1, alongX]] of Object.entries(SIDES)) {
+    const cuts = gates.filter(g => g.side === side).map(g => g.at).sort((a, b) => a[0] - b[0]);
+    let a = a0;
+    for (const [g0, g1] of [...cuts, [a1 + 0.6, a1 + 0.6]]) {
+      const b = g0 - 0.6;
+      if (b > a) alongX ? line(a, c, b, c) : line(c, a, c, b);
+      a = g1 + 0.6;
     }
   }
-  if (h.lit) { const l = new THREE.PointLight(0xffa04a, 6, 9, 2); l.position.set(0, 1.8, 0); g.add(l); lights.push(l); }
-  // floor
-  g.add(at(box(w - 2 * t, 0.06, d - 2 * t, M.planks), 0, 0.4, 0));
-  // steep thatched roof with overhang, plank gables
-  const pitch = 0.82, over = 0.45, rise = (hw + over) * Math.tan(pitch), slope = (hw + over) / Math.cos(pitch);
-  const top = 0.38 + WALL_H;
-  for (const s of [-1, 1]) {
-    const r = box(slope, 0.32, d + 2 * over, M.thatch);
-    r.position.set(s * (hw + over) / 2, top + rise / 2 - 0.15, 0); r.rotation.z = -s * pitch; g.add(r);
-  }
-  for (const s of [-1, 1]) {   // gable triangles
-    const shape = new THREE.Shape([new THREE.Vector2(-hw, 0), new THREE.Vector2(hw, 0), new THREE.Vector2(0, hw * Math.tan(pitch))]);
-    const gg = new THREE.ShapeGeometry(shape); const uv = gg.attributes.uv; const p = gg.attributes.position;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, p.getX(i) / M.planks.userData.meters, p.getY(i) / M.planks.userData.meters);
-    const gm = new THREE.Mesh(gg, M.planks); gm.position.set(0, top, s * (hd - 0.02)); if (s < 0) gm.rotation.y = Math.PI;
-    gm.material.side = THREE.DoubleSide; gm.castShadow = true; g.add(gm);
-  }
-  if (h.chimney) g.add(at(box(0.7, 2.2, 0.7, M.stone), hw * 0.45, top + rise * 0.55, hd * 0.35));
-  return g;
-}
-
-function palisade(f, ground, M, group) {
-  const [x0, z0, x1, z1] = f.rect, [g0, g1] = f.gate || [0, 0];
-  const pts = [];
-  const line = (ax, az, bx, bz) => { const n = Math.round(Math.hypot(bx - ax, bz - az) / 0.42); for (let i = 0; i <= n; i++) pts.push([ax + (bx - ax) * i / n, az + (bz - az) * i / n]); };
-  line(x0, z0, x1, z0); line(x1, z0, x1, z1); line(x1, z1, g1 + 0.6, z1); line(g0 - 0.6, z1, x0, z1); line(x0, z1, x0, z0);
   const log = new THREE.CylinderGeometry(0.17, 0.2, 3.2, 8, 1); log.translate(0, 1.6, 0);
   const tip = new THREE.ConeGeometry(0.17, 0.45, 8); tip.translate(0, 3.42, 0);
-  const geo = (() => { const a = log.toNonIndexed(), b = tip.toNonIndexed(); const m = new THREE.BufferGeometry();
-    for (const k of ['position', 'normal', 'uv']) { const A = a.attributes[k].array, B = b.attributes[k].array; const c = new Float32Array(A.length + B.length); c.set(A); c.set(B, A.length); m.setAttribute(k, new THREE.BufferAttribute(c, a.attributes[k].itemSize)); } return m; })();
+  const geo = mergeGeometries([log.toNonIndexed(), tip.toNonIndexed()]);
   const im = new THREE.InstancedMesh(geo, M.bark, pts.length);
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
   pts.forEach(([x, z], i) => {
@@ -100,118 +42,504 @@ function palisade(f, ground, M, group) {
     im.setMatrixAt(i, m4);
   });
   im.castShadow = im.receiveShadow = true; group.add(im);
-  // gate posts and the two leaves, open
-  for (const gx of [g0 - 0.3, g1 + 0.3]) group.add(at(cyl(0.24, 0.22, 3.8, M.bark), gx, ground.height(gx, z1) + 1.6, z1));
-  for (const [gx, s] of [[g0, 1], [g1, -1]]) {
-    const leaf = box((g1 - g0) / 2 - 0.1, 2.4, 0.12, M.planks); leaf.geometry.translate(s * ((g1 - g0) / 4 - 0.05), 0, 0);
-    leaf.position.set(gx, ground.height(gx, z1) + 1.25, z1); leaf.rotation.y = s * 1.3; group.add(leaf);
+  // a rail along the inside of the stakes, halfway up (what holds them together)
+  const rk = kit();
+  for (const [side, [c, a0, a1, alongX]] of Object.entries(SIDES)) {
+    const inward = side === 'n' || side === 'w' ? 1 : -1;
+    const cuts = gates.filter(g => g.side === side).map(g => g.at).sort((a, b) => a[0] - b[0]);
+    let a = a0;
+    for (const [g0, g1] of [...cuts, [a1, a1]]) {
+      if (g0 - 0.6 > a) for (const y of [1.0, 2.3]) {
+        const mid = (a + g0 - 0.6) / 2, hy = ground.height(alongX ? mid : c, alongX ? c : mid) + y;
+        alongX ? rk.log(0.08, M.bark, a, hy, c + inward * 0.25, g0 - 0.6, hy, c + inward * 0.25, 6)
+          : rk.log(0.08, M.bark, c + inward * 0.25, hy, a, c + inward * 0.25, hy, g0 - 0.6, 6);
+      }
+      a = g1 + 0.6;
+    }
   }
+  group.add(rk.build());
+  for (const gt of gates) gate(gt, SIDES[gt.side], f, ground, M, group, lights);
 }
 
-function prop(p, M) {
-  const g = new THREE.Group();
+// one gate: two strong posts, a beam across on top (with the village's sign over the main gate), two leaves open
+// inwards, a torch on the outside of each post (lit at night) and one light for both, in front of the gate
+function gate(gt, [c, , , alongX], f, ground, M, group, lights) {
+  const [g0, g1] = gt.at, mid = (g0 + g1) / 2, half = (g1 - g0) / 2;
+  const cx = alongX ? mid : c, cz = alongX ? c : mid, y0 = ground.height(cx, cz);
+  const G = new THREE.Group(); G.position.set(cx, y0, cz);
+  G.rotation.y = { s: 0, n: Math.PI, e: Math.PI / 2, w: -Math.PI / 2 }[gt.side];   // local +z points out of the village
+  group.add(G);
+  const toWorld = (u, v) => new THREE.Vector3(u, 0, v).applyEuler(G.rotation).add(G.position);
+  const hAt = (u, v) => { const p = toWorld(u, v); return ground.height(p.x, p.z) - y0; };
+  const k = kit(), P = half + 0.32;
+  for (const s of [-1, 1]) {
+    const y = hAt(s * P, 0);
+    k.cyl(0.27, 0.24, 4.6, M.bark, 10, s * P, y + 2.0, 0);
+    k.put(new THREE.ConeGeometry(0.25, 0.4, 10), M.bark, s * P, y + 4.5, 0);
+    k.log(0.13, M.bark, s * P, y + 1.1, -0.35, s * (P + 0.5), y + 0.05, -0.9, 7);   // a brace on the inside
+  }
+  const by = Math.max(hAt(-P, 0), hAt(P, 0)) + 3.9;
+  k.log(0.2, M.bark, -P - 0.45, by, 0, P + 0.45, by, 0, 10, M.ends);
+  k.log(0.14, M.bark, -P - 0.2, by - 0.42, 0.05, P + 0.2, by - 0.42, 0.05, 8);
+  if (gt.main && f.sign) {   // the sign: a board hanging from the beam, outside
+    const cv = document.createElement('canvas'); cv.width = 512; cv.height = 128; const x = cv.getContext('2d');
+    x.fillStyle = '#3a2614'; x.fillRect(0, 0, 512, 128);
+    x.font = 'bold 72px Georgia, serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#e8c27a';
+    x.fillText(f.sign, 256, 68);
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.6), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 }));
+    board.position.set(0, by - 0.95, 0.24); G.add(board);
+    const back = new THREE.Mesh(boxG(2.5, 0.68, 0.06, M.planks), M.planks); back.position.set(0, by - 0.95, 0.19); back.castShadow = true; G.add(back);
+    for (const s of [-1, 1]) k.box(0.02, 0.4, 0.02, M.iron, s * 1.0, by - 0.48, 0.19);
+  }
+  G.add(k.build());
+  // the leaves, open inwards (towards -z), each a set of planks with battens and a brace
+  for (const s of [-1, 1]) {
+    const lw = half - 0.05, lk = kit(), n = Math.max(3, Math.round(lw / 0.22));
+    for (let i = 0; i < n; i++) lk.box(lw / n - 0.012, 2.6, 0.07, M.planks, -s * (i + 0.5) * lw / n, 0, 0);
+    for (const y of [-0.85, 0.85]) lk.box(lw - 0.1, 0.16, 0.05, M.timber, -s * lw / 2, y, -0.06);
+    lk.box(0.12, Math.hypot(lw, 1.7) - 0.1, 0.045, M.timber, -s * lw / 2, 0, -0.06, 0, 0, s * Math.atan2(lw - 0.1, 1.7));
+    const leaf = lk.build(); const hingeY = hAt(s * (P - 0.25), -0.1);
+    leaf.position.set(s * (P - 0.3), hingeY + 1.45, -0.05); leaf.rotation.y = -s * 1.25; G.add(leaf);
+  }
+  // the torches, outside
+  const torch = { kind: 'torch', halos: [], rows: [], flames: [] };
+  for (const s of [-1, 1]) {
+    const y = hAt(s * P, 0) + 2.35;
+    const stick = new THREE.Mesh(cylG(0.035, 0.05, 0.6, M.bark, 6), M.bark); stick.position.set(s * P, y, 0.34); stick.rotation.x = 0.35; G.add(stick);
+    const head = new THREE.Mesh(cylG(0.06, 0.05, 0.14, M.bark, 6), M.char); head.position.set(s * P, y + 0.3, 0.44); head.rotation.x = 0.35; G.add(head);
+    const fl = flameSprite(); fl.scale.set(0.28, 0.5, 1); fl.position.set(s * P, y + 0.48, 0.48); G.add(fl); torch.flames.push(fl);
+    const hl = halo(1.8, 0xff9a40, 0.5); hl.sp.position.set(s * P, y + 0.45, 0.5); G.add(hl.sp); torch.halos.push(hl);
+  }
+  const tl = new THREE.PointLight(0xff9040, 0, 12, 2); tl.position.set(0, hAt(0, 1) + 2.7, 0.9); G.add(tl);
+  torch.light = tl; torch.lightBase = 7; torch.rows.push(row(tl, 12, 0xff9040, 7));
+  lights.push(torch);
+}
+
+// ------------------------------------------------------------------------------------------------------ props
+function prop(p, M, seed) {
+  const k = kit(), R = rng(seed);
+  let extra = null;
   switch (p.kind) {
-    case 'bench': g.add(at(box(1.8, 0.08, 0.4, M.planks), 0, 0.45, 0)); for (const s of [-0.7, 0.7]) g.add(at(box(0.08, 0.45, 0.36, M.planks), s, 0.22, 0)); break;
-    case 'crate': g.add(at(box(0.8, 0.8, 0.8, M.planks), 0, 0.4, 0)); break;
-    case 'barrel': { const b = cyl(0.33, 0.33, 0.95, M.planks, 14); b.position.y = 0.48; g.add(b);
-      for (const y of [0.2, 0.76]) { const ring = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.025, 6, 16), new THREE.MeshStandardMaterial({ color: 0x2b2b2e, metalness: 0.6, roughness: 0.5 })); ring.rotation.x = Math.PI / 2; ring.position.y = y; g.add(ring); } break; }
-    case 'logpile': for (let r = 0; r < 3; r++) for (let i = 0; i < 4 - r; i++) { const l = cyl(0.18, 0.18, 2.6, M.bark, 8); l.rotation.z = Math.PI / 2; l.position.set(0, 0.18 + r * 0.31, (i - (3 - r) / 2) * 0.37); g.add(l); } break;
-    case 'stump': g.add(at(cyl(0.38, 0.3, 0.6, M.bark), 0, 0.3, 0)); break;
-    case 'haystack': { const h = new THREE.Mesh(new THREE.SphereGeometry(1.1, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), M.thatch); h.scale.set(1, 1.2, 1); h.castShadow = h.receiveShadow = true; g.add(h); break; }
-    case 'cart': g.add(at(box(2.0, 0.5, 1.2, M.planks), 0, 0.75, 0));
-      for (const s of [-1, 1]) { const wh = cyl(0.45, 0.45, 0.1, M.planks, 16); wh.rotation.x = Math.PI / 2; wh.position.set(0.3, 0.45, s * 0.65); g.add(wh); } break;
-    case 'lamppost': g.add(at(cyl(0.08, 0.06, 2.6, M.bark), 0, 1.3, 0));
-      { // a short arm with a small iron lantern hanging from it: dark frame, warm glass inside
-        g.add(at(box(0.5, 0.05, 0.05, M.bark), 0.22, 2.55, 0));
-        const iron = new THREE.MeshStandardMaterial({ color: 0x1c1a18, roughness: 0.6, metalness: 0.6 });
-        const glow = new THREE.MeshStandardMaterial({ color: 0x221508, emissive: 0xffa848, emissiveIntensity: 1.6 });
-        g.add(at(new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.08, 4), iron), 0.42, 2.36, 0));
-        g.add(at(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.13, 0.1), glow), 0.42, 2.25, 0));
-        g.add(at(new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.02, 0.13), iron), 0.42, 2.18, 0));
-        g.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.12), iron), 0.42, 2.46, 0)); } break;
+    case 'bench':   // a thick plank on two split-log trestles
+      k.box(1.9, 0.08, 0.38, M.planks, 0, 0.47, 0);
+      k.box(1.9, 0.04, 0.02, M.timber, 0, 0.42, -0.18); k.box(1.9, 0.04, 0.02, M.timber, 0, 0.42, 0.18);
+      for (const s of [-0.72, 0.72]) { k.log(0.12, M.bark, s, 0.2, -0.22, s, 0.2, 0.22, 8, M.ends); k.box(0.1, 0.22, 0.3, M.timber, s, 0.33, 0); }
+      break;
+    case 'crate': {   // planks and a frame of battens round every edge
+      const s = 0.78;
+      k.box(s - 0.04, s - 0.04, s - 0.04, M.planks, 0, s / 2, 0);
+      for (const [a, b] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
+        k.box(0.07, s, 0.07, M.timber, a * (s / 2 - 0.03), s / 2, b * (s / 2 - 0.03));
+        k.box(s, 0.07, 0.07, M.timber, 0, s / 2 + a * (s / 2 - 0.03), b * (s / 2 - 0.03));
+        k.box(0.07, 0.07, s, M.timber, a * (s / 2 - 0.03), s / 2 + b * (s / 2 - 0.03), 0);
+      }
+      k.box(0.05, s * 1.3, 0.05, M.timber, 0, s / 2, s / 2 + 0.005, 0, 0, Math.PI / 4);
+      break;
+    }
+    case 'barrel': barrelG(k, M, 0, 0, 0); break;
+    case 'logpile':
+      for (let r = 0; r < 3; r++) for (let i = 0; i < 4 - r; i++) {
+        const z = (i - (3 - r) / 2) * 0.37, y = 0.18 + r * 0.31, rr = R(0.16, 0.19), sh = R(-0.12, 0.12);
+        k.log(rr, M.bark, -1.3 + sh, y, z, 1.3 + sh, y, z, 9, M.ends);
+      }
+      for (const s of [-1, 1]) k.box(0.12, 1.1, 0.12, M.timber, 0.9 * s, 0.55, s * 0.85);   // stakes holding the pile
+      break;
+    case 'stump':
+      k.put(latheG([[0.46, 0], [0.42, 0.06], [0.34, 0.16], [0.31, 0.4], [0.3, 0.58]], M.bark, 12), M.bark, 0, 0, 0);
+      k.put(discG(0.3, M.ends, 12), M.ends, 0, 0.58, 0, -Math.PI / 2);
+      if (p.axe) {   // the axe, bitten into the top
+        k.box(0.04, 0.08, 0.75, M.timber, 0.05, 0.86, 0.12, -0.75);
+        k.box(0.03, 0.17, 0.2, M.iron, 0.05, 0.63, -0.08, -0.75);
+      }
+      break;
+    case 'haystack': {
+      const prof = []; for (let i = 0; i <= 10; i++) { const t = i / 10; prof.push([1.15 * Math.sqrt(Math.max(0, 1 - t * t)) * (1 + 0.04 * Math.sin(t * 25)) + 0.001, t * 1.5]); }
+      k.put(latheG(prof, M.thatch, 14), M.thatch, 0, 0, 0);
+      k.box(0.05, 1.4, 0.05, M.timber, 0, 1.6, 0);   // the pole through it
+      break;
+    }
+    case 'cart': {   // old Gorm's cart: a slatted bed on two spoked wheels, the shafts down on the ground in front
+      const BY = 0.96;
+      k.box(2.2, 0.08, 1.2, M.planks, 0, BY, 0);
+      for (const s of [-1, 1]) {
+        k.box(2.4, 0.1, 0.1, M.timber, 0.05, BY - 0.09, s * 0.45);
+        for (const y of [0.18, 0.4]) k.box(2.2, 0.1, 0.045, M.planks, 0, BY + y, s * 0.6);
+        for (const x of [-1.05, -0.35, 0.35, 1.05]) k.box(0.07, 0.52, 0.07, M.timber, x, BY + 0.24, s * 0.63);
+      }
+      k.box(0.045, 0.3, 1.2, M.planks, -1.08, BY + 0.2, 0);
+      k.log(0.05, M.iron, 0.15, 0.55, -0.85, 0.15, 0.55, 0.85, 8);
+      for (const s of [-1, 1]) {
+        const z = s * 0.78;
+        k.put(new THREE.TorusGeometry(0.5, 0.05, 6, 22), M.timber, 0.15, 0.55, z);
+        k.put(new THREE.TorusGeometry(0.535, 0.018, 4, 26), M.iron, 0.15, 0.55, z);
+        k.cyl(0.09, 0.09, 0.22, M.timber, 10, 0.15, 0.55, z, Math.PI / 2);
+        for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; k.box(0.045, 0.44, 0.04, M.timber, 0.15 - Math.sin(a) * 0.27, 0.55 + Math.cos(a) * 0.27, z, 0, 0, a); }
+        // the shafts: from the front of the bed down to the ground
+        k.log(0.045, M.timber, 1.05, BY - 0.1, s * 0.42, 3.0, 0.06, s * 0.38, 7);
+      }
+      k.log(0.04, M.timber, 2.75, 0.17, -0.38, 2.75, 0.17, 0.38, 6);
+      // a load at the back: sacks
+      for (const [x, z, sc] of [[-0.75, -0.25, 1], [-0.7, 0.25, 0.9], [-0.35, 0, 0.85]])
+        k.put(new THREE.SphereGeometry(0.3, 10, 8), M.sack, x, BY + 0.2 * sc + 0.04, z, 0, R(0, 3), 0, 1.05 * sc, 0.62 * sc, 0.8 * sc);
+      break;
+    }
+    case 'lamppost':
+      k.cyl(0.08, 0.06, 2.6, M.bark, 8, 0, 1.3, 0);
+      k.box(0.5, 0.05, 0.05, M.bark, 0.22, 2.55, 0);
+      k.log(0.025, M.bark, 0.05, 2.25, 0, 0.3, 2.53, 0, 5);
+      { // a small iron lantern hanging from the arm: dark frame, warm glass inside
+        const iron = M.iron;
+        const glow = new THREE.MeshStandardMaterial({ color: 0x221508, emissive: 0xffa848, emissiveIntensity: 0 });
+        k.put(new THREE.ConeGeometry(0.1, 0.08, 4), iron, 0.42, 2.36, 0, 0, Math.PI / 4);
+        extra = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.13, 0.1), glow); extra.position.set(0.42, 2.25, 0); extra.userData.glass = glow;
+        k.box(0.13, 0.02, 0.13, iron, 0.42, 2.18, 0);
+        for (const [a, b] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) k.box(0.012, 0.14, 0.012, iron, 0.42 + a * 0.055, 2.25, b * 0.055);
+        k.cyl(0.004, 0.004, 0.12, iron, 4, 0.42, 2.46, 0);
+      } break;
     default: return null;
   }
+  const g = k.build();
+  if (extra) { g.add(extra); g.userData.glass = extra.userData.glass; }
   return g;
 }
 
-function campfire(M, lights, group, x, y, z) {
-  const g = new THREE.Group(); g.position.set(x, y, z);
-  for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2; const s = new THREE.Mesh(new THREE.DodecahedronGeometry(0.17, 0), M.stone); s.position.set(Math.cos(a) * 0.75, 0.1, Math.sin(a) * 0.75); s.castShadow = true; g.add(s); }
-  for (let i = 0; i < 4; i++) { const l = cyl(0.07, 0.07, 1.0, M.bark, 6); l.rotation.set(0.9, i * 1.57, 0); l.position.y = 0.3; g.add(l); }
-  // flames: a few additive sprites that flicker; embers rise
-  const flameTex = (() => { const c = document.createElement('canvas'); c.width = 64; c.height = 128; const x2 = c.getContext('2d');
-    const gr = x2.createRadialGradient(32, 96, 2, 32, 80, 60); gr.addColorStop(0, 'rgba(255,240,180,1)'); gr.addColorStop(0.3, 'rgba(255,150,40,0.85)'); gr.addColorStop(1, 'rgba(255,60,0,0)');
-    x2.fillStyle = gr; x2.beginPath(); x2.ellipse(32, 80, 26, 48, 0, 0, Math.PI * 2); x2.fill(); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
-  const flames = [];
-  for (let i = 0; i < 5; i++) {
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: flameTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: true }));
-    sp.scale.set(0.7, 1.2, 1); sp.position.set((i - 2) * 0.12, 0.65, Math.sin(i) * 0.1); g.add(sp); flames.push(sp);
+// ---------------------------------------------------------------------------------------------------- the well
+function well(M, R) {
+  const k = kit();
+  // a round wall of dressed stones in courses (each course turned half a stone), a cap of flat slabs
+  for (let c = 0; c < 3; c++) {
+    const n = 14, y = 0.14 + c * 0.25;
+    for (let i = 0; i < n; i++) {
+      const a = (i + (c % 2) * 0.5) / n * Math.PI * 2;
+      k.box(0.38, 0.23, 0.3, M.stone, Math.cos(a) * 0.86, y, Math.sin(a) * 0.86, R(-0.03, 0.03), -a + Math.PI / 2 + R(-0.05, 0.05), R(-0.03, 0.03), R(0.92, 1.05), 1, 1);
+    }
   }
-  const light = new THREE.PointLight(0xff8a3a, 18, 16, 2); light.position.y = 1.0; light.castShadow = false; g.add(light); lights.push(light);
+  for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; k.box(0.5, 0.09, 0.4, M.stone, Math.cos(a) * 0.88, 0.85, Math.sin(a) * 0.88, 0, -a + Math.PI / 2, 0); }
+  k.put(cylG(0.72, 0.72, 1.6, M.stone, 16, true), M.stone, 0, 0.0, 0, 0, 0, 0, -1, 1, 1);   // mirrored: seen from inside
+  // posts, the roof (two plank slopes and a ridge), the winch with its crank, the rope and the bucket
+  for (const s of [-1, 1]) k.box(0.16, 2.5, 0.16, M.timber, s * 1.05, 1.25, 0);
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < 5; i++) k.box(2.6, 0.04, 0.21, M.planks, 0, 2.5 - i * 0.19 * Math.sin(0.62), s * (0.1 + i * 0.19 * Math.cos(0.62)), s * 0.62, 0, 0);
+  }
+  k.log(0.08, M.timber, -1.35, 2.58, 0, 1.35, 2.58, 0, 8, M.ends);
+  k.log(0.09, M.timber, -1.0, 1.6, 0, 1.0, 1.6, 0, 10, M.ends);
+  k.box(0.04, 0.32, 0.04, M.iron, 1.12, 1.48, 0); k.log(0.025, M.iron, 1.12, 1.33, 0, 1.12, 1.33, 0.2, 5);
+  k.cyl(0.012, 0.012, 0.45, M.sack, 4, 0, 1.33, 0.09);
+  barrelG(k, M, 0, 0.94, 0.09, 0.26, 0.15, true);
+  k.put(new THREE.TorusGeometry(0.16, 0.008, 4, 12), M.iron, 0, 1.2, 0.09, 0, Math.PI / 2, 0);
+  const g = k.build();
+  const water = new THREE.Mesh(new THREE.CircleGeometry(0.72, 18), new THREE.MeshStandardMaterial({ color: 0x0a161c, roughness: 0.05, metalness: 0.1 }));
+  water.rotation.x = -Math.PI / 2; water.position.y = 0.25; g.add(water);
+  return g;
+}
+
+// ------------------------------------------------------------------------------------------------- the smithy
+// local -z is the front (towards the village): the hearth against a stone back wall with a hood and a chimney,
+// a lean-to of thatch on posts, the anvil on its stump, the quench tub, the bellows, tongs on the wall
+function smithy(M, lights, R) {
+  const g = new THREE.Group(), k = kit();
+  k.box(2.1, 3.3, 0.45, M.stone, 0, 1.65, 1.15);
+  for (let i = 0; i < 16; i++) k.put(stoneG(R(0.15, 0.22), M.stone), M.stone, R(-1.0, 1.0), R(0.1, 3.1), 0.93, R(0, 3), R(0, 3), R(0, 3), 1, 1, 0.5);
+  k.box(1.7, 0.85, 1.15, M.stone, 0, 0.425, 0.4);
+  for (let i = 0; i < 10; i++) k.put(stoneG(R(0.14, 0.2), M.stone), M.stone, R(-0.8, 0.8), R(0.1, 0.7), -0.18, R(0, 3), R(0, 3), R(0, 3), 1, 1, 0.5);
+  k.box(1.75, 0.08, 1.2, M.stone, 0, 0.87, 0.4);
+  k.put(cylG(0.95, 0.42, 0.8, M.stone, 4), M.stone, 0, 2.05, 0.55, 0, Math.PI / 4, 0, 1.25, 1, 0.75);
+  k.box(0.62, 2.1, 0.62, M.stone, 0, 3.4, 0.95); k.box(0.78, 0.1, 0.78, M.stone, 0, 4.47, 0.95);
+  // the lean-to
+  for (const [x, z, h] of [[-2.0, -1.65, 2.5], [2.0, -1.65, 2.5], [-2.0, 1.2, 3.15], [2.0, 1.2, 3.15]]) k.box(0.17, h, 0.17, M.timber, x, h / 2, z);
+  k.log(0.1, M.timber, -2.25, 2.48, -1.65, 2.25, 2.48, -1.65, 8, M.ends);
+  const tilt = Math.atan2(3.15 - 2.5, 2.85);
+  for (const x of [-2.0, 2.0]) k.log(0.08, M.timber, x, 2.45, -1.95, x, 3.2, 1.4, 7);
+  k.put(boxG(4.7, 0.24, 3.8, M.thatch), M.thatch, 0, 2.92, -0.25, -tilt);
+  k.put(boxG(4.8, 0.14, 0.5, M.thatch), M.thatch, 0, 2.6, -2.05, -tilt * 0.5);
+  // anvil on a stump
+  k.put(latheG([[0.34, 0], [0.3, 0.1], [0.28, 0.5]], M.bark, 12), M.bark, 0.6, 0, -0.9);
+  k.put(discG(0.28, M.ends, 12), M.ends, 0.6, 0.5, -0.9, -Math.PI / 2);
+  k.box(0.26, 0.1, 0.2, M.iron, 0.6, 0.55, -0.9); k.box(0.15, 0.13, 0.12, M.iron, 0.6, 0.66, -0.9);
+  k.box(0.46, 0.14, 0.2, M.iron, 0.6, 0.79, -0.9);
+  k.put(new THREE.ConeGeometry(0.075, 0.3, 8), M.iron, 0.98, 0.8, -0.9, 0, 0, -Math.PI / 2);
+  k.box(0.04, 0.04, 0.3, M.timber, 0.55, 0.9, -0.95, 0, 0.5, 0); k.box(0.1, 0.06, 0.06, M.iron, 0.5, 0.9, -1.07, 0, 0.5, 0);   // hammer
+  // quench tub, bellows, tongs and bars on the wall
+  barrelG(k, M, -1.1, 0, -0.6, 0.55, 0.3, true);
+  k.box(0.68, 0.16, 0.42, M.sack, -1.12, 0.98, 0.45, 0, 0, 0.12);
+  k.box(0.7, 0.04, 0.44, M.timber, -1.12, 1.07, 0.45, 0, 0, 0.18);
+  k.log(0.03, M.iron, -0.78, 0.95, 0.45, -0.55, 0.9, 0.45, 5);
+  for (let i = 0; i < 4; i++) k.box(0.025, 0.55, 0.02, M.iron, 0.55 + i * 0.12, 1.7, 0.9, 0, 0, R(-0.1, 0.1));
+  g.add(k.build());
+  const tub = new THREE.Mesh(new THREE.CircleGeometry(0.31, 14), new THREE.MeshStandardMaterial({ color: 0x0a161c, roughness: 0.08 }));
+  tub.rotation.x = -Math.PI / 2; tub.position.set(-1.1, 0.5, -0.6); g.add(tub);
+  // the coals: glowing, a light over them
+  const coals = new THREE.MeshStandardMaterial({ color: 0x1a0a05, emissive: 0xff4a10, emissiveIntensity: 1.6, roughness: 1 });
+  const ck = kit(); for (let i = 0; i < 22; i++) ck.put(stoneG(R(0.06, 0.1), M.stone), coals, R(-0.5, 0.5), 0.92, R(0.1, 0.7), R(0, 3), R(0, 3), R(0, 3), 1, 0.6, 1);
+  g.add(ck.build(false));
+  const fl = new THREE.PointLight(0xff6a20, 6, 7, 2); fl.position.set(0, 1.4, 0.1); g.add(fl);
+  const hl = halo(2.4, 0xff5a18, 0.3); hl.sp.position.set(0, 1.25, 0.3); g.add(hl.sp);
+  lights.push({ kind: 'forge', always: true, light: fl, lightBase: 6, mat: coals, matBase: 1.6, halos: [hl], rows: [row(fl, 7, 0xff6a20, 6)] });
+  return g;
+}
+
+function particles(n, kind) {
+  const geo = new THREE.BufferGeometry(), seed = new Float32Array(n);
+  for (let i = 0; i < n; i++) seed[i] = (i * 0.618034) % 1;
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+  const spark = kind === 'spark';
+  const mat = new THREE.ShaderMaterial({
+    name: spark ? 'sparks' : 'smoke', transparent: true, depthWrite: false,
+    blending: spark ? THREE.AdditiveBlending : THREE.NormalBlending,
+    uniforms: { uT: { value: 0 }, uWind: { value: new THREE.Vector2(0.3, 0.1) }, uPx: { value: 1 }, uK: { value: 1 } },
+    vertexShader: `uniform float uT, uPx, uK; uniform vec2 uWind; attribute float aSeed; varying float vA;
+      void main() {
+        float speed = ${spark ? '0.55 + 0.5 * fract(aSeed * 7.3)' : '0.09 + 0.05 * fract(aSeed * 3.7)'};
+        float life = fract(uT * speed + aSeed);
+        float a = aSeed * 40.0;
+        vec3 p = vec3(cos(a), 0.0, sin(a)) * ${spark ? '(0.15 + 0.35 * life)' : '(0.1 + 0.9 * life)'};
+        p.y = ${spark ? '0.5 + life * (1.8 + 2.0 * fract(aSeed * 13.1))' : '1.2 + life * 5.5'};
+        p.xz += uWind * life * life * ${spark ? '1.5' : '4.0'};
+        p.x += sin(uT * 3.0 + a) * 0.08 * life;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mv;
+        float size = ${spark ? '0.05 * (1.0 - life)' : '(0.6 + 2.2 * life)'};
+        gl_PointSize = max(1.0, size * uPx / -mv.z);
+        vA = ${spark ? '(1.0 - life) * step(0.04, life)' : 'smoothstep(0.0, 0.15, life) * (1.0 - life) * 0.22'} * uK;
+      }`,
+    fragmentShader: `varying float vA;
+      void main() {
+        vec2 d = gl_PointCoord - 0.5; float r = dot(d, d) * 4.0;
+        if (r > 1.0) discard;
+        ${spark ? 'gl_FragColor = vec4(vec3(1.0, 0.6, 0.2) * 2.0, vA * (1.0 - r));'
+                : 'gl_FragColor = vec4(vec3(0.28, 0.27, 0.26), vA * (1.0 - r) * (1.0 - r));'}
+      }`,
+  });
+  const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; pts.renderOrder = spark ? 5 : 6;
+  return pts;
+}
+function campfire(M, lights, group, x, y, z, R) {
+  const g = new THREE.Group(); g.position.set(x, y, z);
+  const k = kit();
+  // a ring of field stones, an ash bed, charred logs leant together
+  for (let i = 0; i < 13; i++) {
+    const a = i / 13 * Math.PI * 2 + R(-0.1, 0.1), rr = 0.78 + R(-0.04, 0.05);
+    k.put(stoneG(R(0.16, 0.23), M.stone), M.stone, Math.cos(a) * rr, 0.08, Math.sin(a) * rr, R(0, 3), R(0, 3), R(0, 3), 1.15, R(0.6, 0.85), 1.1);
+  }
+  k.put(discG(0.66, M.char, 16), M.char, 0, 0.03, 0, -Math.PI / 2);
+  for (let i = 0; i < 6; i++) {
+    const a = i / 6 * Math.PI * 2 + R(-0.2, 0.2);
+    k.log(R(0.055, 0.075), M.char, Math.cos(a) * 0.55, 0.06, Math.sin(a) * 0.55, Math.cos(a) * 0.06, 0.62, Math.sin(a) * 0.06, 7, M.char);
+  }
+  g.add(k.build());
+  // embers among the logs: glowing, they pulse with the fire
+  const ember = new THREE.MeshStandardMaterial({ color: 0x150804, emissive: 0xff5a14, emissiveIntensity: 2, roughness: 1 });
+  const ek = kit(); for (let i = 0; i < 16; i++) { const a = R(0, 6.3), rr = R(0, 0.38); ek.put(stoneG(R(0.04, 0.08), M.stone), ember, Math.cos(a) * rr, 0.07, Math.sin(a) * rr, R(0, 3), R(0, 3), R(0, 3), 1, 0.6, 1); }
+  g.add(ek.build(false));
+  // the flames: two sets of three crossed planes, an inner one smaller and brighter
+  const mats = [];
+  for (const [sz, hgt, sd] of [[1.15, 1.7, 0.13], [0.7, 1.15, 0.71]]) {
+    const m = flameMaterial(sd); mats.push(m);
+    const planes = [0, 1, 2].map(i => { const p = new THREE.PlaneGeometry(sz, hgt); p.translate(0, hgt / 2, 0); p.rotateY(i * Math.PI / 3 + sd); return p; });
+    const mesh = new THREE.Mesh(mergeGeometries(planes), m); mesh.position.y = 0.08; mesh.renderOrder = 5; g.add(mesh);
+  }
+  const sparks = particles(36, 'spark'), smoke = particles(18, 'smoke');
+  g.add(sparks); g.add(smoke);
+  const light = new THREE.PointLight(0xff8a3a, 16, 16, 2); light.position.y = 1.0; light.castShadow = false; g.add(light);
+  const hl = halo(5, 0xff8a3a, 0.35); hl.sp.position.y = 0.9; g.add(hl.sp);
+  lights.push({ kind: 'fire', always: true, light, lightBase: 16, mat: ember, matBase: 2.0, halos: [hl], rows: [row(light, 16, 0xff8a3a, 16)] });
   group.add(g);
-  return t => {
-    flames.forEach((f, i) => { const k = 0.85 + Math.sin(t * 9 + i * 2.1) * 0.12 + Math.sin(t * 23 + i) * 0.05; f.scale.set(0.6 * k, 1.15 * k, 1); f.position.y = 0.6 + 0.05 * Math.sin(t * 7 + i); });
-    light.intensity = 16 + Math.sin(t * 11) * 2.5 + Math.sin(t * 27) * 1.2;
+  return (t, renderer) => {
+    for (const m of mats) m.uniforms.uT.value = t;
+    const px = renderer ? renderer.domElement.height / (2 * Math.tan(Math.PI * 70 / 360)) : 600;
+    for (const p of [sparks, smoke]) { p.material.uniforms.uT.value = t; p.material.uniforms.uPx.value = px; }
   };
 }
 
+// --------------------------------------------------------------------------------------------- loading a place
 export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
   say('Raising Blockshire…');
   const list = ['blockshire'];
   const B = `${contentBase}/core/assets/building`;
-  const [timber, planks, thatch, stone, bark] = await Promise.all([
+  const [timber, planks, thatch, stone, bark, plaster] = await Promise.all([
     material(B, 'timber', 1.6, { color: new THREE.Color(1.55, 1.42, 1.25) }), material(B, 'planks', 1.4, { color: new THREE.Color(1.5, 1.38, 1.2) }),
     material(B, 'thatch', 2.0, { roughness: 1, color: new THREE.Color(1.9, 1.55, 1.0) }),
-    material(B, 'stone', 1.6, { color: new THREE.Color(1.35, 1.32, 1.28) }), material(B, 'bark', 1.2, { color: new THREE.Color(1.35, 1.3, 1.2) })]);
-  const M = { timber, planks, thatch, stone, bark, walls: planks };
+    material(B, 'stone', 1.6, { color: new THREE.Color(1.35, 1.32, 1.28) }), material(B, 'bark', 1.2, { color: new THREE.Color(1.35, 1.3, 1.2) }),
+    material(B, 'plaster', 2.0, { color: new THREE.Color(0.95, 0.85, 0.7), roughness: 1 })]);
+  const M = {
+    timber, planks, thatch, stone, bark, plaster, walls: planks,
+    ends: tinted(timber, new THREE.Color(2.1, 1.75, 1.3)),                                           // end grain of cut logs
+    char: tinted(bark, new THREE.Color(0.22, 0.19, 0.17), { roughness: 1 }),                          // charred wood
+    iron: new THREE.MeshStandardMaterial({ color: 0x2a2a2d, roughness: 0.55, metalness: 0.75 }),
+    sack: tinted(plaster, new THREE.Color(1.25, 1.08, 0.82), { roughness: 1 }),                       // sackcloth, rope, leather
+  };
   const group = new THREE.Group(); scene.add(group);
-  const lights = [], tickers = [], solids = [], npcs = [];
+  const lights = [], tickers = [], solids = [], npcs = [], doors = [], rooms = [], candles = [];   // rooms: the houses' insides
+  let fixed = [];   // the solids that never change; solids = these + the doors that are shut
   const bare = [];   // where no grass grows: [cx, cz, hx, hz, deg] boxes and [cx, cz, r] discs
   for (const id of list) {
     const p = await (await fetch(`${contentBase}/core/places/${id}.json`)).json();
     const [ox, oz] = p.origin || [0, 0];
     ground.paintEarth && ground.paintEarth(p.paths, ox, oz);
-    for (const h of p.huts || []) {
+    (p.huts || []).forEach((h, i) => {
       const x = ox + h.pos[0], z = oz + h.pos[1];
-      bare.push([x, z, h.size[0] / 2 + 0.25, h.size[1] / 2 + 0.25, h.rot || 0]);
-      const o = hut(h, M, lights); o.position.set(x, ground.height(x, z) - 0.05, z); o.rotation.y = THREE.MathUtils.degToRad(h.rot || 0); group.add(o);
+      const pd = h.porch ? (Array.isArray(h.porch) ? h.porch[1] : 1.9) + 0.4 : 0;   // a porch: no grass under it either
+      bare.push([x, z, h.size[0] / 2 + 0.5, h.size[1] / 2 + 0.5 + pd, h.rot || 0]);
+      const hs = house(h, M, lights, 101 + i * 17), o = hs.group;
+      o.position.set(x, ground.height(x, z) - 0.04, z); o.rotation.y = THREE.MathUtils.degToRad(h.rot || 0); group.add(o);
+      for (const f of hs.tickers) tickers.push(f);
+      for (const c of hs.candles) candles.push({ ...c, house: o });
+      rooms.push({ x, z, c: Math.cos(o.rotation.y), s: Math.sin(o.rotation.y), hw: h.size[0] / 2 - 0.15, hd: h.size[1] / 2 - 0.1, door: hs.door });
+      const dd = (p.doors || []).find(e => e.id === hs.door.id);
+      if (dd && hs.door.id) doors.push(Object.assign(hs.door, { y: o.position.y + hs.door.mid, at: [dd.at[0] + ox, dd.at[1] + oz], solid: [dd.solid[0] + ox, dd.solid[1] + oz, dd.solid[2], dd.solid[3], dd.solid[4], dd.solid[5]] }));   // the same door the house (and its shelter) knows
+    });
+    if (p.fence) {
+      const f = p.fence;
+      const gates = (f.gates || [{ side: 's', at: f.gate || [0, 0], main: true }]).map(g => ({ ...g, at: (g.side === 'n' || g.side === 's') ? [g.at[0] + ox, g.at[1] + ox] : [g.at[0] + oz, g.at[1] + oz] }));
+      palisade({ ...f, rect: [f.rect[0] + ox, f.rect[1] + oz, f.rect[2] + ox, f.rect[3] + oz], gates }, ground, M, group, lights);
     }
-    if (p.fence) palisade({ ...p.fence, rect: [p.fence.rect[0] + ox, p.fence.rect[1] + oz, p.fence.rect[2] + ox, p.fence.rect[3] + oz], gate: [p.fence.gate[0] + ox, p.fence.gate[1] + ox] }, ground, M, group);
     if (p.well) {
-      const [x, z] = [ox + p.well.pos[0], oz + p.well.pos[1]], y = ground.height(x, z);
-      bare.push([x, z, 1.05]);
-      const ring = cyl(0.95, 0.95, 0.85, stone, 16); ring.position.set(x, y + 0.42, z); group.add(ring);
-      const water = new THREE.Mesh(new THREE.CircleGeometry(0.8, 16), new THREE.MeshStandardMaterial({ color: 0x0c1a20, roughness: 0.1 })); water.rotation.x = -Math.PI / 2; water.position.set(x, y + 0.6, z); group.add(water);
-      for (const s of [-1, 1]) group.add(at(cyl(0.08, 0.08, 2.3, bark, 6), x + s * 0.85, y + 1.15, z));
-      const roof = box(2.2, 0.12, 1.4, planks); roof.position.set(x, y + 2.35, z); roof.rotation.x = 0.0; group.add(roof);
+      const [x, z] = [ox + p.well.pos[0], oz + p.well.pos[1]];
+      bare.push([x, z, 1.3]);
+      const o = well(M, rng(7)); o.position.set(x, ground.height(x, z) - 0.03, z); o.rotation.y = THREE.MathUtils.degToRad(p.well.rot || 30); group.add(o);
     }
     if (p.forge) {
-      const [x, z] = [ox + p.forge.pos[0], oz + p.forge.pos[1]], y = ground.height(x, z);
-      bare.push([x, z, 1.25, 0.85, p.forge.rot || 0]);
-      const f = new THREE.Group(); f.position.set(x, y, z); f.rotation.y = THREE.MathUtils.degToRad(p.forge.rot || 0);
-      f.add(at(box(2.2, 1.0, 1.4, stone), 0, 0.5, 0));
-      const coals = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.08, 0.8), new THREE.MeshStandardMaterial({ color: 0x1a0a05, emissive: 0xff4a10, emissiveIntensity: 1.6 })); coals.position.y = 1.02; f.add(coals);
-      const fl = new THREE.PointLight(0xff6a20, 6, 7, 2); fl.position.y = 1.4; f.add(fl); lights.push(fl);
-      f.add(at(box(0.45, 0.35, 0.25, new THREE.MeshStandardMaterial({ color: 0x2a2a2e, metalness: 0.8, roughness: 0.4 })), 1.6, 0.75, 0));
-      group.add(f);
+      const [x, z] = [ox + p.forge.pos[0], oz + p.forge.pos[1]];
+      bare.push([x, z, 2.4, 2.1, p.forge.rot || 0]);
+      const o = smithy(M, lights, rng(11)); o.position.set(x, ground.height(x, z) - 0.03, z); o.rotation.y = THREE.MathUtils.degToRad(p.forge.rot || 0); group.add(o);
     }
-    if (p.fire) { const [x, z] = [ox + p.fire.pos[0], oz + p.fire.pos[1]]; bare.push([x, z, 1.15]); tickers.push(campfire(M, lights, group, x, ground.height(x, z), z)); }
-    for (const pr of p.props || []) {
-      const o = prop(pr, M); if (!o) continue;
+    if (p.fire) { const [x, z] = [ox + p.fire.pos[0], oz + p.fire.pos[1]]; bare.push([x, z, 1.15]); tickers.push(campfire(M, lights, group, x, ground.height(x, z), z, rng(5))); }
+    (p.props || []).forEach((pr, i) => {
+      const o = prop(pr, M, 300 + i * 13); if (!o) return;
       const [x, z] = [ox + pr.pos[0], oz + pr.pos[1]];
       o.position.set(x, ground.height(x, z), z); o.rotation.y = THREE.MathUtils.degToRad(pr.rot || 0); group.add(o);
       const SOLID = { barrel: [0.4, 0.4], crate: [0.5, 0.5], cart: [1.05, 0.75], haystack: [1.1, 1.1], logpile: [1.45, 0.65] };
       if (SOLID[pr.kind]) bare.push([x, z, ...SOLID[pr.kind], pr.rot || 0]);
-      if (pr.kind === 'lamppost') { const l = new THREE.PointLight(0xffb050, 4, 10, 2); const r = (pr.rot || 0) * Math.PI / 180; l.position.set(x + 0.42 * Math.cos(r), ground.height(x, z) + 2.2, z - 0.42 * Math.sin(r)); group.add(l); lights.push(l); }
-    }
-    for (const s of p.solids || []) solids.push([s[0] + ox, s[1] + oz, s[2], s[3], s[4], s[5]]);
+      if (pr.kind === 'lamppost') {
+        const l = new THREE.PointLight(0xffb050, 0, 10, 2); const r = (pr.rot || 0) * Math.PI / 180; l.position.set(x + 0.42 * Math.cos(r), ground.height(x, z) + 2.2, z - 0.42 * Math.sin(r)); group.add(l);
+        const hl = halo(1.7, 0xffb050, 0.55); hl.sp.position.set(l.position.x, l.position.y + 0.05, l.position.z); group.add(hl.sp);
+        lights.push({ kind: 'lamp', light: l, lightBase: 4, mat: o.userData.glass, matBase: 1.6, halos: [hl], rows: [row(l, 10, 0xffb050, 4)] });
+      }
+    });
+    for (const s of p.solids || []) fixed.push([s[0] + ox, s[1] + oz, s[2], s[3], s[4], s[5]]);
     for (const n of p.npcs || []) npcs.push({ ...n, x: ox + n.pos[0], z: oz + n.pos[1] });
     for (const n of p.guards || []) npcs.push({ ...n, role: n.role || 'guard', x: ox + n.pos[0], z: oz + n.pos[1] });
   }
-  group.traverse(o => { if (o.isMesh) { o.matrixAutoUpdate = true; } });
+  // nothing of a place moves (but doors and fires, which do so themselves): no matrix work each frame
+  group.updateMatrixWorld(true);
+  // where the lights stand, for lamps.js; each source its own moment to be lit (lanterns first) and its own flicker
+  for (const c of candles) c.world = c.house.localToWorld(c.at.clone());
+  const rows = [];
+  lights.forEach((s, i) => {
+    s.ph = (Math.sin(i * 91.7 + 3.1) * 43758.5453) % 1; s.ph = Math.abs(s.ph);
+    s.th = s.kind === 'lamp' || s.kind === 'torch' ? 0.12 + 0.22 * s.ph : 0.05 + 0.4 * s.ph;
+    s.bed = 0.6 + 1.8 * s.ph;   // the hour the people of this hut go to bed
+    for (const r of s.rows || []) { r.pos = r.anchor.getWorldPosition(new THREE.Vector3()); rows.push(r); }
+  });
+  lamps.place(rows);
+  const flicker = (s, t) => {
+    const p = s.ph * 40;
+    switch (s.kind) {
+      case 'fire': return 1 + Math.sin(t * 11 + p) * 0.15 + Math.sin(t * 27 + p) * 0.07;
+      case 'torch': return 1 + Math.sin(t * 13 + p) * 0.12 + Math.sin(t * 31 + p) * 0.08;
+      case 'forge': return 1 + Math.sin(t * 2.3 + p) * 0.08;
+      case 'window': return 1 + Math.sin(t * 3.1 + p) * 0.05 + Math.sin(t * 11 + p) * 0.03;
+      default: return 1 + Math.sin(t * 7 + p) * 0.03;
+    }
+  };
+  let renderer = null, lastT = 0;
+  // solids as one list the player keeps (its contents change when doors open and shut)
+  const refit = () => { solids.length = 0; solids.push(...fixed); for (const d of doors) if (!d.open) solids.push(d.solid); };
+  refit();
   return {
-    solids, npcs, mask: grassMask(bare),
-    update(t) { for (const f of tickers) f(t); },
+    solids, npcs, doors, mask: grassMask(bare),
+    /** the doors as the house says they are (welcome: {id: open}; a door message: one) */
+    setDoors(map, instant = false) {
+      for (const d of doors) if (map && d.id in map) {
+        d.open = !!map[d.id];
+        if (instant) { d.t = d.open ? 1 : 0; for (const l of d.leaves) l.g.rotation.y = -l.s * 1.6 * d.t; }
+      }
+      refit();
+    },
+    /** how sheltered one is at (x, z) by a house: 1 inside with the door shut, 0.6 with it open, 0 not in a house */
+    shelter(x, z) {
+      for (const r of rooms) {
+        const dx = x - r.x, dz = z - r.z, lx = dx * r.c - dz * r.s, lz = dx * r.s + dz * r.c;   // into the house's frame
+        if (Math.abs(lx) < r.hw && Math.abs(lz) < r.hd) return r.door && r.door.t > 0.15 ? 0.6 : 1;
+      }
+      return 0;
+    },
+    /** candles as the house says they are ({id: on}) */
+    setSwitches(map) { for (const c of candles) if (map && c.id in map) c.on = !!map[c.id]; },
+    /** the candles the camera looks at (the crosshair on the group), within reach, or null */
+    candlesAimed(cam, reach = 1.4) {
+      const f = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion), v = new THREE.Vector3();
+      let best = null, bs = 1;
+      for (const c of candles) {
+        v.copy(c.world).sub(cam.position);
+        if (v.length() > reach) continue;   // within arm's reach of the flames
+        const along = v.dot(f); if (along <= 0.1) continue;
+        const off = Math.sqrt(Math.max(0, v.lengthSq() - along * along)) / c.r;
+        if (off < bs) { bs = off; best = c; }
+      }
+      return best;
+    },
+    /** the door the camera looks at (the crosshair on the doorway), within reach, or null */
+    doorAimed(cam, reach = 1.7) {
+      const f = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+      let best = null, bs = 1;
+      for (const d of doors) {
+        const vx = d.at[0] - cam.position.x, vy = d.y - cam.position.y, vz = d.at[1] - cam.position.z;
+        if (Math.hypot(vx, vz) > reach) continue;   // within arm's reach (from inside: past the wall's thickness)
+        const along = vx * f.x + vy * f.y + vz * f.z; if (along <= 0.1) continue;
+        // where the line of sight passes the doorway: how far beside it and above or below its middle
+        const ox = vx - f.x * along, oy = vy - f.y * along, oz = vz - f.z * along;
+        const side = Math.hypot(ox, oz) / (d.w / 2 + 0.15), up = Math.abs(oy) / (d.half + 0.1), s = Math.max(side, up);
+        if (s < bs) { bs = s; best = d; }
+      }
+      return best;
+    },
+    /** the door one could open or shut from (x, z): the nearest within reach, or null */
+    doorNear(x, z, reach = 2.2) {
+      let best = null, bd = reach;
+      for (const d of doors) { const dist = Math.hypot(d.at[0] - x, d.at[1] - z); if (dist < bd) { bd = dist; best = d; } }
+      return best;
+    },
+    /** for the fire's sparks and smoke: how big a point is on this screen */
+    setRenderer(r) { renderer = r; },
+    /** t: seconds; night: 0 day .. 1 full night (the sky's darkness, dark weather a little); hour: of the game day */
+    update(t, night = 0, hour = 12) {
+      for (const f of tickers) f(t, renderer);
+      // candles: lit or out (as someone left them), each flame flickering a little on its own
+      for (const c of candles) {
+        let flick = 0;
+        c.flames.forEach((f, i) => {
+          f.visible = c.on;
+          if (!c.on) return;
+          const q = 0.9 + Math.sin(t * 11 + i * 2.7) * 0.06 + Math.sin(t * 23 + i * 1.3) * 0.04, b = f.userData.base;
+          f.scale.set(b[0] * q, b[1] * q, 1); flick += q;
+        });
+        c.light.intensity = c.on ? c.lightBase * flick / c.flames.length : 0;
+      }
+      // doors swing (inwards) towards how they should be
+      const dt = Math.min(0.1, Math.max(0, t - (lastT || t))); lastT = t;
+      for (const d of doors) {
+        const want = d.open ? 1 : 0;
+        if (d.t === want) continue;
+        d.t = want > d.t ? Math.min(1, d.t + dt * 1.6) : Math.max(0, d.t - dt * 1.6);
+        const e = d.t * d.t * (3 - 2 * d.t);
+        for (const l of d.leaves) l.g.rotation.y = -l.s * 1.6 * e;
+      }
+      for (const s of lights) {
+        let on = s.always ? 1 : smooth(s.th, s.th + 0.12, night);
+        if (s.kind === 'window' && !s.sleeps) on = Math.max(on, 0.4);   // the hearth burns by day too
+        if (s.sleeps && hour < 5.2) on *= 1 - smooth(s.bed, s.bed + 0.15, hour) * (1 - smooth(5.0, 5.2, hour));
+        const k = on * flicker(s, t);
+        if (s.light) s.light.intensity = s.lightBase * k;
+        if (s.mat) s.mat.emissiveIntensity = s.matBase * k;
+        for (const h of s.halos) h.sp.material.opacity = h.base * k * (0.1 + 0.9 * night);
+        for (const r of s.rows) lamps.set(r.row, r.col.r * r.I * k, r.col.g * r.I * k, r.col.b * r.I * k);
+        if (s.flames) s.flames.forEach((f, i) => { const q = (0.85 + Math.sin(t * 9 + i * 2.1 + s.ph * 9) * 0.12) * on, b = f.userData.base || [0.28, 0.5]; f.scale.set(b[0] * q, b[1] * q, 1); f.visible = on > 0.02; });
+        if (s.show) for (const m of s.show) m.visible = on > 0.05;
+      }
+    },
   };
 }
 

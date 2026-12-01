@@ -3,6 +3,7 @@
 // splits each 2 m cell along the same diagonal as the house does (server/src/ground.rs).
 
 import * as THREE from 'three';
+import { lamps } from './lamps.js';
 
 const TILE = 64;                                  // metres per tile
 const SKIRT = Number(new URLSearchParams(location.search).get('skirt') ?? 4);   // a tile's skirt against cracks (m)
@@ -104,12 +105,15 @@ export async function loadGround(contentBase, say) {
   const material = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0 });
   material.defines = { DETAIL: 1 };
   material.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, uniforms);
+    Object.assign(sh.uniforms, uniforms, lamps.uniforms);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWP; varying vec3 vWN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz; vWN = normalize(mat3(modelMatrix) * objectNormal);');
     sh.fragmentShader = sh.fragmentShader
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        reflectedLight.directDiffuse += diffuseColor.rgb * lampLight(vWP, normalize(vWN), uLampV);   // window light (lamps.js)`)
       .replace('#include <common>', `#include <common>
+        ${lamps.glsl}
         precision highp sampler2DArray;
         uniform sampler2DArray tColors, tNormals; uniform sampler2D tW0, tW1; uniform vec4 uExt; uniform float uTile, uSoft, uWet, uDry, uSnowCover;
         varying vec3 vWP; varying vec3 vWN;

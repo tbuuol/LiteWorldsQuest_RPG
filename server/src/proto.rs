@@ -7,9 +7,9 @@
 //!   0x81 SNAP    tick u32, n u16, then n x [id u32, x i32, y i32, z i32, yaw u16, pitch i16, anim u8]
 //!   0x82 FIX     seq u16, x i32, y i32, z i32        the house did not accept the move: be here
 //! Both ways (text, JSON) {"t": ...}
-//!   house: welcome {id, tag, zone, pos, yaw, hz}  ·  spawn {id, kind, tag}  ·  despawn {id}  ·  say {from, text}
-//!          kick {why}
-//!   client: say {text}
+//!   house: welcome {id, tag, zone, pos, yaw, hz, doors {id: open}}  ·  spawn {id, kind, tag}  ·  despawn {id}
+//!          say {from, text}  ·  door {id, open}  ·  switch {id, on}  ·  kick {why}   (welcome also: switches {id: on})
+//!   client: say {text}  ·  use {id} (a door one stands by opens/shuts, candles go on/out; door {id} as before)
 
 pub const MOVE: u8 = 0x01;
 pub const SNAP: u8 = 0x81;

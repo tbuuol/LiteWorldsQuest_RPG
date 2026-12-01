@@ -183,7 +183,9 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    let mut world = world::World::new(ground, places, store, looks, [0.0, 0.0]);
+    // where a new traveller first stands: the place's baked spawn (the elder's hall), else the middle of the world
+    let spawn = places.spawn.unwrap_or([0.0, 0.0, 0.0]);
+    let mut world = world::World::new(ground, places, store, looks, spawn);
     world.dev = cfg.dev;
     let sim = tokio::spawn(world.run(rx));
     let listener = match TcpListener::bind(&bind).await {

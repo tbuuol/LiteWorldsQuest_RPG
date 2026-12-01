@@ -1,0 +1,81 @@
+{
+ "shirt": {
+  "slot": "torso",
+  "fabric": "linen"
+ },
+ "tunic": {
+  "slot": "torso",
+  "fabric": "wool"
+ },
+ "robe": {
+  "slot": "torso",
+  "fabric": "wool",
+  "hides": [
+   "legs"
+  ]
+ },
+ "longsleeve": {
+  "slot": "arms",
+  "fabric": "linen"
+ },
+ "shortsleeve": {
+  "slot": "arms",
+  "fabric": "linen"
+ },
+ "trousers": {
+  "slot": "legs",
+  "fabric": "wool"
+ },
+ "breeches": {
+  "slot": "legs",
+  "fabric": "linen"
+ },
+ "boots": {
+  "slot": "feet",
+  "fabric": "leather"
+ },
+ "shoes": {
+  "slot": "feet",
+  "fabric": "leather"
+ },
+ "apron": {
+  "slot": "apron",
+  "fabric": "linen"
+ },
+ "smithapron": {
+  "slot": "apron",
+  "fabric": "leather"
+ },
+ "cloak": {
+  "slot": "cloak",
+  "fabric": "wool"
+ },
+ "cap": {
+  "slot": "hat",
+  "fabric": "wool",
+  "hides": [
+   "hair"
+  ]
+ },
+ "cowl": {
+  "slot": "hat",
+  "fabric": "wool",
+  "hides": [
+   "hair"
+  ]
+ },
+ "scarf": {
+  "slot": "hat",
+  "fabric": "linen",
+  "hides": [
+   "hair"
+  ]
+ },
+ "brimhat": {
+  "slot": "hat",
+  "fabric": "leather",
+  "hides": [
+   "hair"
+  ]
+ }
+}

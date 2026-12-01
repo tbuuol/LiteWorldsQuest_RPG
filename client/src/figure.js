@@ -18,7 +18,7 @@ const NATURAL = { walk: 1.45, run: 3.1, sprint: 5.6, side_walk: 0.5, side_run: 1
  */
 export async function recipeFor(base, m, npc = null) {
   const cat = await standardCatalogue(base);
-  if (npc) return npc.body || npc.look ? standardForNpc(cat, npc) : diceStandard(cat, npc.seed ?? npc.id, { outfit: 'peasant' });
+  if (npc) return npc.body || npc.look || npc.role ? standardForNpc(cat, npc) : diceStandard(cat, npc.seed ?? npc.id);
   return (m.look && checkStandard(cat, m.look)) || diceStandard(cat, m.id);
 }
 

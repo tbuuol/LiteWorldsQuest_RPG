@@ -21,23 +21,70 @@ import { createQuality } from './quality.js';
 import { createGrade } from './grade.js';
 import { createWater } from './water.js';
 import { wind } from './wind.js';
-import { setClock } from './clock.js';
+import { setClock, worldTime } from './clock.js';
 import { setWeather } from './weather.js';
 import { createRain } from './rain.js';
 import { createAudio } from './audio.js';
+import { TOUCH, createTouch } from './touch.js';
 
 const Q = new URLSearchParams(location.search);
 const $ = s => document.querySelector(s);
 const boot = createBoot($('#boot'));   // the curtain while the world is made (boot.js)
 const say = t => boot.say(t);
+// the size the game has on the page: the box it sits in (not innerWidth: a zoomed-out mobile page reports a bigger
+// window, a canvas made that big makes the page zoom out further, and so on)
+const VW = () => document.getElementById('view').clientWidth || innerWidth, VH = () => document.getElementById('view').clientHeight || innerHeight;
 const CONTENT = Q.get('content') || new URL('../content', location.href).href.replace(/\/$/, '');
 
+// what went wrong, on the screen (a phone has no console to look at): a panel on top, tap to close it
+let gpuInfo = '', lostCheck = () => false, errCount = 0;
+const seen = new Map();   // the same message again only counts up
+function oops(text) {
+  errCount++;
+  let el = document.getElementById('oops');
+  if (!el) {
+    el = document.createElement('div'); el.id = 'oops';
+    el.addEventListener('click', () => { el.remove(); seen.clear(); });
+    document.body.appendChild(el);
+  }
+  text = String(text).replace(/\s+\n/g, '\n').slice(0, 1200);
+  if (lostCheck()) text += '  [context lost]';
+  const key = text.slice(0, 160);
+  if (seen.has(key)) { const s = seen.get(key); s.n++; s.d.dataset.n = `×${s.n}`; s.d.textContent = `${s.n}× ${s.text}`; return; }
+  if (el.childElementCount >= 12) return;
+  const d = document.createElement('div'); d.textContent = text; el.appendChild(d);
+  seen.set(key, { n: 1, d, text });
+  if (gpuInfo && !el.dataset.gpu) { el.dataset.gpu = 1; const g = document.createElement('div'); g.className = 'gpu'; g.textContent = gpuInfo; el.appendChild(g); }
+}
+addEventListener('error', e => oops(`Error: ${e.message} (${(e.filename || '').split('/').pop()}:${e.lineno})`));
+addEventListener('unhandledrejection', e => oops(`Error: ${e.reason && e.reason.message || e.reason}`));
+{ const ce = console.error.bind(console); console.error = (...a) => { ce(...a); oops(a.map(x => x && x.message || String(x)).join(' ')); }; }
+
 async function start() {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-  renderer.setSize(innerWidth, innerHeight);
+  const renderer = new THREE.WebGLRenderer({ antialias: !TOUCH, powerPreference: 'high-performance' });
+  renderer.setSize(VW(), VH(), false);   // false: the canvas keeps its CSS size (100 %), never a pixel width of its own
   $('#view').appendChild(renderer.domElement);
+  {
+    const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info');
+    gpuInfo = `GPU: ${ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)} · fragment uniforms ${gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS)} · vertex uniforms ${gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS)} · varyings ${gl.getParameter(gl.MAX_VARYING_VECTORS)} · texture ${gl.getParameter(gl.MAX_TEXTURE_SIZE)} · ${innerWidth}×${innerHeight} @${devicePixelRatio}`;
+    renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); oops('The graphics gave up (WebGL context lost): probably out of graphics memory.'); });
+    renderer.domElement.addEventListener('webglcontextrestored', () => oops('The graphics came back (context restored).'));
+    // three reports shader errors itself (material type, the lines at fault) through console.error, shown by oops
+    lostCheck = () => gl.isContextLost();
+    // a test before anything is loaded: can this device build a transparent shader at all (with a fresh, empty GPU)?
+    const ps = new THREE.Scene(), pc = new THREE.PerspectiveCamera(60, 1, 0.1, 10);
+    const tm = new THREE.ShaderMaterial({ name: 'probe-transparent', transparent: true, depthWrite: false,
+      vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'void main() { gl_FragColor = vec4(1.0, 0.5, 0.2, 0.5); }' });
+    const pm = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), tm); pm.position.z = -2; ps.add(pm);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ name: 'probe-sprite', blending: THREE.AdditiveBlending, depthWrite: false })); sp.position.z = -3; ps.add(sp);
+    const before = errCount;
+    renderer.render(ps, pc);
+    if (errCount === before) gpuInfo += ' · probe at start: transparent OK'; else oops('Probe at start (nothing loaded yet): transparent FAILED');
+    tm.dispose(); sp.material.dispose(); pm.geometry.dispose();
+  }
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 3000);
+  const camera = new THREE.PerspectiveCamera(70, (VW() / VH()) || 1, 0.1, 3000);
 
   if (Q.has('time')) setClock({ hour: Number(Q.get('time')) });
   if (Q.has('day')) setClock({ day: Number(Q.get('day')) });
@@ -58,15 +105,17 @@ async function start() {
   const rain = createRain(scene, renderer);
   const audio = createAudio();
   const places = await loadPlaces(CONTENT, ground, scene, say);
+  places.setRenderer(renderer);   // the fire's sparks and smoke: how big a point is on this screen
   grass.setMask(places.mask);
+  clutter.setMask(places.mask);   // no ferns or dead wood inside houses
   const remotes = createRemotes(scene, camera, $('#hud'), CONTENT);
   remotes.people(places.npcs);   // the villagers as their places describe them
   const own = createSelf(scene, CONTENT, camera);   // the own body; the camera rides its eyes
 
   const quality = createQuality((L, lvl) => {
     renderer.setPixelRatio(Math.min(devicePixelRatio, L.dprMax || 1) * L.scale);
-    renderer.setSize(innerWidth, innerHeight);
-    grade.setPixelRatio(renderer.getPixelRatio()); grade.setSize(innerWidth, innerHeight); grade.setOn(L.grade !== false);
+    renderer.setSize(VW(), VH(), false);
+    grade.setPixelRatio(renderer.getPixelRatio()); grade.setSize(VW(), VH()); grade.setOn(L.grade !== false);
     rays = L.rays || 0;
     sky.setShadows(L.shadows, renderer);
     sky.setFog(L.fog);
@@ -79,10 +128,13 @@ async function start() {
     grass.configure(L.grass);
     clutter.configure(L.clutter);
     rain.configure([0.35, 0.5, 0.7, 0.85, 1][lvl] ?? 0.7);
-  }, Q.has('q') ? Number(Q.get('q')) : 2);
+  }, Q.has('q') ? Number(Q.get('q')) : TOUCH ? 0 : 2, TOUCH ? 1 : undefined);   // phones and tablets: light, no shadows
   if (Q.has('q')) quality.setFixed(Number(Q.get('q')));
 
-  addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); grade.setSize(innerWidth, innerHeight); });
+  // a tab opened in the background (phones) starts with a window of 0 x 0 and may not say when it grows: look each frame
+  let sizeW = -1, sizeH = -1, sizeNext = '', sizeSince = 0;   // -1: fit at the first frame (the camera may have been made with 0 / 0 = NaN aspect)
+  const fit = () => { sizeW = VW(); sizeH = VH(); if (!sizeW || !sizeH) return; camera.aspect = sizeW / sizeH; camera.updateProjectionMatrix(); renderer.setSize(sizeW, sizeH, false); grade.setSize(sizeW, sizeH); };
+  addEventListener('resize', fit);
 
   // the house
   say('Knocking at the house…');
@@ -102,10 +154,13 @@ async function start() {
     welcome(m) {
       me = m;
       player.place(m.pos[0], m.pos[1], m.pos[2], m.yaw);
+      places.setDoors(m.doors || {}, true);   // the doors as they stand now
+      places.setSwitches(m.switches || {});    // the candles too
       myLook = m.look || null;
       own.set(m.id, myLook);
       $('#who').textContent = m.tag ? '@' + m.tag : 'guest';
-      line(null, 'Welcome to LiteWorldsQuest. WASD to walk, Shift to run, Space to jump, Enter to chat, E to speak to villagers, M for sound on/off.');
+      line(null, TOUCH ? 'Welcome to LiteWorldsQuest. Left thumb to walk, right thumb to look around, the buttons to jump, run, talk to villagers and chat.'
+        : 'Welcome to LiteWorldsQuest. WASD to walk, Shift to run, Space to jump, Enter to chat, E to speak to villagers and open doors, M for sound on/off.');
     },
     spawn(m) { remotes.spawn(m); },
     despawn(m) { remotes.despawn(m); },
@@ -113,19 +168,22 @@ async function start() {
     snap(tick, list) { remotes.snap(list); },
     fix(seq, x, y, z) { player.fix(x, y, z); },
     say(m) { line(m.from, m.text, !!m.npc); if (m.npc) remotes.talking(m.npc); },
+    door(m) { places.setDoors({ [m.id]: m.open }); },
+    switch(m) { places.setSwitches({ [m.id]: m.on }); },
     close(why) { closed = why; },
   });
   player = createPlayer(camera, renderer.domElement, ground, net);
   player.setSolids(places.solids, collide);
+  const touch = createTouch(renderer.domElement, $('#hud'));   // phones and tablets (touch.js)
 
   // chat
   const chat = $('#chat'), hint = $('#hint');
   // how one looks: chosen on first entering, changed with C (creator.js; the house keeps it)
   const creator = () => openCreator({ contentBase: CONTENT, id: me.id, look: myLook, player,
     onDone: rec => { myLook = rec; net.look(rec); own.set(me.id, rec); } });
-  let near = null;   // the villager one could talk to now
+  let near = null;   // the villager one could talk to now, or the door one could open or shut (near.door)
   addEventListener('keydown', e => {
-    if (e.code === 'Enter') {
+    if (e.code === 'Enter' || e.key === 'Enter') {   // an on-screen keyboard often sends no code
       if (chat.style.display === 'block') {
         if (chat.value.trim()) net.say(chat.value.trim());
         chat.value = ''; chat.style.display = 'none'; player.setTyping(false); chat.blur();
@@ -136,7 +194,7 @@ async function start() {
     } else if (e.code === 'KeyC' && chat.style.display !== 'block' && me && !document.getElementById('creator')) {
       creator();
     } else if (e.code === 'KeyE' && chat.style.display !== 'block' && near) {
-      net.talk(near.id);
+      if (near.door) net.use(near.door.id); else if (near.candles) net.use(near.candles.id); else net.talk(near.id);
     } else if (e.code === 'Escape' && chat.style.display === 'block') {
       chat.value = ''; chat.style.display = 'none'; player.setTyping(false);
     }
@@ -173,7 +231,8 @@ async function start() {
   player.update(0, performance.now());
   flora.update(camera, 0);
   flora.showAll();
-  if (renderer.compileAsync) await renderer.compileAsync(scene, camera);
+  // (a shader that fails to build never reports ready on some phones: do not wait for it forever)
+  if (renderer.compileAsync) await Promise.race([renderer.compileAsync(scene, camera), new Promise(r => setTimeout(r, 20000))]);
   flora.update(camera, 0);
   for (let i = 0; i < 3; i++) { renderer.render(scene, camera); await new Promise(r => requestAnimationFrame(r)); }
   // the first frames run behind the curtain (textures go up, the last shaders settle); it lifts once they run steadily
@@ -194,6 +253,8 @@ async function start() {
   // the frame time and renders one picture (a steady video however slow the machine is)
   const FILM = Q.has('film');
   function frame(now, film) {
+    // a new window size: follow it once it has held still for a moment (not every frame of a rotation or a zoom)
+    if (!film && (VW() !== sizeW || VH() !== sizeH)) { const k = VW() + 'x' + VH(); if (k !== sizeNext) { sizeNext = k; sizeSince = now; } else if (sizeW < 0 || now - sizeSince > 250) fit(); }
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
     if (closed) { boot.back(`The house says: ${closed}`); renderer.setAnimationLoop(null); return; }
     if (film) {
@@ -206,7 +267,7 @@ async function start() {
     const pending = film ? 0 : ground.update(player.pos.x, player.pos.z, 2);
     grass.update(player.pos.x, player.pos.z, now / 1000, sky.light);
     clutter.update(player.pos.x, player.pos.z, dt);
-    places.update(now / 1000);
+    places.update(now / 1000, Math.max(sky.dark, sky.weather.dark * 0.55), sky.now ? sky.now.hour : 12);
     sky.follow(player.pos);
     if (film) {
       camera.position.set(film.x, film.y, film.z);
@@ -217,12 +278,17 @@ async function start() {
     remotes.update(now, dt);
     own.update(player.pos, player.yaw, player.state, dt, !film, player.pitch);
     warmed(dt);
-    const n = remotes.nearestNpc(player.pos.x, player.pos.z, 3.5);
+    // what E does here: speak to the villager near, else open or shut the door near
+    // only what the crosshair is on: a villager first, else a door
+    const npc = remotes.aimedNpc(camera, 3.5), dr = npc ? null : places.doorAimed(camera), cd = npc || dr ? null : places.candlesAimed(camera);
+    const n = npc || (dr ? { id: 'door:' + dr.id + ':' + dr.open, door: dr } : cd ? { id: 'candles:' + cd.id + ':' + cd.on, candles: cd } : null);
     if ((n && n.id) !== (near && near.id)) {
-      near = n; hint.style.display = n ? 'block' : 'none';
-      if (n) { hint.innerHTML = '<b>E</b>'; hint.append(`Talk to ${n.name}`); }
+      near = n; hint.style.display = n ? 'block' : 'none'; if (touch) touch.near(n);
+      const what = n && (n.door ? `${n.door.open ? 'Close' : 'Open'} ${n.door.label}` : n.candles ? (n.candles.on ? 'Blow out the candles' : 'Light the candles') : `Talk to ${n.name}`);
+      if (n) { hint.innerHTML = TOUCH ? '' : '<b>E</b>'; hint.append(TOUCH ? `${what} (Talk)` : what); }
     }
-    sky.tick(film ? now / 1000 : Date.now() / 1000);
+    if (film && film.w !== undefined) setWeather(film.w);
+    sky.tick(film ? (film.wt ?? now / 1000) : Date.now() / 1000);
     grade.setSun(sky.sunDir, rays * THREE.MathUtils.smoothstep(sky.sunAlt, 0, 6));
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = !!film || (frameNo++ % shadowEvery) === 0;
@@ -232,8 +298,11 @@ async function start() {
     // rain falls, the ground gets wet (quickly) and dries again (slowly)
     const we = sky.weather;
     rain.update(now / 1000, we, sky.light, sky.flash, player.pos);
-    audio.update(we, wind.gustAt(player.pos.x, player.pos.z), we.rain > 0.01 && rain.covered(player.pos.x, player.pos.y + 1.6, player.pos.z), sky.flash);
+    const shut = places.shelter(player.pos.x, player.pos.z);
+    const cover = we.rain > 0.01 ? Math.max(shut, !shut && rain.covered(player.pos.x, player.pos.y + 1.6, player.pos.z) ? 0.35 : 0) : shut;
+    audio.update(we, wind.gustAt(player.pos.x, player.pos.z), cover, sky.flash);
     wet = THREE.MathUtils.clamp(wet + (we.rain > 0.02 && !we.snow ? dt / 90 * (0.5 + we.rain) : -dt / 600), 0, 1);
+    if (film && film.wet != null) wet = film.wet;
     // the season, and the snow: the winter's lying snow, plus fresh snow that falls (and melts when it is warm)
     fresh = THREE.MathUtils.clamp(fresh + (we.snow ? dt / 120 * (0.4 + we.rain) : we.temp > 2 ? -dt / 900 : 0), 0, 1);
     const season = we.season, snowCover = Math.max(season.snow, fresh);
@@ -257,18 +326,59 @@ async function start() {
   } else {
     renderer.setAnimationLoop(now => frame(now));
   }
+  // the film's caption: the scene's title above, below the clock, the weather, the season; at night the moons named
+  // where they stand with how much of each is lit
+  const WEATHER_DE = ['klar', 'teils bewölkt', 'bewölkt', 'Niesel', 'Regen', 'starker Regen', 'Unwetter'];
+  const SEASON_DE = { spring: 'Frühling', summer: 'Sommer', autumn: 'Herbst', winter: 'Winter' };
+  let filmCv = null;
+  function filmCaption(world, q) {
+    const src = renderer.domElement, W = src.width, H = src.height;
+    if (!filmCv) filmCv = document.createElement('canvas');
+    if (filmCv.width !== W || filmCv.height !== H) { filmCv.width = W; filmCv.height = H; }
+    const c = filmCv.getContext('2d');
+    c.drawImage(src, 0, 0, W, H);
+    const k = H / 720, s = sky.now, we = sky.weather;
+    // dark bands behind the text, so it reads on a bright sky too
+    let gr = c.createLinearGradient(0, 0, 0, 130 * k); gr.addColorStop(0, 'rgba(0,0,0,0.55)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = gr; c.fillRect(0, 0, W, 130 * k);
+    gr = c.createLinearGradient(0, H - 90 * k, 0, H); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,0.55)');
+    c.fillStyle = gr; c.fillRect(0, H - 90 * k, W, 90 * k);
+    c.textBaseline = 'alphabetic'; c.shadowColor = 'rgba(0,0,0,0.75)'; c.shadowBlur = 6 * k;
+    if (world.moons) for (const m of s.moons) {
+      const v = new THREE.Vector3(...m.dir); if (v.y < -0.03) continue;
+      const p = camera.position.clone().addScaledVector(v, 50).project(camera);
+      if (p.z > 1 || Math.abs(p.x) > 1.05 || Math.abs(p.y) > 1.05) continue;
+      const px = (p.x + 1) / 2 * W, py = (1 - p.y) / 2 * H, r = m.radius / (camera.fov / 2) * H / 2;
+      c.font = `600 ${15 * k}px Georgia, serif`; c.fillStyle = '#f3e6c4'; c.textAlign = 'center';
+      c.fillText(m.name, px, py + r + 20 * k);
+      c.font = `${13 * k}px system-ui, sans-serif`; c.fillStyle = '#d8ccb0';
+      c.fillText(`${Math.round(m.lit * 100)} % beleuchtet`, px, py + r + 38 * k);
+    }
+    c.textAlign = 'left';
+    if (world.title) { c.font = `400 ${30 * k}px Georgia, serif`; c.fillStyle = '#f3e6c4'; c.fillText(world.title, 40 * k, 62 * k); }
+    if (world.sub) { c.font = `500 ${17 * k}px system-ui, sans-serif`; c.fillStyle = '#e8c27a'; c.fillText(world.sub, 41 * k, 92 * k); }
+    const day = Math.floor(((s.days % 364) + 364) % 364) + 1, h = s.hour, hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
+    const line = `Tag ${day} · ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · ${WEATHER_DE[Math.min(6, Math.round(we.w))]}${we.snow ? ' (Schnee)' : ''} · ${SEASON_DE[we.season.name]} · ${we.temp.toFixed(0)} °C`;
+    c.font = `500 ${18 * k}px system-ui, sans-serif`; c.fillStyle = '#f3e6c4'; c.fillText(line, 40 * k, H - 36 * k);
+    c.shadowBlur = 0;
+    return filmCv.toDataURL('image/jpeg', q);
+  }
   window.LWQ = { scene, camera, renderer, ground, flora, quality, player, remotes, grade, sky, rain, audio,
     /** (dev) hold the hour of the day (null: run), or run the clock faster */
     time(hour, speed) { setClock({ hour, speed }); },
     tp(x, z, yaw, pitch) { net.tp(x, z); player.place(x, ground.height(x, z), z, yaw, pitch); },
     /** one film frame at film time t (s): camera at (x, ground + above, z) looking at (tx, ground + tabove, tz) */
-    filmFrame(t, x, z, above, tx, tz, tabove, q = 0.9, gdx = 0) {
+    filmFrame(t, x, z, above, tx, tz, tabove, q = 0.9, gdx = 0, world = null) {
       const film = { x, z, y: ground.height(x, z) + above, tx, tz, ty: ground.height(tx, tz) + tabove };
+      // world: { days (world day, fractional), w (weather 0..6), wet (0..1), title, moons (label them) } for a film
+      // that shows the cycles: the clock and the weather set by the script, a caption drawn into the picture
+      if (world) { if (world.days != null) film.wt = worldTime(world.days); if (world.w != null) film.w = world.w; if (world.wet != null) film.wet = world.wet; }
       frame(10000 + t * 1000, film);
       if (gdx) {   // test: the grass grid's centre moved, the camera not (stable grass must look the same)
         grass.update(x + gdx, z, t);
         grade.render();
       }
+      if (world && world.caption !== false) return filmCaption(world, q);
       return renderer.domElement.toDataURL('image/jpeg', q);
     } };
   window.LWQ_READY = true;

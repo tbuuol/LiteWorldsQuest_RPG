@@ -13,7 +13,7 @@ export function createWater(ground, sky, scene) {
     uZenith: { value: new THREE.Color(0x4a6c96) }, uHorizon: { value: new THREE.Color(0xa7b4c0) },
   }]);
   uniforms.uHeight.value = ground.heightTex;
-  const mat = new THREE.ShaderMaterial({
+  const mat = new THREE.ShaderMaterial({ name: 'water:16',
     uniforms, fog: true, transparent: true, depthWrite: false, side: THREE.DoubleSide,
     vertexShader: `
       #include <common>

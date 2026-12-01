@@ -38,6 +38,9 @@ export function setClock({ hour, day, speed } = {}) {
   if (speed !== undefined) { const now = Date.now() / 1000; offset = now * scale + offset - now * speed; scale = speed; }
 }
 
+/** (film) the world time (seconds since 1970) of world day d (fractional: the hour in it) */
+export const worldTime = d => EPOCH + d * DAY_S;
+
 /** the sky at world time t (seconds since 1970) */
 export function skyAt(t = Date.now() / 1000) {
   let days = (t * scale + offset - EPOCH) / DAY_S;
