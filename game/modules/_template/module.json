@@ -1,0 +1,13 @@
+{
+  "id": "_template",
+  "version": 1,
+  "depends": [],
+  "packs": [],
+  "wire": [],
+  "budget": {
+    "low":    {"draws": 0, "tris": 0, "mb": 0},
+    "medium": {"draws": 0, "tris": 0, "mb": 0},
+    "high":   {"draws": 0, "tris": 0, "mb": 0},
+    "ultra":  {"draws": 0, "tris": 0, "mb": 0}
+  }
+}
