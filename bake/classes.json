@@ -1,0 +1,7 @@
+{
+  "_": "Budget classes (RULES.md §5). tris: triangles of LOD 0. texture: longest side of a full-size texture. Quality first: raise a limit through the integrator rather than degrade a model.",
+  "tree_large":  {"tris": 45000, "materials": 2, "texture": 2048,
+                  "lods": [{"ratio": 1.0}, {"ratio": 0.5, "error": 0.002}, {"ratio": 0.25, "error": 0.006}, {"ratio": 0.12, "error": 0.02}]},
+  "house_small": {"tris": 20000, "materials": 4, "texture": 2048,
+                  "lods": [{"ratio": 1.0}, {"ratio": 0.5, "error": 0.002}, {"ratio": 0.25, "error": 0.006}, {"ratio": 0.12, "error": 0.02}]}
+}

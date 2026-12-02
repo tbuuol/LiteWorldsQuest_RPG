@@ -1,0 +1,8 @@
+{
+  "name": "planks_grey",
+  "licence": "CC0-1.0",
+  "source": "https://ambientcg.com/a/Planks023A",
+  "author": "ambientCG (Lennart Demes)",
+  "from": {"ambientcg": "Planks023A", "res": "2K-PNG"},
+  "tile_m": 2.0
+}

@@ -1,0 +1,8 @@
+{
+  "name": "bark_beech",
+  "licence": "CC0-1.0",
+  "source": "https://ambientcg.com/a/Bark010",
+  "author": "ambientCG (Lennart Demes)",
+  "from": {"ambientcg": "Bark010", "res": "2K-PNG"},
+  "tile_m": 1.6
+}

@@ -64,10 +64,15 @@ stop and ask; do not work around them.
 
 - **One source per object.** `sources/<kind>/<name>/` holds `asset.json` and exactly one high-detail model:
   `hero.blend`, or `hero.py` that builds it in Blender. Every lower LOD, the impostor and the collision shapes are
-  derived from it by the bake. Nobody hand-makes a LOD.
-- **LODs do not pop.** Each LOD is simplified from the one before with a bounded error; the switch is by projected
-  error in pixels, with hysteresis and a dithered crossfade. Far trees are baked impostors; far land and buildings are
-  merged far models per block of 4 by 4 cells.
+  derived from it by the bake. Nobody hand-makes a LOD. The only thing a hero says about LODs is up to which LOD a
+  small piece exists (`upto`).
+- **LODs do not pop.** Each LOD comes from the hero with a bounded error: surfaces are simplified (meshoptimizer),
+  leaf cards are thinned and the kept ones grow (always a subset of the LOD before), rows of boards merge into one
+  box of the same outline. The switch is by projected error in pixels, with hysteresis and a dithered crossfade. Far
+  trees are baked impostors; far land and buildings are merged far models per block of 4 by 4 cells.
+- **Textures are sets.** `sources/_tex/<name>/tex.json` names where a set comes from (and `make.py` when it is
+  composed). Models carry no textures: a mesh's material is named `<kind>:<set>` and the core puts the set's
+  textures on it, in the size pack of the player's quality.
 - **No clipping.** Nothing overlaps, floats or is one-sided. The bake stops on a collision between solids, an object
   off the ground, or an open (one-sided) mesh that can be seen from behind.
 - **Budgets.** `asset.json` names the asset's class; the class sets the limits (triangles of LOD 0, texture size,
@@ -102,8 +107,9 @@ stop and ask; do not work around them.
 |---|---|
 | `js` | syntax errors, imports that do not resolve (esbuild bundle of `game/core/main.js` and every module) |
 | `modules` | a module without a valid `module.json`, imports across the borders of §3, engine names or shader code in a module, files in `game/core/` beyond the seven services |
-| `assets` | a source without `asset.json`, more or less than one hero model, a licence that is not allowed |
+| `assets` | a source without `asset.json`, more or less than one hero model, a licence that is not allowed, a texture set without licence, source and author |
 | `manifest` | a shipped file whose name is not its hash, over 32 MB, missing, or not in the manifest |
 
-The bake's own checks (clipping, budgets, LOD error) run inside the bake and stop it. They are added with the bake in
-phase 1.
+The bake's own checks stop the bake (`bake/bake.py`): an asset that does not stand on the ground, a mesh that is open
+(one-sided), LOD 0 over its class budget (`bake/classes.json`), a LOD that is not smaller than the one before, a
+shipped file over 32 MB. The check for collisions between placed objects comes with the world bake (phase 2).

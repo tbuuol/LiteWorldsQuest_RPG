@@ -1,0 +1,9 @@
+{
+  "name": "timber",
+  "licence": "CC0-1.0",
+  "source": "https://ambientcg.com/a/Wood049",
+  "author": "ambientCG (Lennart Demes)",
+  "from": {"ambientcg": "Wood049", "res": "2K-PNG"},
+  "grade": {"sat": 0.45, "mul": [0.60, 0.57, 0.53]},
+  "tile_m": 1.5
+}

@@ -1,0 +1,9 @@
+{
+  "name": "beech_twig",
+  "licence": "CC0-1.0",
+  "source": "https://ambientcg.com/a/LeafSet005",
+  "author": "ambientCG (Lennart Demes); sprays composed by make.py (own)",
+  "from": {"ambientcg": "LeafSet005", "res": "2K-PNG"},
+  "make": "make.py",
+  "alpha": true
+}

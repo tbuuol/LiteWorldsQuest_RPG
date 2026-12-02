@@ -1,0 +1,12 @@
+{
+  "name": "cabin",
+  "class": "house_small",
+  "impostor": false,
+  "textures": ["planks_grey", "timber", "thatch"],
+  "parts": [
+    {"what": "model", "licence": "own", "source": "hero.py", "author": "LiteWorldsQuest"},
+    {"what": "planks_grey", "licence": "CC0-1.0", "source": "https://ambientcg.com/a/Planks023A", "author": "ambientCG (Lennart Demes)"},
+    {"what": "timber", "licence": "CC0-1.0", "source": "https://ambientcg.com/a/Wood049", "author": "ambientCG (Lennart Demes)"},
+    {"what": "thatch", "licence": "CC0-1.0", "source": "https://ambientcg.com/a/ThatchedRoof001A", "author": "ambientCG (Lennart Demes)"}
+  ]
+}

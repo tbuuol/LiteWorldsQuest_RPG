@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""RULES.md §5: every source has asset.json, exactly one hero model, and only allowed licences."""
+"""RULES.md §5: every source has asset.json, exactly one hero model, and only allowed licences; every texture set
+(sources/_tex/<name>/tex.json) names an allowed licence, its source and author, and every set an asset uses exists."""
 import json, re, sys
 from pathlib import Path
 
@@ -9,7 +10,18 @@ LICENCES = {"own", "CC0-1.0"}
 BANNED = re.compile(r"megascans|quixel|\bfab\.com\b", re.I)
 errors = []
 n = 0
-for kind in sorted(p for p in SRC.iterdir() if p.is_dir()) if SRC.is_dir() else []:
+sets = set()
+for t in sorted(p for p in (SRC / "_tex").iterdir() if p.is_dir()) if (SRC / "_tex").is_dir() else []:
+    rel = t.relative_to(ROOT); sets.add(t.name)
+    try:
+        j = json.loads((t / "tex.json").read_text())
+    except (OSError, ValueError) as e:
+        errors.append(f"{rel}/tex.json: missing or not JSON: {e}"); continue
+    if j.get("name") != t.name: errors.append(f'{rel}/tex.json: "name" must be the folder name')
+    if j.get("licence") not in LICENCES: errors.append(f'{rel}/tex.json: licence "{j.get("licence")}" is not allowed ({sorted(LICENCES)})')
+    if not all(isinstance(j.get(k), str) and j[k] for k in ("source", "author")): errors.append(f"{rel}/tex.json: needs source and author")
+    elif BANNED.search(j["source"]): errors.append(f"{rel}/tex.json: source is not allowed")
+for kind in sorted(p for p in SRC.iterdir() if p.is_dir() and not p.name.startswith("_")) if SRC.is_dir() else []:
     for a in sorted(p for p in kind.iterdir() if p.is_dir()):
         n += 1
         rel = a.relative_to(ROOT)
@@ -32,6 +44,10 @@ for kind in sorted(p for p in SRC.iterdir() if p.is_dir()) if SRC.is_dir() else 
             errors.append(f'{rel}/asset.json: "name" must be the folder name')
         if not isinstance(j.get("class"), str):
             errors.append(f'{rel}/asset.json: "class" (the budget class) is missing')
+        for t in j.get("textures", []):
+            if t not in sets: errors.append(f'{rel}/asset.json: texture set "{t}" is not in sources/_tex')
+            elif not any(isinstance(q, dict) and q.get("what") == t for q in j.get("parts") or []):
+                errors.append(f'{rel}/asset.json: texture set "{t}" is not listed under "parts" with its licence')
         parts = j.get("parts")
         if not isinstance(parts, list) or not parts:
             errors.append(f'{rel}/asset.json: "parts" must list the model and every texture with licence, source, author')
@@ -48,4 +64,4 @@ for kind in sorted(p for p in SRC.iterdir() if p.is_dir()) if SRC.is_dir() else 
 if errors:
     print("\n".join(errors))
     sys.exit(1)
-print(f"{n} source(s) in order")
+print(f"{n} source(s), {len(sets)} texture set(s) in order")

@@ -1,0 +1,8 @@
+{
+  "name": "thatch",
+  "licence": "CC0-1.0",
+  "source": "https://ambientcg.com/a/ThatchedRoof001A",
+  "author": "ambientCG (Lennart Demes)",
+  "from": {"ambientcg": "ThatchedRoof001A", "res": "2K-PNG"},
+  "tile_m": 2.0
+}

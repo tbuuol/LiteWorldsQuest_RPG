@@ -1,0 +1,11 @@
+{
+  "name": "beech",
+  "class": "tree_large",
+  "impostor": true,
+  "textures": ["bark_beech", "beech_twig"],
+  "parts": [
+    {"what": "model", "licence": "own", "source": "hero.py", "author": "LiteWorldsQuest"},
+    {"what": "bark_beech", "licence": "CC0-1.0", "source": "https://ambientcg.com/a/Bark010", "author": "ambientCG (Lennart Demes)"},
+    {"what": "beech_twig", "licence": "CC0-1.0", "source": "https://ambientcg.com/a/LeafSet005", "author": "ambientCG (Lennart Demes), composed by sources/_tex/beech_twig/make.py"}
+  ]
+}
