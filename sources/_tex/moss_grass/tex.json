@@ -1,0 +1,8 @@
+{
+  "name": "moss_grass",
+  "licence": "CC0-1.0",
+  "source": "https://ambientcg.com/a/Ground037",
+  "author": "ambientCG (Lennart Demes)",
+  "from": {"ambientcg": "Ground037", "res": "2K-PNG"},
+  "tile_m": 2.1
+}

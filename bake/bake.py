@@ -13,7 +13,7 @@ import hashlib, json, shutil, subprocess, sys
 from pathlib import Path
 from PIL import Image
 import numpy as np
-import glb, texsets
+import glb, texsets, world
 
 ROOT = Path(__file__).resolve().parent.parent
 WORK = ROOT / "bake/cache/work"
@@ -56,10 +56,11 @@ def blender(asset, do, **more):
 
 
 def ktx2(png, kind, divisor, cap):
-    """One texture as KTX2 with mipmaps: ETC1S for colour, UASTC for normals and ORM. Cached by content."""
+    """One texture as KTX2 with mipmaps, UASTC with rate-distortion optimisation and zstd. Cached by content.
+    (No ETC1S: its transcoder builds functions from text at run time, which the page's content security policy forbids.)"""
     img = Image.open(png)
     side = min(cap, max(img.size)) // divisor
-    key = hashlib.sha256(Path(png).read_bytes() + f"{kind}:{side}:v1".encode()).hexdigest()[:24]
+    key = hashlib.sha256(Path(png).read_bytes() + f"{kind}:{side}:v2".encode()).hexdigest()[:24]
     out = KTX / f"{key}.ktx2"
     if out.is_file(): return out
     KTX.mkdir(parents=True, exist_ok=True)
@@ -67,7 +68,7 @@ def ktx2(png, kind, divisor, cap):
     if max(img.size) != side: img = img.resize((side * img.size[0] // max(img.size), side * img.size[1] // max(img.size)), Image.LANCZOS)
     img.save(tmp)
     cmd = ["basisu", "-ktx2", "-mipmap", "-file", tmp, "-output_file", out]
-    if kind == "color": cmd += ["-q", "200", "-comp_level", "2"]
+    if kind == "color": cmd += ["-uastc", "-uastc_level", "2", "-uastc_rdo_l", "2.0"]
     else: cmd += ["-uastc", "-uastc_level", "2", "-uastc_rdo_l", "1.0", "-linear"] + (["-normal_map"] if kind == "normal" else [])
     run(cmd); tmp.unlink()
     return out
@@ -115,7 +116,7 @@ def bake_asset(asset):
     cards = any(m.startswith("foliage:") for m in pre["materials"])
     for n, L in enumerate(cls["lods"]):
         out = work / f"lod{n}.glb"
-        cmd = ["gltfpack", "-i", work / f"lod{n}_pre.glb", "-o", out, "-cc", "-ce", "ext", "-kn", "-km", "-kv", "-vn", "10", "-vt", "14"]
+        cmd = ["gltfpack", "-i", work / f"lod{n}_pre.glb", "-o", out, "-cc", "-ce", "ext", "-kn", "-km", "-kv", "-vn", "10", "-vtf"]
         if n: cmd += ["-si", L["ratio"], "-se", L["error"]] + (["-slb"] if cards else [])
         run(cmd)
         doc, _ = glb.read(out)
@@ -159,6 +160,18 @@ def bake_texset(name, cap):
     for pack, div in PACKS.items():
         for kind in ("color", "normal", "orm"):
             files[f"tex/{name}/{kind}.{pack}.ktx2"] = ktx2(d / f"{kind}.png", kind, div, cap)
+    if spec.get("alpha"):
+        # what the leaves cast as shadow: the same picture with four fifths of it taken out in leaf-sized patches, so
+        # that a crown lets flecks of sun through (a closed crown of cards would leave the ground evenly dark)
+        img = Image.open(d / "color.png").convert("RGBA")
+        rng = np.random.default_rng(int(hashlib.sha256(name.encode()).hexdigest()[:8], 16))
+        k = max(8, img.size[0] // 40)
+        coarse = Image.fromarray((rng.random((k, k)) * 255).astype(np.uint8)).resize(img.size, Image.BICUBIC)
+        keep = (np.asarray(coarse) > np.percentile(np.asarray(coarse), 80)).astype(np.float32)   # a fifth stays
+        a = (np.asarray(img)[..., 3].astype(np.float32) * keep).astype(np.uint8)
+        thin = Image.merge("RGBA", (Image.new("L", img.size, 0),) * 3 + (Image.fromarray(a),))
+        thin.save(d / "shadow.png")
+        files[f"tex/{name}/shadow.ktx2"] = ktx2(d / "shadow.png", "color", 1, 512)
     info = {"name": name, "tile_m": spec.get("tile_m"), "alpha": bool(spec.get("alpha")), "licence": spec["licence"],
             "source": spec["source"], "author": spec["author"]}
     if (d / "extra.json").is_file(): info["extra"] = json.loads((d / "extra.json").read_text())
@@ -174,6 +187,15 @@ def bake_all():
     for asset in assets:
         f, meta, spec = bake_asset(asset); files.update(f); metas.append(meta)
         for t in spec.get("textures", []): sets[t] = max(sets.get(t, 0), CLASSES[spec["class"]]["texture"])
+    worlds = []
+    for w in sorted(p.name for p in (ROOT / "sources/_world").iterdir() if p.is_dir()):
+        print("world/" + w)
+        try:
+            f, tex, doc = world.bake(w, {m["name"]: m for m in metas}, WORK / "_world" / w)
+        except world.Stop as e:
+            stop(f"world/{w}: {e}")
+        files.update(f); worlds.append(doc)
+        for t, cap in tex.items(): sets[t] = max(sets.get(t, 0), cap)
     for name, cap in sorted(sets.items()):
         print("tex/" + name); files.update(bake_texset(name, cap))
     if DIST.exists(): shutil.rmtree(DIST)

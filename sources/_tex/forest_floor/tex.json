@@ -1,0 +1,9 @@
+{
+  "name": "forest_floor",
+  "licence": "CC0-1.0",
+  "source": "https://ambientcg.com/a/Ground070",
+  "author": "ambientCG (Lennart Demes)",
+  "from": {"ambientcg": "Ground070", "res": "2K-PNG"},
+  "grade": {"sat": 0.62, "mul": [0.78, 0.76, 0.72]},
+  "tile_m": 2.6
+}

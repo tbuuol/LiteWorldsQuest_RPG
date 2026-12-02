@@ -78,8 +78,9 @@ stop and ask; do not work around them.
 - **Budgets.** `asset.json` names the asset's class; the class sets the limits (triangles of LOD 0, texture size,
   material count). Over the limit fails the bake. Quality comes first: raise a class limit through the integrator
   rather than degrade a model.
-- **Formats.** glTF binary with meshopt compression; textures KTX2 (ETC1S for colour, UASTC for normals and
-  occlusion/roughness/metal), in three size packs (small, medium, full).
+- **Formats.** glTF binary with meshopt compression; textures KTX2 with UASTC (colour, normals,
+  occlusion/roughness/metal), in three size packs (small, medium, full). No ETC1S: its transcoder builds code from
+  text at run time, and the page's content security policy allows no eval (it stays that strict).
 - **Licences.** Own work or CC0 only (Poly Haven, ambientCG, Quaternius as workshop material). `asset.json` names
   licence, source and author for the model and for every texture. No Megascans/Fab, nothing with unclear terms.
 - **Cells.** The world is cells of 64 m. Each cell is one pack (ground, objects, collision, module layers).
@@ -112,4 +113,5 @@ stop and ask; do not work around them.
 
 The bake's own checks stop the bake (`bake/bake.py`): an asset that does not stand on the ground, a mesh that is open
 (one-sided), LOD 0 over its class budget (`bake/classes.json`), a LOD that is not smaller than the one before, a
-shipped file over 32 MB. The check for collisions between placed objects comes with the world bake (phase 2).
+shipped file over 32 MB. The world bake (`bake/world.py`) stops on two trunks in each other, a trunk or crown in a
+building, a tree on the trail, a building whose ground is not level.
