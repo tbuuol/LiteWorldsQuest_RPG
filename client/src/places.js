@@ -354,6 +354,38 @@ function campfire(M, lights, group, x, y, z, R) {
 }
 
 // --------------------------------------------------------------------------------------------- loading a place
+// One draw call per material for all of a place that stands still. Every house, fence and bench was a mesh of its
+// own per material (a village: some 250 draw calls, and again for the shadow picture and the water's mirror); what
+// does not move is joined into one mesh per material, in the place's own space. Left as they are: the doors'
+// leaves (they swing), what is see-through or glows by blending (flames, panes), instanced things.
+function mergeFixed(group, doors) {
+  const moving = new Set();
+  for (const d of doors) for (const l of d.leaves || []) l.g.traverse(o => moving.add(o));
+  const sets = new Map();
+  group.traverse(o => {
+    if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || moving.has(o) || o.renderOrder || !o.visible) return;
+    const m = o.material, ge = o.geometry;
+    if (!m || Array.isArray(m) || m.transparent || m.blending !== THREE.NormalBlending) return;
+    if (!ge.attributes.position || Object.keys(ge.morphAttributes).length) return;
+    for (let q = o.parent; q && q !== group; q = q.parent) if (!q.visible) return;
+    const key = [m.uuid, o.castShadow, o.receiveShadow, !!ge.index, Object.keys(ge.attributes).sort().join()].join('|');
+    if (!sets.has(key)) sets.set(key, []);
+    sets.get(key).push(o);
+  });
+  for (const list of sets.values()) {
+    if (list.length < 2) continue;
+    const parts = list.map(o => o.geometry.clone().applyMatrix4(o.matrixWorld));
+    let merged = null;
+    try { merged = mergeGeometries(parts); } catch (e) { merged = null; }
+    for (const g of parts) g.dispose();
+    if (!merged) continue;                       // parts that do not fit together stay as they were
+    const mesh = new THREE.Mesh(merged, list[0].material);
+    mesh.castShadow = list[0].castShadow; mesh.receiveShadow = list[0].receiveShadow; mesh.matrixAutoUpdate = false;
+    for (const o of list) o.parent.remove(o);
+    group.add(mesh); mesh.updateMatrixWorld(true);
+  }
+}
+
 export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
   say('Raising Blockshire…');
   const list = ['blockshire'];
@@ -424,6 +456,7 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
   }
   // nothing of a place moves (but doors and fires, which do so themselves): no matrix work each frame
   group.updateMatrixWorld(true);
+  mergeFixed(group, doors);
   // where the lights stand, for lamps.js; each source its own moment to be lit (lanterns first) and its own flicker
   for (const c of candles) c.world = c.house.localToWorld(c.at.clone());
   const rows = [];

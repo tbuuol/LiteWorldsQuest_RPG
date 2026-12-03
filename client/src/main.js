@@ -13,6 +13,8 @@ import { loadClutter } from './clutter.js';
 import { createHerbs } from './herbs.js';
 import { createFar } from './far.js';
 import { createMirror } from './mirror.js';
+import { createBudget } from './budget.js';
+import { GROUND_REACH } from './ground.js';
 import { loadPlaces, collide } from './places.js';
 import { createSky } from './sky.js';
 import { createPlayer } from './player.js';
@@ -101,6 +103,7 @@ async function start() {
   if (Q.has('aurora')) sky.setAurora(Number(Q.get('aurora')));
   if (Q.has('weather')) setWeather(Number(Q.get('weather')));
   const grade = createGrade(renderer, scene, camera);
+  const budget = createBudget(renderer);   // what a picture costs, against the level's limit
   let rays = 0, shadowEvery = 1, frameNo = 0;
   const ground = await loadGround(CONTENT, say);
   scene.add(ground.group);
@@ -134,10 +137,13 @@ async function start() {
     rays = L.rays || 0;
     sky.setShadows(L.shadows, renderer);
     sky.setFog(L.fog);
-    ground.setViewDist(L.view);
+    // the ground's own tiles reach as far as they are finer than the far land's sheet (far.js, every 16 m): beyond
+    // GROUND_REACH a tile was 32 triangles and a draw call of its own, the sheet draws the same land in one
+    const groundView = Math.min(L.view, GROUND_REACH);
+    ground.setViewDist(groundView);
     ground.setDetail(L.detail);
     ground.setSoft(L.soft || 1);
-    far.configure(L.view, L.trees);
+    far.configure(groundView, L.trees);
     camera.far = 6000; camera.updateProjectionMatrix();   // the far land reaches the horizon; the haze ends the view, not the camera
     flora.configure({ shadowReach: L.shadows > 0 ? sky.shadowReach : 0, near: L.near, dist: L.trees, density: L.density, shadows: L.shadows > 0, leafShadows: L.shadows >= 2048, edge: L.edge, around: L.around });
     shadowEvery = L.shadowEvery || 1;
@@ -295,6 +301,7 @@ async function start() {
     // a new window size: follow it once it has held still for a moment (not every frame of a rotation or a zoom)
     if (!film && (VW() !== sizeW || VH() !== sizeH)) { const k = VW() + 'x' + VH(); if (k !== sizeNext) { sizeNext = k; sizeSince = now; } else if (sizeW < 0 || now - sizeSince > 250) fit(); }
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    budget.begin();
     if (closed) { boot.back(`The house says: ${closed}`); renderer.setAnimationLoop(null); return; }
     if (film) {
       player.pos.x = film.x; player.pos.z = film.z; player.pos.y = ground.height(film.x, film.z);
@@ -354,6 +361,7 @@ async function start() {
     if (Math.abs(season.yf - lastSeasonYf) > 0.002) { lastSeasonYf = season.yf; clutter.setSeason(season); herbs.setSeason(season); }
     mirror.render();   // the water's picture of the world, before the world itself
     grade.render();
+    budget.end();
     flora.shadowPass(false);   // the shadow throwers leave again: they are no part of the picture
     if (film) return;
     quality.frame(now, pending > 6);
@@ -361,7 +369,7 @@ async function start() {
       statAt = now; menu.tick();
       const p = player.pos;
       const fs = flora.stats();
-      $('#stats').textContent = `${quality.fps.toFixed(0)} fps · ${quality.name}\n${remotes.count + 1} here\n${p.x.toFixed(0)}, ${p.z.toFixed(0)} · ${p.y.toFixed(1)} m · ${sky.now.hour.toFixed(1).padStart(4, '0')} h · ${sky.weather.name} · ${sky.weather.season.name} ${sky.weather.temp.toFixed(0)} °C\ntrees ${fs.full} + ${fs.light} + ${fs.far} (${(fs.tris / 1e6).toFixed(2)} M) · grass ${grass.count} · clutter ${clutter.stats()}`;
+      $('#stats').textContent = `${quality.fps.toFixed(0)} fps · ${quality.name}\n${remotes.count + 1} here\n${p.x.toFixed(0)}, ${p.z.toFixed(0)} · ${p.y.toFixed(1)} m · ${sky.now.hour.toFixed(1).padStart(4, '0')} h · ${sky.weather.name} · ${sky.weather.season.name} ${sky.weather.temp.toFixed(0)} °C\ntrees ${fs.full} + ${fs.light} + ${fs.far} (${(fs.tris / 1e6).toFixed(2)} M) · grass ${grass.count} · clutter ${clutter.stats()}\n${budget.line(quality.level)}`;
     }
   }
   if (FILM) {
@@ -406,7 +414,7 @@ async function start() {
     c.shadowBlur = 0;
     return filmCv.toDataURL('image/jpeg', q);
   }
-  window.LWQ = { far, mirror, water, startTimes: () => startLog.slice(0, -1).map(([t, at], i) => `${((startLog[i + 1][1] - at) / 1000).toFixed(1)} s  ${t}`).join('\n') + `\n${renderer.info.programs.length} shader programs · first frames (ms): ${warmDts.join(' ')}`, scene, camera, renderer, ground, flora, herbs, quality, player, remotes, grade, sky, rain, audio,
+  window.LWQ = { far, mirror, water, budget, quality, startTimes: () => startLog.slice(0, -1).map(([t, at], i) => `${((startLog[i + 1][1] - at) / 1000).toFixed(1)} s  ${t}`).join('\n') + `\n${renderer.info.programs.length} shader programs · first frames (ms): ${warmDts.join(' ')}`, scene, camera, renderer, ground, flora, herbs, quality, player, remotes, grade, sky, rain, audio,
     /** (dev) hold the hour of the day (null: run), or run the clock faster */
     time(hour, speed) { setClock({ hour, speed }); },
     tp(x, z, yaw, pitch) { net.tp(x, z); player.place(x, ground.height(x, z), z, yaw, pitch); },

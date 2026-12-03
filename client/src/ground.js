@@ -7,6 +7,8 @@ import { lamps } from './lamps.js';
 import { canopyU, canopyGLSL } from './mood.js';
 
 const TILE = 64;                                  // metres per tile
+/** up to here a tile is finer (every 8 m) than the far land's sheet (every 16 m, far.js); beyond, the sheet serves */
+export const GROUND_REACH = 950;
 const SKIRT = Number(new URLSearchParams(location.search).get('skirt') ?? 4);   // a tile's skirt against cracks (m)
 // layers 7 .. 14 are the forest floor under the crowns (all CC0, SOURCES.json): four kinds of leaf litter, two of
 // needles (under pines), two of moss; which lies where, the shader decides by the trees above and by noise
@@ -265,7 +267,7 @@ export async function loadGround(contentBase, say) {
 
   // the sea and the rivers: water.js
 
-  function lodFor(d) { return d < 260 ? 0 : d < 520 ? 1 : d < 950 ? 2 : 3; }
+  function lodFor(d) { return d < 260 ? 0 : d < 520 ? 1 : d < GROUND_REACH ? 2 : 3; }
 
   // tiles near the player at the right detail, others dropped; a few new tiles per frame, so walking never stutters
   function update(px, pz, budget = 4) {
