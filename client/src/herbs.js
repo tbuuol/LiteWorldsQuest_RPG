@@ -239,7 +239,7 @@ export function createHerbs(ground, flora, clutter, scene) {
   mat.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n\tnormal = normalize( vNormal ); nonPerturbedNormal = normal;'); };
   // the wind: nothing of their own, they lean as wind.js says low plants do, with the gust passing over them
   wind.patchLow(mat, LEAN);
-  const meshes = KINDS.map((k, ki) => [0, 1].map(v => { const im = new THREE.InstancedMesh(cards(k.h / k.z, ki * 2 + v, cols, rows), mat, CAP); im.count = 0; im.frustumCulled = false; im.receiveShadow = true; scene.add(im); return im; }));
+  const meshes = KINDS.map((k, ki) => [0, 1].map(v => { const im = new THREE.InstancedMesh(cards(k.h / k.z, ki * 2 + v, cols, rows), mat, CAP); im.count = 0; im.frustumCulled = false; im.receiveShadow = true; im.userData.noMirror = true; scene.add(im); return im; }));
 
   const W0 = ground.weights.image.data, W1 = ground.weights2.image.data, { nx, step, sea } = ground.meta, [x0, z0] = ground.meta.extent;
   const can = flora.canopy.image.data, cw = flora.canopy.image.width, chh = flora.canopy.image.height, [cx0, cz0, cx1, cz1] = flora.canopyExtent;

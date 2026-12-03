@@ -249,7 +249,7 @@ export function createGrass(ground, scene) {
       }`,
   });
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.frustumCulled = false;
+  mesh.frustumCulled = false; mesh.userData.noMirror = true;   // not in the water's mirror picture (mirror.js)
   scene.add(mesh);
   return { mesh, geo, uniforms, within, max: grid * spacing / 2 - spacing, spacing };
   }

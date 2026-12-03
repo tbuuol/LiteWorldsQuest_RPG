@@ -38,6 +38,9 @@ async function textureArray(base, kind, size) {
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter;
   t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
+  // each layer's colour on average (linear): what the ground looks like from far away (far.js)
+  const lin = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  t.userData.means = MATS.map((_, i) => { const c = [0, 0, 0]; let n = 0; for (let p = i * size * size * 4, end = p + size * size * 4; p < end; p += 4 * 37, n++) for (let k = 0; k < 3; k++) c[k] += lin(data[p + k]); return c.map(v => v / n); });
   return t;
 }
 
@@ -322,7 +325,7 @@ export async function loadGround(contentBase, say) {
   const heightTex = new THREE.DataTexture(H, nx, nz, THREE.RedFormat, THREE.FloatType);
   heightTex.needsUpdate = true;
   return {
-    group, height, inside, meta, update, paintEarth, heightTex, weights: uniforms.tW0.value, weights2: uniforms.tW1.value,
+    group, height, inside, meta, update, paintEarth, heightTex, means: colors.userData.means, weights: uniforms.tW0.value, weights2: uniforms.tW1.value,
     setViewDist(d) { viewDist = d; },
     setSoft(v) { uniforms.uSoft.value = v; },
     /** how wet the ground is (0 .. 1): darker, and smoother so it catches the light */

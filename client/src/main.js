@@ -11,6 +11,8 @@ import { loadFlora } from './flora.js';
 import { createGrass } from './grass.js';
 import { loadClutter } from './clutter.js';
 import { createHerbs } from './herbs.js';
+import { createFar } from './far.js';
+import { createMirror } from './mirror.js';
 import { loadPlaces, collide } from './places.js';
 import { createSky } from './sky.js';
 import { createPlayer } from './player.js';
@@ -105,6 +107,7 @@ async function start() {
   say('Growing the forest…');
   const qStart = { start: TOUCH ? 0 : 2, forced: Q.has('q') ? Number(Q.get('q')) : null };   // phones and tablets: light, no shadows
   const flora = await loadFlora(CONTENT, ground, scene, renderer, say, { small: firstLevel(qStart) <= 1 });
+  const far = createFar(ground, flora, scene);   // the land beyond the ground tiles, out to the horizon
   sky.onShadowPass(() => flora.shadowPass(true));   // the trees' shadow throwers: in the shadow picture only
   setCanopy(flora.canopy, flora.canopyExtent);   // the crowns' shade on the forest floor (mood.js)
   const grass = createGrass(ground, scene);
@@ -112,6 +115,8 @@ async function start() {
   say('Sowing the herbs…');
   const herbs = createHerbs(ground, flora, clutter, scene);   // the herbs among the grass (a trial: around Blockshire)
   const water = createWater(ground, sky, scene);
+  const mirror = createMirror(renderer, scene, camera, ground);   // the world in the water (from 'good' up)
+  water.setMirror(mirror);
   const rain = createRain(scene, renderer);
   const audio = createAudio();
   const places = await loadPlaces(CONTENT, ground, scene, say);
@@ -132,13 +137,15 @@ async function start() {
     ground.setViewDist(L.view);
     ground.setDetail(L.detail);
     ground.setSoft(L.soft || 1);
-    camera.far = L.view + 400; camera.updateProjectionMatrix();
+    far.configure(L.view, L.trees);
+    camera.far = 6000; camera.updateProjectionMatrix();   // the far land reaches the horizon; the haze ends the view, not the camera
     flora.configure({ shadowReach: L.shadows > 0 ? sky.shadowReach : 0, near: L.near, dist: L.trees, density: L.density, shadows: L.shadows > 0, leafShadows: L.shadows >= 2048, edge: L.edge, around: L.around });
     shadowEvery = L.shadowEvery || 1;
     canopyU.uLeafShadow.value = L.shadows >= 2048 ? 1 : 0;   // real leaf shadows near the player: the crowns' shade only beyond them
     grass.configure(L.grass);
     clutter.configure(L.clutter); herbs.configure(L.clutter);
     rain.configure([0.35, 0.5, 0.7, 0.85, 1][lvl] ?? 0.7);
+    mirror.setOn(lvl >= 2);
   }, { ...qStart, most: TOUCH ? 1 : LEVELS.length - 1,
        onPropose: (to, fps, from) => menu.propose(to, from) });
   // the graphics menu (G): the player chooses the level; while it is open the keys do not walk
@@ -246,7 +253,7 @@ async function start() {
   await Promise.race([own.ready(), new Promise(r => setTimeout(r, 15000))]);
   // compile every shader now (the figures' too), behind the curtain, not in the first seconds of play
   say('Preparing the light…');
-  clutter.update(player.pos.x, player.pos.z, 0); herbs.update(player.pos.x, player.pos.z);
+  clutter.update(player.pos.x, player.pos.z, 0); herbs.update(player.pos.x, player.pos.z); far.update(player.pos.x, player.pos.z);
   sky.follow(player.pos);
   player.update(0, performance.now());
   flora.update(camera, 0);
@@ -298,7 +305,7 @@ async function start() {
     }
     const pending = film ? 0 : ground.update(player.pos.x, player.pos.z, 2);
     grass.update(player.pos.x, player.pos.z, now / 1000, sky.light);
-    clutter.update(player.pos.x, player.pos.z, dt); herbs.update(player.pos.x, player.pos.z);
+    clutter.update(player.pos.x, player.pos.z, dt); herbs.update(player.pos.x, player.pos.z); far.update(player.pos.x, player.pos.z);
     places.update(now / 1000, Math.max(sky.dark, sky.weather.dark * 0.55), sky.now ? sky.now.hour : 12);
     sky.follow(player.pos);
     if (film) {
@@ -326,7 +333,7 @@ async function start() {
     moodFrame(sky.light.dir, sky.sunAlt, sky.weather ? sky.weather.cover : 0, now / 1000);
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = !!film || (frameNo++ % shadowEvery) === 0;
-    water.update(now / 1000, sky.light.dir);
+    water.update(now / 1000, sky.light, camera.position);
     tint.copy(sky.light.ambient).multiplyScalar(1.15).add(tmpC.copy(sky.light.color).multiplyScalar(0.5 * THREE.MathUtils.clamp(sky.light.dir.y * 3, 0, 1)));
     flora.setLight(tint);
     // rain falls, the ground gets wet (quickly) and dries again (slowly)
@@ -342,9 +349,10 @@ async function start() {
     const season = we.season, snowCover = Math.max(season.snow, fresh);
     flora.setSeason(season.yf, snowCover);
     grass.setSeason(season, snowCover);
-    ground.setSeason(season.dry, snowCover);
+    ground.setSeason(season.dry, snowCover); far.setSnow(snowCover);
     ground.setWet(wet * (1 - snowCover));
     if (Math.abs(season.yf - lastSeasonYf) > 0.002) { lastSeasonYf = season.yf; clutter.setSeason(season); herbs.setSeason(season); }
+    mirror.render();   // the water's picture of the world, before the world itself
     grade.render();
     flora.shadowPass(false);   // the shadow throwers leave again: they are no part of the picture
     if (film) return;
@@ -398,7 +406,7 @@ async function start() {
     c.shadowBlur = 0;
     return filmCv.toDataURL('image/jpeg', q);
   }
-  window.LWQ = { startTimes: () => startLog.slice(0, -1).map(([t, at], i) => `${((startLog[i + 1][1] - at) / 1000).toFixed(1)} s  ${t}`).join('\n') + `\n${renderer.info.programs.length} shader programs · first frames (ms): ${warmDts.join(' ')}`, scene, camera, renderer, ground, flora, herbs, quality, player, remotes, grade, sky, rain, audio,
+  window.LWQ = { far, mirror, water, startTimes: () => startLog.slice(0, -1).map(([t, at], i) => `${((startLog[i + 1][1] - at) / 1000).toFixed(1)} s  ${t}`).join('\n') + `\n${renderer.info.programs.length} shader programs · first frames (ms): ${warmDts.join(' ')}`, scene, camera, renderer, ground, flora, herbs, quality, player, remotes, grade, sky, rain, audio,
     /** (dev) hold the hour of the day (null: run), or run the clock faster */
     time(hour, speed) { setClock({ hour, speed }); },
     tp(x, z, yaw, pitch) { net.tp(x, z); player.place(x, ground.height(x, z), z, yaw, pitch); },

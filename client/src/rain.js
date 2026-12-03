@@ -92,7 +92,7 @@ export function createRain(scene, renderer) {
       }`,
   });
   const mesh = new THREE.Mesh(g, m);
-  mesh.frustumCulled = false; mesh.renderOrder = 5;
+  mesh.frustumCulled = false; mesh.renderOrder = 5; mesh.userData.noMirror = true;
   scene.add(mesh);
   let density = 1;
   // draw the cover map around (x, y, z): only solid things, with one plain depth material (no sky, grass, water,

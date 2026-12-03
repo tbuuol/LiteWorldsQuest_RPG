@@ -176,6 +176,8 @@ async function loadStars(contentBase) {
   const raw = new DataView(await (await fetch(`${contentBase}/core/sky/${meta.stars.file}`)).arrayBuffer());
   const n = raw.byteLength / 6, pos = new Float32Array(n * 3), mag = new Float32Array(n), col = new Float32Array(n * 3);
   const c = new THREE.Color();
+  // the same stars as a picture of the whole sky (right ascension across, declination up), for what mirrors it
+  const MW = 2048, MH = 1024, px = new Uint8Array(MW * MH * 4);
   for (let i = 0; i < n; i++) {
     const ra = raw.getUint16(i * 6, true) / 65536 * Math.PI * 2, dec = raw.getInt16(i * 6 + 2, true) / 32767 * Math.PI / 2;
     const cd = Math.cos(dec);
@@ -186,7 +188,13 @@ async function loadStars(contentBase) {
     const t = THREE.MathUtils.clamp((T - 3000) / 9000, 0, 1);
     c.setRGB(1.0, 0.72 + 0.26 * Math.min(1, t * 1.6), 0.45 + 0.6 * t).lerp(new THREE.Color(1, 1, 1), 0.35);
     col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = Math.min(1.1, c.b);
+    const a = Math.min(1.8, 0.14 + Math.pow(10, -0.4 * (mag[i] - 1)) * 1.2) / 1.8 * 255;
+    const o = (Math.min(MH - 1, Math.floor((dec / Math.PI + 0.5) * MH)) * MW + Math.floor(ra / (Math.PI * 2) * MW) % MW) * 4;
+    px[o] = Math.max(px[o], Math.min(255, c.r * a)); px[o + 1] = Math.max(px[o + 1], Math.min(255, c.g * a));
+    px[o + 2] = Math.max(px[o + 2], Math.min(255, c.b * a)); px[o + 3] = 255;
   }
+  const mirror = new THREE.DataTexture(px, MW, MH, THREE.RGBAFormat);
+  mirror.wrapS = THREE.RepeatWrapping; mirror.magFilter = mirror.minFilter = THREE.LinearFilter; mirror.needsUpdate = true;
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('mag', new THREE.BufferAttribute(mag, 1));
@@ -211,7 +219,7 @@ async function loadStars(contentBase) {
   });
   const pts = new THREE.Points(g, m);
   pts.frustumCulled = false; pts.renderOrder = -9;
-  return { pts, u, count: n };
+  return { pts, u, count: n, mirror };
 }
 
 // a moon: a quad facing the camera at the moon's place, shaded as a sphere lit by the sun (so the phase is right by
@@ -436,6 +444,10 @@ export async function createSky(scene, renderer, contentBase) {
     sunDir: dir,
     /** where the light comes from now (sun, or a moon at night), its colour (1 = the noon sun) and the sky's light */
     light: { dir: lightDir, color: lightCol, ambient },
+    /** the sky's colours now (the water mirrors them) */
+    colors: { zenith: dome.u.zenith.value, horizon: dome.u.horizon.value },
+    // the star picture with the uniforms that turn it and fade it (null without stars)
+    starMirror: stars ? { map: stars.mirror, eq: stars.u.uEq, vis: stars.u.uVis } : null,
     get sunAlt() { return sunAlt; }, get dark() { return dark; }, get now() { return sky; },
     get weather() { return weather; }, get flash() { return flash; },
     setShadows(size, renderer) {
