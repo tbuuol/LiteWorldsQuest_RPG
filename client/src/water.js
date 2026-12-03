@@ -9,8 +9,11 @@
 //                 land it does not arrive: lakes, rivers and sheltered coves lie still
 //   wind waves    made by the one wind (wind.js): they run with it, grow with the open water behind them and with
 //                 the gust passing over; between gusts and in the lee the water is smooth as glass
+//   the surf      where a wave would stand higher than its water carries it breaks: foam on the crest and its
+//                 front, a carpet of foam behind it that fades; white caps on the wind's waves in a strong gust
 //   the shore     a beach throws no wave back: the wave runs out, a thin sheet rushes up the sand and drains slowly
 //
+// Foam is drawn as bubbles (a web of ridges round open cells, matte, thinning from its rims).
 // Colour by depth (read from the baked ground), foam on the shore, the sky mirrored by angle (Fresnel), the sun's or
 // a moon's glitter and the stars; what a mountain hides from the water is not mirrored. On the levels that have the
 // mirror (mirror.js, setMirror) the water shows the mirror's picture of the world instead.
@@ -31,7 +34,8 @@ const CELL = 4;                                // metres per cell of the field
 const k0 = Math.PI * 2 / SWELL[1].len, w0 = Math.sqrt(G * k0), C0 = w0 / k0;   // the middle train in deep water
 
 // The field: per cell of 4 m  r: when the swell arrives (s)  g: how much of it arrives (0..1)  b: how grown the
-// wind's waves are (0..1). Land carries its wet neighbour's values, so the shore reads cleanly.
+// wind's waves are (0..1)  a: how far from the water a spot of land is (m). Land near the water carries its wet
+// neighbour's values, so the shore reads cleanly.
 function makeField(ground) {
   const [x0, z0, x1, z1] = ground.meta.extent, sea = ground.meta.sea;
   const nx = Math.round((x1 - x0) / CELL) + 1, nz = Math.round((z1 - z0) / CELL) + 1, n = nx * nz;
@@ -84,7 +88,7 @@ function makeField(ground) {
   };
   const data = new Float32Array(n * 4);
   const fill = (E, F) => {
-    for (let o = 0; o < n; o++) { data[o * 4] = slow[o] && T[o] < 1e8 ? T[o] : -1e9; data[o * 4 + 1] = E[o]; data[o * 4 + 2] = F[o]; }
+    for (let o = 0; o < n; o++) { data[o * 4] = slow[o] && T[o] < 1e8 ? T[o] : -1e9; data[o * 4 + 1] = E[o]; data[o * 4 + 2] = F[o]; data[o * 4 + 3] = slow[o] ? 0 : 99; }
     for (let pass = 0; pass < 6; pass++) {      // land takes its wet neighbour's values (as far as a wave runs up)
       const got = [];
       for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
@@ -96,7 +100,7 @@ function makeField(ground) {
         }
         if (best >= 0) got.push(o, best);
       }
-      for (let g = 0; g < got.length; g += 2) for (let c = 0; c < 3; c++) data[got[g] * 4 + c] = data[got[g + 1] * 4 + c];
+      for (let g = 0; g < got.length; g += 2) { for (let c = 0; c < 3; c++) data[got[g] * 4 + c] = data[got[g + 1] * 4 + c]; data[got[g] * 4 + 3] = (pass + 1) * CELL; }
     }
     for (let o = 0; o < n; o++) if (data[o * 4] < -1e8) data[o * 4] = 0;
   };
@@ -150,9 +154,10 @@ const SEA = /* glsl */`
   }
   // eta: how high the water stands over its level; slope: of the surface (for the picture; trains too fine to see
   // at this distance left out); push: how far the water is moved sideways; h0: the still water's depth (30 beyond
-  // the map); blow: how much the wind works on the water here; wash: the sheet on the beach (1 at its front), back: 1 while it drains back. net: 1 for the net (only what its mesh can carry)
-  void sea(vec2 xz, float dist, float net, out float eta, out vec2 slope, out vec2 push, out float h0, out float blow, out float wash, out float back) {
+  // the map); blow: how much the wind works on the water here; wash: the sheet on the beach (1 at its front), back: 1 while it drains back; surf: how much foam breaking waves leave here (0..1). net: 1 for the net (only what its mesh can carry)
+  void sea(vec2 xz, float dist, float net, out float eta, out vec2 slope, out vec2 push, out float h0, out float blow, out float wash, out float back, out float surf) {
     vec2 rel = (xz - uExt.xy) / uExt.zw;
+    float inland = 0.0;
     float T = dot(xz - uExt.xy, SDIR) / ${fl(C0)}, E = 1.0, F = 1.0; vec2 gT = SDIR / ${fl(C0)};
     h0 = 30.0;
     if (rel.x > 0.0 && rel.y > 0.0 && rel.x < 1.0 && rel.y < 1.0) {
@@ -161,7 +166,7 @@ const SEA = /* glsl */`
       vec4 a = texture2D(uField, (i + 0.5) / uFSize), b = texture2D(uField, (i + vec2(1.5, 0.5)) / uFSize);
       vec4 c = texture2D(uField, (i + vec2(0.5, 1.5)) / uFSize), d = texture2D(uField, (i + 1.5) / uFSize);
       vec4 m = mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
-      T = m.r; E = m.g; F = m.b;
+      T = m.r; E = m.g; F = m.b; inland = m.a;
       gT = vec2(mix(b.r - a.r, d.r - c.r, t.y), mix(c.r - a.r, d.r - b.r, t.x)) / ${fl(CELL)};
     }
     float hd = max(h0, 0.0), cap = 0.4 * hd;                       // no wave stands higher than its water carries
@@ -169,7 +174,7 @@ const SEA = /* glsl */`
     float gl = length(gT);
     vec2 dir = gl > 1e-5 ? gT / gl : SDIR;
     gl = clamp(gl, ${fl(0.9 / C0)}, 1.1);
-    eta = 0.0; slope = vec2(0.0); push = vec2(0.0);
+    eta = 0.0; slope = vec2(0.0); push = vec2(0.0); surf = 0.0;
     float across = dot(xz, vec2(-SDIR.y, SDIR.x));
     for (int n = 0; n < 3; n++) {
       float seen = mix(1.0, 1.0 - smoothstep(SL[n] * 2.5, SL[n] * 7.0, dist), net);
@@ -177,6 +182,12 @@ const SEA = /* glsl */`
       float ph = SW[n] * T - uPhS[n] + across * SP[n], s = sin(ph), c = cos(ph);
       eta += a * s; push += dir * (0.8 * a * c);
       slope += dir * (a * k * c / (1.0 - 0.8 * a * k * s)) / (1.0 + pow(dist / (SL[n] * 90.0), 2.0));
+      // the surf: where the wave would stand higher than its water carries, it breaks. Foam on its crest and down
+      // its front, and a carpet of foam left behind it that fades until the next one comes (far: how far behind
+      // the crest this spot is, 0 at the crest .. 1 just before the next)
+      float breaks = smoothstep(0.35, 0.75, SA[n] * E * rise / max(cap, 0.01)) * step(0.001, hd);
+      float far = fract((1.5707963 - ph) / 6.2831853);
+      surf += breaks * (SA[n] / SA[0]) * (exp(-far * 1.4) + smoothstep(0.82, 1.0, far)) / (1.0 + pow(dist / (SL[n] * 90.0), 2.0));
     }
     // the shore: a beach does not throw a wave back, the wave runs out on it. What is left of each one rushes up the
     // sand as a thin sheet, quickly, and drains back slowly until the next arrives; bigger and smaller ones in turn
@@ -190,23 +201,27 @@ const SEA = /* glsl */`
       float ph = dot(xz, wd) * WK[n] - uPhW[n], s = sin(ph), c = cos(ph);
       eta += a * s; push += wd * (0.8 * a * c);
       slope += wd * (a * WK[n] * c / (1.0 - 0.8 * a * WK[n] * s)) / (1.0 + pow(dist / (WL[n] * 90.0), 2.0));
+      // white caps: in a strong gust over open water the biggest wind waves' crests spill
+      if (n < 2) surf += 0.9 * smoothstep(0.55, 0.95, blow) * pow(F, WN[n]) * smoothstep(0.75, 0.98, s) * step(0.5, hd) / (1.0 + pow(dist / (WL[n] * 90.0), 2.0));
     }
     // the run-up: how high up the beach the water reaches now (m over the still level), and the sheet it lies in:
     // on the land's side the water lies ON the ground, a film a few centimetres thick, up to that height
     float ph1 = SW[1] * T - uPhS[1], u = fract(ph1 / 6.2831853 - 0.25);
     float rush = smoothstep(0.0, 0.22, u) * (1.0 - smoothstep(0.22, 1.0, u));
     float sets = 0.6 + 0.4 * sin(SW[0] * T - uPhS[0] - ph1);
-    float reach = 0.6 * E * sets * rush * (1.0 - smoothstep(60.0, 120.0, dist));
+    // (a wave of a few seconds runs some metres up a flat beach, no further: it has no time and the sand drinks it)
+    float reach = 0.6 * E * sets * rush * (1.0 - smoothstep(60.0, 120.0, dist)) * (1.0 - smoothstep(2.0, 9.0, inland));
     float film = min(0.08, 0.25 * (reach + min(h0, 0.0)));
     wash = 0.0; back = 0.0;
     if (h0 >= 0.0) eta += max(film, 0.0) * (1.0 - smoothstep(0.0, 0.5, h0));
     else if (h0 > -1.2) {
       // the net lies just over the ground all along the shore, sheet or none (points sunk under the ground tore
       // holes into the sheet); the picture decides where the sheet is. There push tells which way the waves came
-      eta = mix(film, 0.05 + dist * 0.003, net) - h0; push = dir * (1.0 - net); slope = vec2(0.0);
+      eta = mix(film, 0.05 + dist * 0.003, net) - h0; push = dir * (1.0 - net); slope = vec2(0.0); surf = 0.0;
       if (film > 0.0) wash = 1.0 - 0.6 * smoothstep(0.0, 0.06, film);       // 1 at the sheet's front, 0.4 behind it
       back = smoothstep(0.22, 0.4, u);
     } else eta = 0.0;
+    surf = min(surf, 1.0);
   }`;
 
 export function createWater(ground, sky, scene) {
@@ -240,8 +255,8 @@ export function createWater(ground, sky, scene) {
       varying vec3 vWP; varying vec4 vMir; varying vec2 vAt;
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0); vAt = wp.xz;
-        float eta, h0, blow, wash, back; vec2 slope, push;
-        sea(wp.xz, distance(wp.xz, cameraPosition.xz), 1.0, eta, slope, push, h0, blow, wash, back);
+        float eta, h0, blow, wash, back, surf; vec2 slope, push;
+        sea(wp.xz, distance(wp.xz, cameraPosition.xz), 1.0, eta, slope, push, h0, blow, wash, back, surf);
         vMir = uMirrorMat * wp;                 // the mirror is the still water's
         wp.xyz += vec3(push.x, eta, push.y); vWP = wp.xyz;
         vec4 mvPosition = viewMatrix * wp;
@@ -260,6 +275,18 @@ export function createWater(ground, sky, scene) {
       float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
+      // bubbles: the distances to the nearest and the second nearest of points strewn one per cell, which shift slowly
+      vec2 cells(vec2 p) {
+        vec2 i = floor(p), f = fract(p); float a = 8.0, b = 8.0;
+        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+          vec2 g = vec2(float(x), float(y)), q = i + g;
+          vec2 o = fract(sin(vec2(dot(q, vec2(127.1, 311.7)), dot(q, vec2(269.5, 183.3)))) * 43758.5453);
+          vec2 r = g + 0.5 + 0.38 * sin(uTime * 0.6 + 6.2831853 * o) - f;
+          float d = dot(r, r);
+          if (d < a) { b = a; a = d; } else if (d < b) b = d;
+        }
+        return sqrt(vec2(a, b));
+      }
       // the finest ripples, too small to count: they run with the wind
       float ripples(vec2 p) {
         return vn(p * 0.22 - uWindDir * (uTime * 0.2)) * 0.6 + vn(p * 0.6 - vec2(uWindDir.x - 0.3 * uWindDir.y, uWindDir.y + 0.3 * uWindDir.x) * (uTime * 0.42)) * 0.4;
@@ -279,8 +306,8 @@ export function createWater(ground, sky, scene) {
       }
       void main() {
         float dist = distance(cameraPosition, vWP);
-        float eta, h0, blow, wash, back; vec2 slope, push;
-        sea(vAt, dist, 0.0, eta, slope, push, h0, blow, wash, back);
+        float eta, h0, blow, wash, back, surf; vec2 slope, push;
+        sea(vAt, dist, 0.0, eta, slope, push, h0, blow, wash, back, surf);
         float depth = h0 + eta;                 // the water over the ground, as the wave stands now
         if (depth < 0.0) discard;
         // the surface: the waves' slope, and the ripples on them where the wind blows
@@ -309,15 +336,36 @@ export function createWater(ground, sky, scene) {
           vec3 st = texture2D(uStars, vec2(atan(q.y, q.x) / 6.2831853, asin(clamp(q.z, -1.0, 1.0)) / 3.1415927 + 0.5)).rgb;
           if (st.r + st.g + st.b > 0.01) c += st * 3.0 * uStarVis * smoothstep(0.0, 0.2, r.y) * (0.25 + fres) * skyOpen(vWP, r);
         }
-        float foam = (1.0 - smoothstep(0.0, 0.45, depth)) * smoothstep(0.35, 0.75, vn(vAt * 1.7 + uTime * 0.3) + 0.3);
+        // foam: how much of it lies here (0..1): along the shore's edge, behind the breakers, on the beach's sheet
+        float lies = max((1.0 - smoothstep(0.0, 0.45, depth)) * 0.55 * step(0.0, h0), min(1.0, surf * 1.6));
         if (wash > 0.0) {
           // the sheet: foam at its front while it rushes up; while it drains, streaks that run back to the sea
-          foam = max(foam, wash * wash * (1.0 - back) * smoothstep(0.2, 0.7, vn(vAt * 1.7 + uTime * 0.3) + 0.35));
           float along = dot(vAt, push), cross = dot(vAt, vec2(-push.y, push.x));
-          foam = max(foam, back * 0.55 * smoothstep(0.5, 0.85, vn(vec2((along + uTime * 1.3) * 0.6, cross * 2.6))));
+          lies = max(lies, max(wash * wash * (1.0 - back), back * 0.6 * smoothstep(0.45, 0.8, vn(vec2((along + uTime * 1.3) * 0.6, cross * 2.6)))));
         }
-        c = mix(c, vec3(0.85, 0.88, 0.88) * uLit, foam * 0.7);
-        float alpha = clamp(smoothstep(0.0, 1.2, depth) * 0.85 + fres * 0.3 + foam * 0.5, 0.0, 0.97);
+        // Foam is bubbles: a web of ridges round open cells, not a stain. Where much of it lies the web is thick and
+        // fine bubbles fill its cells; where little lies the cells open, the web thins to threads and tears: it
+        // goes from its rims inwards. It rides the water (the waves' slope pulls the web about, the wind drifts it)
+        float cover = 0.0, top = 0.0;
+        if (lies > 0.01) {
+          lies *= smoothstep(0.2, 0.7, vn(vAt * 0.33 + uTime * 0.05)) * 1.25;                       // in patches
+          vec2 fp = vAt + slope * 1.2 - uWindDir * (uTime * 0.04);
+          fp += (vec2(vn(fp * 0.9), vn(fp * 0.9 + 17.3)) - 0.5) * 0.7;                                  // no two cells alike
+          vec2 big = cells(fp * 2.8), small = cells(fp * 11.0 + 3.7);
+          float thick = 0.45 + 1.1 * vn(fp * 1.3 + 5.1);                                                // the web's threads are uneven
+          float e1 = big.y - big.x, w1 = lies * 0.2 * thick, e2 = small.y - small.x, w2 = lies * 0.3 * thick, full = smoothstep(0.4, 0.8, lies);
+          float c1 = 1.0 - smoothstep(w1 * 0.5, w1, e1), c2 = (1.0 - smoothstep(w2 * 0.5, w2, e2)) * full;
+          // too far to tell the bubbles apart: what they cover on average
+          c1 = mix(c1, lies * 0.4, smoothstep(60.0, 200.0, dist)); c2 = mix(c2, lies * 0.4 * full, smoothstep(15.0, 60.0, dist));
+          // where it lies thickest (a breaking crest) it is closed: bubble on bubble
+          float closed = smoothstep(0.75, 1.0, lies) * (0.75 + 0.25 * (1.0 - small.x));
+          cover = max(max(c1, c2), closed);
+          top = clamp(max(max(c1 * (1.0 - e1 / max(w1, 1e-3)), c2 * 0.6 * (1.0 - e2 / max(w2, 1e-3))), closed * (1.0 - small.x)), 0.0, 1.0);   // 1 on a ridge, 0 at its rim
+        }
+        // matte: foam scatters the light and mirrors nothing (no sky, no glitter in it); it has body: its ridges
+        // stand in the light, its rims lie darker
+        c = mix(c, vec3(0.93, 0.95, 0.95) * uLit * (0.8 + 0.34 * top), cover);
+        float alpha = max(clamp(smoothstep(0.0, 1.2, depth) * 0.85 + fres * 0.3, 0.0, 0.97), cover * 0.96);
         if (wash > 0.0) alpha = max(alpha, (0.3 + 0.35 * wash) * smoothstep(0.0, 0.012, depth));   // a wet sheet over the sand, thinning out at its edge
         gl_FragColor = vec4(c, alpha);
         #include <tonemapping_fragment>
