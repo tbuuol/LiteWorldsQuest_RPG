@@ -34,7 +34,15 @@ const Grade = {
 };
 
 export function createGrade(renderer, scene, camera) {
-  const composer = new EffectComposer(renderer);
+  // The scene is drawn into the composer's picture, not onto the canvas, so the canvas's own edge smoothing does not
+  // reach it: the picture is smoothed itself (4 samples), where the canvas is (not on touch devices). Only the
+  // picture the scene is drawn into needs it (the composer's read buffer, renderTarget2); the other holds a
+  // full-screen pass.
+  const samples = renderer.getContextAttributes().antialias ? Math.min(4, renderer.capabilities.maxSamples) : 0;
+  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+  const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples }));
+  composer.renderTarget1.samples = 0;
+  { const s = renderer.getSize(new THREE.Vector2()); composer.setSize(s.x, s.y); }   // the composer counts in CSS pixels
   composer.addPass(new RenderPass(scene, camera));
   const output = new OutputPass();          // tone mapping and sRGB, then the grade on display colours
   composer.addPass(output);
