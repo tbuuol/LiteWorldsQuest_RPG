@@ -34,6 +34,46 @@
    "id": "sand",
    "source": "ambientCG Ground087 (CC0 1.0)",
    "url": "https://ambientcg.com/view?id=Ground087"
+  },
+  {
+   "id": "leaf1",
+   "source": "Poly Haven dry_decay_leaves (CC0 1.0)",
+   "url": "https://polyhaven.com/a/dry_decay_leaves"
+  },
+  {
+   "id": "leaf2",
+   "source": "Poly Haven leaves_forest_ground (CC0 1.0)",
+   "url": "https://polyhaven.com/a/leaves_forest_ground"
+  },
+  {
+   "id": "leaf3",
+   "source": "Poly Haven forest_leaves_03 (CC0 1.0)",
+   "url": "https://polyhaven.com/a/forest_leaves_03"
+  },
+  {
+   "id": "leaf4",
+   "source": "ambientCG Ground011 (CC0 1.0)",
+   "url": "https://ambientcg.com/view?id=Ground011"
+  },
+  {
+   "id": "needle1",
+   "source": "Poly Haven forest_leaves_04 (CC0 1.0)",
+   "url": "https://polyhaven.com/a/forest_leaves_04"
+  },
+  {
+   "id": "needle2",
+   "source": "ambientCG Ground076 (CC0 1.0)",
+   "url": "https://ambientcg.com/view?id=Ground076"
+  },
+  {
+   "id": "moss1",
+   "source": "ambientCG Moss001 (CC0 1.0)",
+   "url": "https://ambientcg.com/view?id=Moss001"
+  },
+  {
+   "id": "moss2",
+   "source": "ambientCG Moss002 (CC0 1.0)",
+   "url": "https://ambientcg.com/view?id=Moss002"
   }
  ],
  "license": "CC0 1.0 Universal (public domain), https://ambientcg.com/license"

@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { wind } from './wind.js';
 import { lamps } from './lamps.js';
-import { canopyU, canopyGLSL } from './mood.js';
+import { canopyU, canopyGLSL, crownGLSL } from './mood.js';
 
 const SPACING = 0.34;   // metres between clumps
 const GRID = 260;       // clumps per side at most (radius = GRID * SPACING / 2)
@@ -99,6 +99,7 @@ export function createGrass(ground, scene) {
       float h01(vec2 c, uint salt) { ivec2 i = ivec2(c); return float(ihash(uint(i.x) * 1664525u ^ ihash(uint(i.y) + salt * 2654435761u)) >> 8) / 16777216.0; }
       varying float vT; varying float vShade; varying float vHue; varying float vDry; varying vec3 vFlower; varying float vWind;
       ${wind.glsl}
+      ${crownGLSL}
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float vn2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
@@ -129,9 +130,11 @@ export function createGrass(ground, scene) {
         if (uMaskExt.z > 0.0 && mu.x > 0.0 && mu.y > 0.0 && mu.x < 1.0 && mu.y < 1.0 && texture2D(uMask, mu).r > 0.5) SKIP
         vec4 w = texture2D(uWeights, (xz - uExt.xy) / uExt.zw);
         if (h3 > (w.r + w.g * 0.6) * 1.15 - 0.15) SKIP
+        float grassW = (w.r + w.g * 0.6) * (1.0 - 0.7 * crownOver(xz));   // under the crowns: the forest floor, few blades
+        if (h3 > grassW * 1.15 - 0.15) SKIP
         if (h4 < uSnow * 0.8) SKIP   // under snow most of the grass is gone
         float groundY = heightAt(xz);
-        float grassy = (w.r + w.g * 0.6) * (1.0 - smoothstep(150.0, 210.0, groundY));   // grass, some in the forest floor; thinning up the mountains
+        float grassy = grassW * (1.0 - smoothstep(150.0, 210.0, groundY));   // grass, some in the forest floor; thinning up the mountains
         float keep = step(h3, grassy * 1.15 - 0.15) * (0.35 + 0.65 * fade);
         if (keep <= 0.0) SKIP
         // height varies a lot: low fescue, normal clumps, now and then a tall tussock

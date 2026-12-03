@@ -8,7 +8,9 @@ import { canopyU, canopyGLSL } from './mood.js';
 
 const TILE = 64;                                  // metres per tile
 const SKIRT = Number(new URLSearchParams(location.search).get('skirt') ?? 4);   // a tile's skirt against cracks (m)
-const MATS = ['grass', 'forest', 'dirt', 'moss', 'rock', 'road', 'sand'];
+// layers 7 .. 14 are the forest floor under the crowns (all CC0, SOURCES.json): four kinds of leaf litter, two of
+// needles (under pines), two of moss; which lies where, the shader decides by the trees above and by noise
+const MATS = ['grass', 'forest', 'dirt', 'moss', 'rock', 'road', 'sand', 'leaf1', 'leaf2', 'leaf3', 'leaf4', 'needle1', 'needle2', 'moss1', 'moss2'];
 // how each land kind (ground.json "kinds") is made of the materials
 const MIX = {
   green: { grass: 0.75, forest: 0.25 }, valley: { forest: 0.6, grass: 0.4 }, fey: { grass: 0.55, moss: 0.45 },
@@ -119,7 +121,10 @@ export async function loadGround(contentBase, say) {
         precision highp sampler2DArray;
         uniform sampler2DArray tColors, tNormals; uniform sampler2D tW0, tW1; uniform vec4 uExt; uniform float uTile, uSoft, uWet, uDry, uSnowCover;
         varying vec3 vWP; varying vec3 vWN;
-        float gW[7];
+        float gW[15];
+        float flHash(vec2 p) { return fract(sin(dot(p, vec2(269.5, 183.3))) * 43758.5453); }
+        float flNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(flHash(i), flHash(i + vec2(1.0, 0.0)), f.x), mix(flHash(i + vec2(0.0, 1.0)), flHash(i + vec2(1.0, 1.0)), f.x), f.y); }
         vec3 s2l(vec3 c) { return pow(c, vec3(2.2)); }
         // explicit gradients: the layers are read inside a loop that skips per pixel, where the GPU's own derivatives
         // are undefined (some GPUs then pick a too sharp mip level here and there: the ground glitters). uSoft > 1
@@ -144,9 +149,30 @@ export async function loadGround(contentBase, say) {
         float patchy = w0.r * 0.3 + w1.a * 0.4 + 0.3;
         snow = max(snow, smoothstep(0.0, 0.35, uSnowCover * 1.3 - (1.0 - patchy) * 0.6) * (1.0 - smoothstep(0.35, 0.6, slope)));
         gW[0] = w0.r; gW[1] = w0.g; gW[2] = w0.b; gW[3] = w0.a; gW[4] = w1.r; gW[5] = w1.g; gW[6] = w1.b;
-        for (int i = 0; i < 7; i++) gW[i] *= (1.0 - rockSlope);
+        // the forest floor: under the crowns grass and bare forest ground give way to litter with patches of moss;
+        // the edge frays (the crowns' map is coarse). Needles under pines, leaves under the others; which of the
+        // pictures, wide noise decides: the common brown leaves, darker and paler stretches, bright leaves in spots
+        for (int i = 7; i < 15; i++) gW[i] = 0.0;
+        { vec2 fp = vWP.xz;
+          float under = smoothstep(0.05, 0.85, crownOver(fp) + (flNoise(fp * 0.9) - 0.5) * 0.35 + (flNoise(fp * 0.22 + 9.0) - 0.5) * 0.4);
+          float fl = gW[0] * under * 0.9, ff = gW[1] * under * 0.85, tot = fl + ff;
+          if (tot > 0.004) {
+            gW[0] -= fl; gW[1] -= ff;
+            float mossy = smoothstep(0.44, 0.76, flNoise(fp * 0.16 + 31.0) * 0.7 + flNoise(fp * 0.55) * 0.3);
+            float n1 = flNoise(fp * 0.011 + 5.0) * 0.75 + flNoise(fp * 0.07 + 3.0) * 0.25, n2 = flNoise(fp * 0.027 + 17.0), n3 = flNoise(fp * 0.06 + 41.0);
+            float mo = tot * mossy, nd = (tot - mo) * crownPine(fp), lf = tot - mo - nd;
+            float nb = smoothstep(0.3, 0.7, n2);
+            gW[11] = nd * (1.0 - nb); gW[12] = nd * nb;
+            float dark = smoothstep(0.51, 0.72, n1), pale = smoothstep(0.49, 0.28, n1), rest = lf * (1.0 - dark - pale);
+            float bright = smoothstep(0.58, 0.82, n3);
+            gW[9] = lf * dark; gW[10] = lf * pale; gW[8] = rest * bright; gW[7] = rest * (1.0 - bright);
+            float mb = smoothstep(0.3, 0.7, flNoise(fp * 0.035 + 73.0));
+            gW[13] = mo * (1.0 - mb); gW[14] = mo * mb;
+          }
+        }
+        for (int i = 0; i < 15; i++) gW[i] *= (1.0 - rockSlope);
         gW[4] += rockSlope;
-        float sum = 0.0; for (int i = 0; i < 7; i++) sum += gW[i];
+        float sum = 0.0; for (int i = 0; i < 15; i++) sum += gW[i];
         vec2 tuv = vWP.xz * uTile;
         vec2 gx = dFdx(tuv), gy = dFdy(tuv);
         vec2 uzy = vWP.zy * uTile, uxy = vWP.xy * uTile;
@@ -154,7 +180,7 @@ export async function loadGround(contentBase, say) {
         // rock is seen from the side on steep ground: projected from three directions, not stretched from above
         vec3 an = abs(normalize(vWN)); an = pow(an, vec3(4.0)); an /= (an.x + an.y + an.z);
         vec3 col = vec3(0.0);
-        for (int i = 0; i < 7; i++) {
+        for (int i = 0; i < 15; i++) {
           float k = gW[i] / max(sum, 1e-3); if (k <= 0.01) continue;
           if (i == 4) col += k * (s2l(layer(tColors, uzy, 4, gzx, gzy).rgb) * an.x + s2l(layer(tColors, tuv, 4, gx, gy).rgb) * an.y + s2l(layer(tColors, uxy, 4, gxx, gxy).rgb) * an.z);
           else col += s2l(layer(tColors, tuv, i, gx, gy).rgb) * k;
@@ -178,7 +204,7 @@ export async function loadGround(contentBase, say) {
         if (gdist < 160.0) {   // beyond that the bumps are too small to see: no normal maps read at all
           vec3 tn = vec3(0.0);
           // one read per layer (the larger second scale only matters for the colour's tiling)
-          for (int i = 0; i < 7; i++) { float k = gW[i] / max(sum, 1e-3); if (k > 0.01) tn += (layer1(tNormals, tuv, i, gx, gy).xyz * 2.0 - 1.0) * k; }
+          for (int i = 0; i < 15; i++) { float k = gW[i] / max(sum, 1e-3); if (k > 0.01) tn += (layer1(tNormals, tuv, i, gx, gy).xyz * 2.0 - 1.0) * k; }
           // the bumps fade with distance: far off they only glitter
           float bump = 1.1 * (1.0 - smoothstep(25.0, 160.0, gdist));
           vec3 N = normalize(vWN), T = normalize(vec3(1.0, 0.0, 0.0) - N * N.x), B = cross(T, N);

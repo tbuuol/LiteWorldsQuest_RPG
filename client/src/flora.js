@@ -30,6 +30,12 @@ export const seasonU = { uYear: { value: 0 }, uSnow: { value: 0 } };
 //   'cut'     the same thinning only (the leaves' depth pass and shadow)
 //   'snow'    a breath of snow on bark in winter
 //   'needles' flecks of snow in conifer needles
+// each tree has a tone of its own (h: its treeHash): darker or lighter, a little towards blue-green or yellow-green
+const TREE_TINT = `
+  vec3 treeTint(float h) {
+    return mix(vec3(0.76, 0.80, 0.74), vec3(1.16, 1.13, 0.92), h) * mix(vec3(0.93, 1.0, 1.07), vec3(1.09, 1.02, 0.84), fract(h * 7.31));
+  }`;
+
 export function seasonPatch(mat, mode) {
   const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey ? mat.customProgramCacheKey() : '';
   mat.onBeforeCompile = (sh) => {
@@ -39,7 +45,7 @@ export function seasonPatch(mat, mode) {
       'gl_Position = projectionMatrix * mvPosition;',
       'gl_Position = projectionMatrix * mvPosition;\n      { float th = treeHash(windRoot.xz); vSeas = vec4(treeSeason(uYear, th), th, 0.0); vLeafP = transformed; }');
     let f = 'uniform float uYear, uSnow;\nvarying vec4 vSeas; varying vec3 vLeafP;\n' + treeSeasonGLSL +
-      'float sHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }\n' + sh.fragmentShader;
+      'float sHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }\n' + TREE_TINT + '\n' + sh.fragmentShader;
     if (mode === 'leaves' || mode === 'cut') {
       // a bare tree drops its leaves bunch by bunch (pieces of a third of a metre), not all at once
       f = f.replace('#include <alphatest_fragment>', 'if (vSeas.x < 0.999 && sHash(floor(vLeafP * 3.0)) > vSeas.x) discard;\n#include <alphatest_fragment>');
@@ -57,6 +63,7 @@ export function seasonPatch(mat, mode) {
     }
     if (mode === 'needles' || mode === 'leaves') {   // needles and leaves: fine flecks of snow caught in them
       f = f.replace('#include <color_fragment>', `#include <color_fragment>
+        diffuseColor.rgb *= treeTint(vSeas.z);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.9, 0.95), uSnow * 0.5 * smoothstep(0.35, 0.75, sHash(floor(vLeafP * 14.0) + 9.0)));`);
     }
     sh.fragmentShader = f;
@@ -71,10 +78,10 @@ const BEND = 0.0022, FLUTTER = 0.07;
 
 // what each kind of the content is drawn as: presets, the height in metres, leaf tint and share of leaves
 const KINDS = {
-  pine:  { presets: ['Pine Medium', 'Pine Large'], height: 17, leaves: 0.9 },
-  oak:   { presets: ['Oak Medium', 'Oak Large'], height: 13, leaves: 0.95 },
-  fey:   { presets: ['Aspen Medium', 'Aspen Large'], height: 11, tint: 0xf3a8e2, leaves: 1.0 },
-  swamp: { presets: ['Ash Large'], height: 12, tint: 0x9aa36a, leaves: 0.85, droop: true },
+  pine:  { presets: ['Pine Medium', 'Pine Large'], height: 17, leaves: 0.9, third: true },
+  oak:   { presets: ['Oak Medium', 'Oak Large'], height: 13, leaves: 0.95, third: true },
+  fey:   { presets: ['Aspen Medium', 'Aspen Large'], height: 11, tint: 0xf3a8e2, leaves: 1.0, third: true },
+  swamp: { presets: ['Ash Large'], height: 12, tint: 0x9aa36a, leaves: 0.85, droop: true, third: true },
   dead:  { presets: ['Oak Medium'], height: 10, leaves: 0 },
   palm:  { presets: ['Ash Medium'], height: 9, tint: 0xb9d77a, leaves: 0.8 },
 };
@@ -262,10 +269,10 @@ function impostorTexture(renderer, v, bare = false, W = 256, H = 512) {
 
 // the impostors were drawn once in daylight: they are tinted by the light there is now (dusk, moonlight)
 const impostorTint = { value: new THREE.Color(1, 1, 1) };
-function impostorMaterial(tex, bareTex, deciduous, pad) {
+function impostorMaterial(tex, bareTex, deciduous, pad, leafy) {
   return new THREE.ShaderMaterial({ name: 'flora:147',
     uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), map: { value: tex }, mapBare: { value: bareTex }, uTint: impostorTint,
-                uDecid: { value: deciduous ? 1 : 0 }, uPad: { value: pad }, ...seasonU, ...wind.uniforms, ...fadeU },
+                uDecid: { value: deciduous ? 1 : 0 }, uLeafy: { value: leafy ? 1 : 0 }, uPad: { value: pad }, ...seasonU, ...wind.uniforms, ...fadeU },
     fog: true, side: THREE.DoubleSide,
     vertexShader: `
       #include <common>
@@ -293,10 +300,11 @@ function impostorMaterial(tex, bareTex, deciduous, pad) {
     fragmentShader: `
       #include <common>
       #include <fog_pars_fragment>
-      uniform sampler2D map, mapBare; uniform vec3 uTint; uniform float uDecid, uSnow, uPad; varying vec2 vUv; varying vec4 vSeas;
+      uniform sampler2D map, mapBare; uniform vec3 uTint; uniform float uDecid, uLeafy, uSnow, uPad; varying vec2 vUv; varying vec4 vSeas;
       varying float vFade, vView;
       ${FADE_NOISE}
       ${treeSeasonGLSL}
+      ${TREE_TINT}
       void main() {
         ${FADE_FRAG}
         // the two pictures nearest to the side one looks at, mixed by how far between them
@@ -309,6 +317,7 @@ function impostorMaterial(tex, bareTex, deciduous, pad) {
           vec4 b = mix(texture2D(mapBare, ua), texture2D(mapBare, ub), kf);
           float leafy = clamp(c.a - b.a, 0.0, 1.0);
           vec3 lc = c.rgb / max(c.a, 0.001);
+          lc *= mix(vec3(1.0), treeTint(vSeas.z), leafy);   // the tree's own tone, on its leaves
           float lum = dot(lc, vec3(0.3, 0.59, 0.11));
           lc = mix(lc, autumnColour(vSeas.z) * lum * 2.7, vSeas.y * leafy);
           float keep = vSeas.x > 0.999 ? 1.0 : step(fract(sin(dot(floor(vUv * vec2(24.0, 48.0)), vec2(12.9898, 78.233))) * 43758.5453), vSeas.x);
@@ -316,6 +325,7 @@ function impostorMaterial(tex, bareTex, deciduous, pad) {
         }
         if (c.a < 0.5) discard;
         vec3 col = c.rgb / max(c.a, 0.001);
+        if (uDecid < 0.5 && uLeafy > 0.5) col *= treeTint(vSeas.z);   // evergreens: the picture is nearly all needles
         col = mix(col, vec3(0.86, 0.9, 0.95), uSnow * 0.4 * smoothstep(0.3, 0.9, vUv.y));
         gl_FragColor = vec4(col * uTint, 1.0);
         #include <tonemapping_fragment>
@@ -339,6 +349,7 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
     const k = KINDS[kind] || KINDS.oak;
     byKind[kind] = [];
     const list = k.presets.length > 1 ? k.presets.map((p, i) => [p, 11 + i * 4231]) : [[k.presets[0], 11], [k.presets[0], 4242]];
+    if (k.third) list.push([k.presets[0], 9001]);   // the common kinds: a third form, grown from another seed
     for (const [preset, seed] of list) {
       say(`Growing the forest… (${kind})`);
       await new Promise(r => setTimeout(r, 0));   // let the page breathe between trees
@@ -377,7 +388,7 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
         return { b, l, fade, n: 0, tris: tris(w.branches.geometry) + (l ? tris(w.leaves.geometry) : 0) };
       });
       const quad = new THREE.PlaneGeometry(imp.w * unit, imp.h * unit); quad.translate(0, imp.h * unit / 2 + v.base * unit, 0);
-      const rec = { kind, unit, lv, leafless: v.leafless, quad, mat: impostorMaterial(imp.texture, impBare.texture, deciduous, imp.pad), far: null, f: 0, inner: null, i: 0, total: 0,
+      const rec = { kind, unit, lv, leafless: v.leafless, quad, mat: impostorMaterial(imp.texture, impBare.texture, deciduous, imp.pad, !v.leafless), far: null, f: 0, inner: null, i: 0, total: 0,
                     // the crown as the coverage map sees it, at instance scale 1: half width, bottom and top
                     crownR: v.width * unit * 0.5, crownLo: (v.base + v.height * 0.3) * unit, crownHi: (v.base + v.height) * unit };
       variants.push(rec); byKind[kind].push(rec);
@@ -403,17 +414,26 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
   }
   // the map of the crowns for the forest floor's shade (mood.js): how much crown stands over each 2 m of the world
   const [ex0, ez0, ex1, ez1] = ground.meta.extent, CM = 2, cw = Math.ceil((ex1 - ex0) / CM), ch = Math.ceil((ez1 - ez0) / CM);
-  const crowns = new Uint8Array(cw * ch);
+  const crowns = new Uint8Array(cw * ch * 2);   // red: all crowns, green: the pines' among them
   for (const t of trees) {
     if (t.v.leafless) continue;
     const r = Math.max(2.5, t.v.crownR * t.s), i0 = Math.floor((t.x - r - ex0) / CM), i1 = Math.ceil((t.x + r - ex0) / CM);
     const j0 = Math.floor((t.z - r - ez0) / CM), j1 = Math.ceil((t.z + r - ez0) / CM);
     for (let j = Math.max(0, j0); j <= Math.min(ch - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(cw - 1, i1); i++) {
       const d = Math.hypot(ex0 + (i + 0.5) * CM - t.x, ez0 + (j + 0.5) * CM - t.z) / r;
-      if (d < 1) crowns[j * cw + i] = Math.min(255, crowns[j * cw + i] + Math.round(230 * Math.min(1, (1 - d) * 2.2)));
+      if (d < 1) { const k = (j * cw + i) * 2, add = Math.round(230 * Math.min(1, (1 - d) * 2.2));
+        crowns[k] = Math.min(255, crowns[k] + add); if (t.v.kind === 'pine') crowns[k + 1] = Math.min(255, crowns[k + 1] + add); }
     }
   }
-  const canopy = new THREE.DataTexture(crowns, cw, ch, THREE.RedFormat, THREE.UnsignedByteType);
+  // softened (1-2-1 across and down, twice): the crowns' edges on the ground fade over a few metres, no steps
+  { const tmp = new Uint8Array(crowns.length);
+    for (let pass = 0; pass < 2; pass++) {
+      for (let j = 0; j < ch; j++) for (let i = 0; i < cw; i++) for (let c = 0; c < 2; c++) {
+        const k = (j * cw + i) * 2 + c; tmp[k] = (crowns[k - (i > 0 ? 2 : 0)] + 2 * crowns[k] + crowns[k + (i < cw - 1 ? 2 : 0)] + 2) >> 2; }
+      for (let j = 0; j < ch; j++) for (let i = 0; i < cw; i++) for (let c = 0; c < 2; c++) {
+        const k = (j * cw + i) * 2 + c; crowns[k] = (tmp[k - (j > 0 ? cw * 2 : 0)] + 2 * tmp[k] + tmp[k + (j < ch - 1 ? cw * 2 : 0)] + 2) >> 2; }
+    } }
+  const canopy = new THREE.DataTexture(crowns, cw, ch, THREE.RGFormat, THREE.UnsignedByteType);
   canopy.magFilter = canopy.minFilter = THREE.LinearFilter; canopy.needsUpdate = true;
   for (const rec of variants) {
     // impostors in two sets: beyond the near ring (laid again only every few metres), and inside it (the hidden ones,
@@ -550,6 +570,8 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
   }
   return {
     count: trees.length,
+    /** every tree: x, y, z, s (scale), v.kind (clutter.js strews the forest floor's things by them) */
+    trees,
     /** how much crown stands where: a red texture over the ground's extent, 2 m a texel */
     canopy, canopyExtent: [ex0, ez0, ex0 + cw * CM, ez0 + ch * CM],
     /** the light now relative to the noon it was drawn in (the impostors' tint) */

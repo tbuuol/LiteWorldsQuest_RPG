@@ -7,16 +7,20 @@ import * as THREE from 'three';
 import { wind } from './wind.js';
 import { alphaDepthPass, seasonPatch } from './flora.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Tree } from '../vendor/ez-tree/index.js';
 import { TreePreset } from '../vendor/ez-tree/presets/index.js';
 
 const CELL = 64;
 // how far each kind is drawn at quality scale 1, and how many of a variant at most
-const REACH = { stone: 55, boulder: 260, fern: 34, bush: 70, log: 60, cliff: 240 };
-const CAP = { stone: 3000, boulder: 1500, fern: 6000, bush: 1500, log: 400, cliff: 1400 };
+const REACH = { stone: 55, boulder: 260, fern: 34, bush: 70, log: 60, cliff: 240, stump: 90, twigs: 45, roots: 55, mosspatch: 38 };
+const CAP = { stone: 3000, boulder: 1500, fern: 6000, bush: 1500, log: 400, cliff: 1400, stump: 300, twigs: 500, roots: 400, mosspatch: 400 };
 // how far each kind spreads over the ground (metres at scale 1): it sits at the lowest ground under that
-const SPREAD = { stone: 0.3, boulder: 0.7, fern: 0.45, bush: 0.8 };
+const SPREAD = { stone: 0.3, boulder: 0.7, fern: 0.45, bush: 0.8, stump: 0.6, twigs: 0.4, roots: 0.6, mosspatch: 0.5 };
+// the forest floor's things are not in clutter.bin: they are strewn here, by rule, around the trees (the same on every
+// machine). How much room each takes (metres at scale 1): nothing lies into anything else
+const ROOM = { stone: 0.4, boulder: 1.0, fern: 0.5, bush: 0.9, log: 2.3, cliff: 1.5, stump: 0.9, twigs: 0.7, roots: 0.95, mosspatch: 0.8 };
+const STREWN = ['stump', 'twigs', 'roots', 'mosspatch'];
 
 function hash3(x, y, z, s) { const v = Math.sin(x * 127.1 + y * 311.7 + z * 74.7 + s * 19.3) * 43758.5453; return v - Math.floor(v); }
 function vnoise(x, y, z, s) {
@@ -76,7 +80,7 @@ function bushVariant(preset, seed) {
   return { parts: [[t.branchesMesh.geometry, t.branchesMesh.material], [t.leavesMesh.geometry, t.leavesMesh.material]], unit: 1 / (bb.max.y - bb.min.y), wind: true };
 }
 
-export async function loadClutter(contentBase, ground, scene, say = () => {}) {
+export async function loadClutter(contentBase, ground, scene, say = () => {}, flora = null) {
   say('Scattering stones and ferns…');
   const meta = await (await fetch(`${contentBase}/core/flora/flora.json`)).json();
   const c = meta.clutter; if (!c) return { configure() {}, update() {}, stats: () => ({}) };
@@ -95,7 +99,7 @@ export async function loadClutter(contentBase, ground, scene, say = () => {}) {
         float moss = smoothstep(0.45, 0.8, vUp);
         diffuseColor.rgb = mix(diffuseColor.rgb * vec3(0.9, 0.92, 0.95), texture2D(tMoss, vMapUv * 1.7).rgb * vec3(0.8, 0.9, 0.7), moss * 0.85);`);
   };
-  const variants = { stone: [], boulder: [], fern: [], bush: [], log: [], cliff: [] };
+  const variants = { stone: [], boulder: [], fern: [], bush: [], log: [], cliff: [], stump: [], twigs: [], roots: [], mosspatch: [] };
   // real rocks (Poly Haven CC0, simplified by tools/bake/rocks.py); the shaped ones stay as a fallback
   const rocks = {};
   const loader = new GLTFLoader();
@@ -139,12 +143,44 @@ export async function loadClutter(contentBase, ground, scene, say = () => {}) {
   const logG = new THREE.CylinderGeometry(0.22, 0.28, 4.5, 10, 4); logG.rotateZ(Math.PI / 2); logG.translate(0, 0.2, 0);
   variants.log.push({ parts: [[logG, new THREE.MeshStandardMaterial({ map: barkC, normalMap: barkN, roughness: 0.95, color: 0x8a8070 })]], unit: 1 });
 
+  // the forest floor's things (Poly Haven, CC0; the scans made light by tools/bake/rocks.py): stumps, dry branches,
+  // roots, a dead trunk among the logs, and moss: its tufts of a few centimetres gathered into patches
+  const forest = async (n, unit = 1) => {
+    const gl = await loader.loadAsync(`${contentBase}/core/assets/forest/${n}/${n}.gltf`);
+    let mesh = null; gl.scene.traverse(o => { if (o.isMesh && !mesh) mesh = o; });
+    mesh.material.roughness = 1; mesh.material.metalness = 0;
+    return { parts: [[mesh.geometry, mesh.material]], unit };
+  };
+  for (const [kind, n, unit] of [['stump', 'tree_stump_01'], ['stump', 'tree_stump_02'], ['twigs', 'dry_branches_medium_01'], ['roots', 'pine_roots_a'],
+                                 ['roots', 'pine_roots_b'], ['log', 'dead_tree_trunk', 1.48]]) {
+    try { variants[kind].push(await forest(n, unit)); } catch (e) { console.warn('forest', n, e); }
+  }
+  try {
+    const gl = await loader.loadAsync(`${contentBase}/core/assets/forest/moss_01/moss_01.gltf`);
+    const tufts = []; let mat = null;
+    gl.scene.traverse(o => { if (o.isMesh) { const g = o.geometry.clone(); g.computeBoundingBox(); const c = g.boundingBox.getCenter(new THREE.Vector3());
+      g.translate(-c.x, -g.boundingBox.min.y, -c.z); for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+      tufts.push(g); mat = o.material; } });
+    mat.transparent = false; mat.alphaTest = 0.5; mat.depthWrite = true; mat.side = THREE.DoubleSide; mat.roughness = 1; mat.metalness = 0;
+    wind.patch(mat, PLANT_BEND, PLANT_FLUTTER);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3();
+    for (let pv = 0; pv < 3; pv++) {   // three patches: thick in the middle, thinning out to 0.75 m
+      const parts = [];
+      for (let i = 0; i < 150; i++) {
+        const r = 0.75 * Math.pow(hash3(i, pv, 1, 5), 0.7), a = hash3(i, pv, 2, 5) * Math.PI * 2;
+        p.set(Math.cos(a) * r, 0, Math.sin(a) * r); q.setFromAxisAngle(up, hash3(i, pv, 3, 5) * Math.PI * 2); s.setScalar(2.0 + 1.8 * hash3(i, pv, 4, 5));
+        parts.push(tufts[Math.floor(hash3(i, pv, 6, 5) * tufts.length) % tufts.length].clone().applyMatrix4(m4.compose(p, q, s)));
+      }
+      variants.mosspatch.push({ parts: [[mergeGeometries(parts), mat]], unit: 1, wind: true });
+    }
+  } catch (e) { console.warn('forest moss', e); }
+
   // instanced meshes per variant and part
   const all = [];
-  for (const kind of c.kinds) for (const v of variants[kind] || []) {
+  for (const kind of [...c.kinds, ...STREWN]) for (const v of variants[kind] || []) {
     v.meshes = v.parts.map(([g, m]) => {
       const im = new THREE.InstancedMesh(g, m, CAP[kind]);
-      im.count = 0; im.frustumCulled = false; im.castShadow = kind === 'boulder' || kind === 'bush' || kind === 'cliff'; im.receiveShadow = true;
+      im.count = 0; im.frustumCulled = false; im.castShadow = kind === 'boulder' || kind === 'bush' || kind === 'cliff' || kind === 'stump'; im.receiveShadow = true;
       if (m.alphaTest > 0 && m.map) im.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: m.map, alphaTest: m.alphaTest });
       if (v.wind) im.customDepthMaterial = wind.patch(im.customDepthMaterial || new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), PLANT_BEND, m.alphaTest > 0 ? PLANT_FLUTTER : 0);
       if (m.userData.seasonal) seasonPatch(im.customDepthMaterial, 'cut');
@@ -184,6 +220,49 @@ export async function loadClutter(contentBase, ground, scene, say = () => {}) {
       y = h - (kind === 'cliff' ? s * 0.45 : kind === 'boulder' ? s * 0.18 : kind === 'stone' ? s * 0.1 : 0.03);
     }
     cells.get(key).push({ x, y, z, s, r, lean, v: vs[i % vs.length], kind });
+  }
+
+  // the forest floor's things, strewn around the trees: each tree's number decides what lies by it and where; only
+  // where there is room (no trunk, nothing of the clutter, nothing strewn before), not on roads, sand, rock or steep
+  // ground. The house does not know them (as the clutter: one walks through)
+  if (flora && flora.trees) {
+    const W1 = ground.weights2.image.data, { nx, nz, step } = ground.meta, [, , gx1, gz1] = ground.meta.extent;
+    const open = (x, z) => {   // no road, no sand, no rock here
+      if (x < x0 + 2 || z < z0 + 2 || x > gx1 - 2 || z > gz1 - 2) return false;
+      const i = (Math.round((z - z0) / step) * nx + Math.round((x - x0) / step)) * 4;
+      return W1[i] < 60 && W1[i + 1] < 12 && W1[i + 2] < 12;
+    };
+    const G = 8, taken = new Map(), gk = (x, z) => Math.floor(x / G) + ',' + Math.floor(z / G);
+    const take = (x, z, r) => { const k = gk(x, z); if (!taken.has(k)) taken.set(k, []); taken.get(k).push([x, z, r]); };
+    const free = (x, z, r) => {
+      const ci = Math.floor(x / G), cj = Math.floor(z / G);
+      for (let j = cj - 1; j <= cj + 1; j++) for (let i = ci - 1; i <= ci + 1; i++) for (const [ox, oz, or] of taken.get(i + ',' + j) || [])
+        if (Math.hypot(ox - x, oz - z) < r + or) return false;
+      return true;
+    };
+    for (const t of flora.trees) take(t.x, t.z, 0.45 * t.s);
+    for (const list of cells.values()) for (const o of list) take(o.x, o.z, (ROOM[o.kind] || 0.5) * o.s);
+    const H = (i, k) => hash3(i, k, 7, 3);
+    const lay = (kind, i, salt, x, z, s) => {
+      const vs = variants[kind]; if (!vs.length) return;
+      const room = ROOM[kind] * s; if (!open(x, z) || !free(x, z, room)) return;
+      const sp = SPREAD[kind] * s; let h = ground.height(x, z), hi = h;
+      for (let a = 0; a < 6; a++) { const e = ground.height(x + Math.cos(a * 1.047) * sp, z + Math.sin(a * 1.047) * sp); h = Math.min(h, e); hi = Math.max(hi, e); }
+      if (hi - h > sp * 0.45) return;   // too steep: it would stand in the air on one side
+      take(x, z, room);
+      const key = Math.floor((x - x0) / CELL) + ',' + Math.floor((z - z0) / CELL);
+      if (!cells.has(key)) cells.set(key, []);
+      cells.get(key).push({ x, y: h - (kind === 'mosspatch' ? 0.005 : 0.03), z, s, r: H(i, salt + 1) * Math.PI * 2, lean: 0, v: vs[Math.floor(H(i, salt + 2) * vs.length) % vs.length], kind });
+    };
+    flora.trees.forEach((t, i) => {
+      const kind = t.v.kind; if (kind === 'palm') return;
+      const around = (salt, d0, d1) => { const a = H(i, salt) * Math.PI * 2, r = (d0 + (d1 - d0) * H(i, salt + 3)) * t.s; return [t.x + Math.cos(a) * r, t.z + Math.sin(a) * r]; };
+      if (H(i, 10) < (kind === 'pine' ? 0.16 : kind === 'oak' ? 0.07 : 0)) lay('roots', i, 11, ...around(12, 1.5, 1.9), 0.8 + 0.5 * H(i, 13));
+      if (H(i, 20) < 0.05) lay('stump', i, 21, ...around(22, 3, 6.5), 0.75 + 0.55 * H(i, 23));
+      if (H(i, 30) < 0.14) lay('twigs', i, 31, ...around(32, 1.6, 4.5), 0.8 + 0.7 * H(i, 33));
+      if (H(i, 40) < (kind === 'swamp' || kind === 'fey' ? 0.2 : 0.11)) lay('mosspatch', i, 41, ...around(42, 1.4, 3.2), 0.8 + 0.6 * H(i, 43));
+      if (H(i, 50) < 0.05) lay('mosspatch', i, 51, ...around(52, 1.4, 3.5), 0.7 + 0.5 * H(i, 53));
+    });
   }
 
   let scale = 1, lastX = 1e9, lastZ = 1e9, time = 0, fernK = 1, mask = null;

@@ -46,8 +46,15 @@ export const canopyU = {
 };
 // canopyLight(world position, k): how much light reaches the spot, 1 in the open. k: how much the crowns' shade
 // counts there (0 where real leaf shadows fall already).
-export const canopyGLSL = MOOD.dapple > 0 ? `
-  uniform sampler2D tCanopy; uniform vec4 uCanExt; uniform vec2 uSunOff, uFleck; uniform float uCanSun, uLeafShadow;
+// crownOver(world xz): how much crown stands right over the spot, 0 in the open .. 1 under a closed crown. The forest
+// floor is made of it (ground.js: litter and moss for grass; grass.js: fewer blades), whatever the mood.
+export const crownGLSL = `
+  uniform sampler2D tCanopy; uniform vec4 uCanExt;
+  float crownOver(vec2 xz) { return min(texture2D(tCanopy, (xz - uCanExt.xy) / uCanExt.zw).r, 1.0); }
+  // how much of the crowns over the spot is pine (0 .. 1)
+  float crownPine(vec2 xz) { vec2 c = texture2D(tCanopy, (xz - uCanExt.xy) / uCanExt.zw).rg; return clamp(c.g / max(c.r, 0.02), 0.0, 1.0); }`;
+export const canopyGLSL = crownGLSL + (MOOD.dapple > 0 ? `
+  uniform vec2 uSunOff, uFleck; uniform float uCanSun, uLeafShadow;
   float canHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float canNoise(vec2 p) {
     vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -64,7 +71,7 @@ export const canopyGLSL = MOOD.dapple > 0 ? `
     return mix(1.0, lit, min(can, 1.0) * ${MOOD.dapple.toFixed(2)});
   }` : `
   uniform float uLeafShadow;
-  float canopyLight(vec3 wp, float k) { return 1.0; }`;
+  float canopyLight(vec3 wp, float k) { return 1.0; }`);
 
 /** the map of the crowns (a red texture over the world's extent [x0, z0, x1, z1]) */
 export function setCanopy(texture, ext) {

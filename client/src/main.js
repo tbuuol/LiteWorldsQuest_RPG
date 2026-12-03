@@ -104,7 +104,7 @@ async function start() {
   const flora = await loadFlora(CONTENT, ground, scene, renderer, say, { small: firstLevel(qStart) <= 1 });
   setCanopy(flora.canopy, flora.canopyExtent);   // the crowns' shade on the forest floor (mood.js)
   const grass = createGrass(ground, scene);
-  const clutter = await loadClutter(CONTENT, ground, scene, say);
+  const clutter = await loadClutter(CONTENT, ground, scene, say, flora);
   const water = createWater(ground, sky, scene);
   const rain = createRain(scene, renderer);
   const audio = createAudio();
