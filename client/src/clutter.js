@@ -225,6 +225,7 @@ export async function loadClutter(contentBase, ground, scene, say = () => {}, fl
   // the forest floor's things, strewn around the trees: each tree's number decides what lies by it and where; only
   // where there is room (no trunk, nothing of the clutter, nothing strewn before), not on roads, sand, rock or steep
   // ground. The house does not know them (as the clutter: one walks through)
+  let occupied = () => false;
   if (flora && flora.trees) {
     const W1 = ground.weights2.image.data, { nx, nz, step } = ground.meta, [, , gx1, gz1] = ground.meta.extent;
     const open = (x, z) => {   // no road, no sand, no rock here
@@ -240,6 +241,7 @@ export async function loadClutter(contentBase, ground, scene, say = () => {}, fl
         if (Math.hypot(ox - x, oz - z) < r + or) return false;
       return true;
     };
+    occupied = (x, z, r) => !free(x, z, r);
     for (const t of flora.trees) take(t.x, t.z, 0.45 * t.s);
     for (const list of cells.values()) for (const o of list) take(o.x, o.z, (ROOM[o.kind] || 0.5) * o.s);
     const H = (i, k) => hash3(i, k, 7, 3);
@@ -313,5 +315,7 @@ export async function loadClutter(contentBase, ground, scene, say = () => {}, fl
       lastX = px; lastZ = pz; refill(px, pz);
     },
     stats() { let n = 0; for (const v of all) n += v.n || 0; return n; },
+    /** does a trunk or anything of the clutter stand within r of the spot? (herbs.js) */
+    occupied(x, z, r) { return occupied(x, z, r); },
   };
 }

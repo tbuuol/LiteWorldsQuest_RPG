@@ -10,6 +10,7 @@ import { loadGround } from './ground.js';
 import { loadFlora } from './flora.js';
 import { createGrass } from './grass.js';
 import { loadClutter } from './clutter.js';
+import { createHerbs } from './herbs.js';
 import { loadPlaces, collide } from './places.js';
 import { createSky } from './sky.js';
 import { createPlayer } from './player.js';
@@ -105,13 +106,14 @@ async function start() {
   setCanopy(flora.canopy, flora.canopyExtent);   // the crowns' shade on the forest floor (mood.js)
   const grass = createGrass(ground, scene);
   const clutter = await loadClutter(CONTENT, ground, scene, say, flora);
+  const herbs = createHerbs(ground, flora, clutter, scene);   // the herbs among the grass (a trial: around Blockshire)
   const water = createWater(ground, sky, scene);
   const rain = createRain(scene, renderer);
   const audio = createAudio();
   const places = await loadPlaces(CONTENT, ground, scene, say);
   places.setRenderer(renderer);   // the fire's sparks and smoke: how big a point is on this screen
   grass.setMask(places.mask);
-  clutter.setMask(places.mask);   // no ferns or dead wood inside houses
+  clutter.setMask(places.mask); herbs.setMask(places.mask);   // no ferns or dead wood inside houses
   const remotes = createRemotes(scene, camera, $('#hud'), CONTENT);
   remotes.people(places.npcs);   // the villagers as their places describe them
   const own = createSelf(scene, CONTENT, camera);   // the own body; the camera rides its eyes
@@ -131,7 +133,7 @@ async function start() {
     shadowEvery = L.shadowEvery || 1;
     canopyU.uLeafShadow.value = L.shadows >= 2048 ? 1 : 0;   // real leaf shadows near the player: the crowns' shade only beyond them
     grass.configure(L.grass);
-    clutter.configure(L.clutter);
+    clutter.configure(L.clutter); herbs.configure(L.clutter);
     rain.configure([0.35, 0.5, 0.7, 0.85, 1][lvl] ?? 0.7);
   }, { ...qStart, most: TOUCH ? 1 : LEVELS.length - 1,
        onPropose: (to, fps, from) => menu.propose(to, from) });
@@ -240,7 +242,7 @@ async function start() {
   await Promise.race([own.ready(), new Promise(r => setTimeout(r, 15000))]);
   // compile every shader now (the figures' too), behind the curtain, not in the first seconds of play
   say('Preparing the light…');
-  clutter.update(player.pos.x, player.pos.z, 0);
+  clutter.update(player.pos.x, player.pos.z, 0); herbs.update(player.pos.x, player.pos.z);
   sky.follow(player.pos);
   player.update(0, performance.now());
   flora.update(camera, 0);
@@ -280,7 +282,7 @@ async function start() {
     }
     const pending = film ? 0 : ground.update(player.pos.x, player.pos.z, 2);
     grass.update(player.pos.x, player.pos.z, now / 1000, sky.light);
-    clutter.update(player.pos.x, player.pos.z, dt);
+    clutter.update(player.pos.x, player.pos.z, dt); herbs.update(player.pos.x, player.pos.z);
     places.update(now / 1000, Math.max(sky.dark, sky.weather.dark * 0.55), sky.now ? sky.now.hour : 12);
     sky.follow(player.pos);
     if (film) {
@@ -326,7 +328,7 @@ async function start() {
     grass.setSeason(season, snowCover);
     ground.setSeason(season.dry, snowCover);
     ground.setWet(wet * (1 - snowCover));
-    if (Math.abs(season.yf - lastSeasonYf) > 0.002) { lastSeasonYf = season.yf; clutter.setSeason(season); }
+    if (Math.abs(season.yf - lastSeasonYf) > 0.002) { lastSeasonYf = season.yf; clutter.setSeason(season); herbs.setSeason(season); }
     grade.render();
     if (film) return;
     quality.frame(now, pending > 6);
@@ -379,7 +381,7 @@ async function start() {
     c.shadowBlur = 0;
     return filmCv.toDataURL('image/jpeg', q);
   }
-  window.LWQ = { scene, camera, renderer, ground, flora, quality, player, remotes, grade, sky, rain, audio,
+  window.LWQ = { scene, camera, renderer, ground, flora, herbs, quality, player, remotes, grade, sky, rain, audio,
     /** (dev) hold the hour of the day (null: run), or run the clock faster */
     time(hour, speed) { setClock({ hour, speed }); },
     tp(x, z, yaw, pitch) { net.tp(x, z); player.place(x, ground.height(x, z), z, yaw, pitch); },

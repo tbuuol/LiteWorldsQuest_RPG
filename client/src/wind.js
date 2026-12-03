@@ -9,7 +9,9 @@
 // In a shader: put wind.uniforms into the material's uniforms, wind.glsl before main(), then
 //   windGust(xz)                       how strong the wind is there now (about 0.25 calm .. 1.15 in a gust)
 //   windOffset(root, world, bend, flutter)   how far a point of a plant rooted at root moves (world units)
-// Built-in materials get it with wind.patch(material, bend, flutter).
+//   windLean(gust, phase)              how far a low plant (grass, herbs) lies down in that gust, of its height
+// Built-in materials get it with wind.patch(material, bend, flutter); tufts of low plants with wind.patchLow.
+// No plant moves by a rule of its own: whatever sways, sways by what is written here.
 
 import * as THREE from 'three';
 
@@ -59,17 +61,26 @@ const glsl = /* glsl */`
             + texture2D(tWindGust, q / vec2(${ALONG2}.0, ${ACROSS2}.0) + vec2(0.37, 0.71)).r * 0.35;
     return uWindBase + uWindGust * smoothstep(0.4, 0.74, g);
   }
-  // a point of a plant rooted at root (world): it leans with the gust there, rocks around that lean, and leaves
-  // flutter (flutter: metres of the quick motion)
+  // Plants stand still. Only where the wind blows (a gust passing, or the mean wind of rough weather) they rock and
+  // their leaves shiver: how much of that there is in a wind of strength g (0 in the calm between fair-weather gusts)
+  float windBlow(float g) { return smoothstep(0.2, 0.6, g); }
+  // low plants (blades, herbs): they lie down with the gust g passing over them, and rock a little around that while
+  // it blows; ph: the plant's own phase, so neighbours do not rock as one
+  float windLean(float g, float ph) {
+    return g * 0.55 + windBlow(g) * (g * 0.1 * sin(uWindTime * 2.2 + ph) + sin(uWindTime * 3.1 + ph * 3.17) * 0.07 * (0.4 + g));
+  }
+  // a point of a plant rooted at root (world): it leans with the gust there, and while it blows rocks around that
+  // lean and its leaves flutter (flutter: metres of the quick motion)
   vec3 windOffset(vec3 root, vec3 world, float bend, float flutter) {
     float g = windGust(root.xz);
     float h = max(world.y - root.y, 0.0);
     float ph = dot(root.xz, vec2(0.37, 0.91));
-    float sway = g * (1.0 + 0.22 * sin(uWindTime * 1.6 + ph)) + 0.05 * sin(uWindTime * 0.8 + ph * 1.3);
-    vec2 side = vec2(-uWindDir.y, uWindDir.x) * (0.18 * g * sin(uWindTime * 1.1 + ph * 2.1));
+    float blow = windBlow(g);
+    float sway = g + blow * (g * 0.22 * sin(uWindTime * 1.6 + ph) + 0.05 * sin(uWindTime * 0.8 + ph * 1.3));
+    vec2 side = vec2(-uWindDir.y, uWindDir.x) * (0.18 * g * blow * sin(uWindTime * 1.1 + ph * 2.1));
     vec2 d = (uWindDir * sway + side) * bend * h * h;
     vec3 off = vec3(d.x, -0.5 * dot(d, d) / max(h, 0.5), d.y);   // bending, not stretching: the tip drops a little
-    float f = flutter * (0.3 + g) * sin(uWindTime * 7.0 + dot(world, vec3(1.7, 2.3, 1.1)));
+    float f = flutter * blow * (0.3 + g) * sin(uWindTime * 7.0 + dot(world, vec3(1.7, 2.3, 1.1)));
     return off + vec3(uWindDir.x * f, 0.5 * f, uWindDir.y * f);
   }
 `;
@@ -96,6 +107,27 @@ function patch(mat, bend, flutter = 0) {
   return mat;
 }
 
+// an instanced built-in material of low plants (tufts of herbs): they lean as the grass beside them does, by the same
+// gust. lean: how far the top goes in a full gust, of the height. The geometry says how far up a point is (aT, 0..1).
+function patchLow(mat, lean) {
+  const k = (lean / 0.75).toFixed(4), before = mat.onBeforeCompile;
+  mat.onBeforeCompile = (sh) => {
+    if (before) before(sh);
+    Object.assign(sh.uniforms, uniforms);
+    sh.vertexShader = 'attribute float aT;\n' + glsl + sh.vertexShader.replace('#include <project_vertex>', `
+      vec4 mvPosition = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+      vec3 windRoot = (modelMatrix * vec4(instanceMatrix[3].xyz, 1.0)).xyz;
+      float windH = max(mvPosition.y - windRoot.y, 0.0);
+      vec2 windD = uWindDir * (windLean(windGust(windRoot.xz), dot(windRoot.xz, vec2(0.37, 0.91))) * aT * windH * ${k});
+      mvPosition.xz += windD; mvPosition.y -= 0.5 * dot(windD, windD) / max(windH, 0.3);   // bending, not stretching
+      mvPosition = viewMatrix * mvPosition;
+      gl_Position = projectionMatrix * mvPosition;`);
+  };
+  mat.customProgramCacheKey = () => `windlow:${k}`;
+  mat.needsUpdate = true;
+  return mat;
+}
+
 // the gust picture read like the GPU reads it (bilinear, repeating), 0..1
 function sample(u, v) {
   const x = u * N - 0.5, y = v * N - 0.5, ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
@@ -105,7 +137,7 @@ function sample(u, v) {
 const sm = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 export const wind = {
-  uniforms, glsl, patch,
+  uniforms, glsl, patch, patchLow,
   /** windGust(xz) of the shaders, on the CPU (for the sound of the wind where the player stands) */
   gustAt(x, z) {
     const d = uniforms.uWindDir.value, qx = x * d.x + z * d.y - uniforms.uWindShift.value, qy = -x * d.y + z * d.x;

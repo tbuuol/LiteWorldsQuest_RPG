@@ -97,7 +97,7 @@ export function createGrass(ground, scene) {
       // integer hash (exact for the same cell from anywhere): a cell number and a salt to [0, 1)
       uint ihash(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
       float h01(vec2 c, uint salt) { ivec2 i = ivec2(c); return float(ihash(uint(i.x) * 1664525u ^ ihash(uint(i.y) + salt * 2654435761u)) >> 8) / 16777216.0; }
-      varying float vT; varying float vShade; varying float vHue; varying float vDry; varying vec3 vFlower; varying float vWind;
+      varying float vT; varying float vShade; varying float vHue; varying float vDry; varying vec3 vFlower; varying float vWind; varying vec3 vMeadow;
       ${wind.glsl}
       ${crownGLSL}
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -142,21 +142,45 @@ export function createGrass(ground, scene) {
         float patchN = vn2(xz * 0.45 + 13.0);
         float size = (0.22 + 0.5 * pow(h1, 1.4)) * keep * (0.6 + 0.4 * grassy) * (0.65 + 0.7 * patchN) * (1.0 - 0.55 * uSnow);
         if (h3 > 0.86) size *= 1.7;
+        // The meadow is not all one grass (a trial, so far only around Blockshire: loc fades it out 230 .. 330 m from
+        // the village). Zones: tall meadow and short, trodden short along the roads and in the village, thin patches.
+        // Forms: among the common clumps tall tussocks with seed heads and fine low turf, each where
+        // its patch noise has it (herbs are no grass: they come as plants of their own). kind: 0 grass, 1 tussock
+        vec2 home = vec2(0.0, 4.0);
+        float loc = 1.0 - smoothstep(230.0, 330.0, length(xz - home)), kind = 0.0, spreadK = 1.0, tone = 0.5;
+        if (loc > 0.0) {
+          float meadow = vn2(xz * 0.021 + 61.0) * 0.7 + vn2(xz * 0.083 + 11.0) * 0.3;
+          float zs = mix(0.55, 1.3, smoothstep(0.32, 0.68, meadow));
+          vec2 wu = (xz - uExt.xy) / uExt.zw, d3 = 3.0 / uExt.zw;
+          float road = max(max(texture2D(uWeights2, wu + vec2(d3.x, 0.0)).g, texture2D(uWeights2, wu - vec2(d3.x, 0.0)).g),
+                           max(texture2D(uWeights2, wu + vec2(0.0, d3.y)).g, texture2D(uWeights2, wu - vec2(0.0, d3.y)).g));
+          float trod = max(smoothstep(0.02, 0.5, road), smoothstep(46.0, 26.0, length(xz - home)));
+          zs = mix(zs, 0.36, trod);
+          float thin = smoothstep(0.68, 0.80, vn2(xz * 0.11 + 90.0) * 0.8 + vn2(xz * 0.5 + 3.0) * 0.2);
+          if (h01(ci, 6u) < thin * 0.85 * loc) SKIP
+          float sp = vn2(xz * 0.16 + 50.0), pick = h01(ci, 7u);
+          if (sp > 0.60 && pick < 0.45 * loc * (1.0 - trod)) { kind = 1.0; size *= 1.6; spreadK = 1.5; }
+          else if (pick > 1.0 - 0.22 * loc) size *= 0.5;
+          size *= mix(1.0, zs, loc);
+          size = min(size, mix(4.0, kind > 0.5 ? 1.25 : 0.95, loc));   // no blade over a man's hip, the tussocks to the chest
+          tone = vn2(xz * 0.017 + 140.0) * 0.7 + vn2(xz * 0.07 + 23.0) * 0.3;
+        }
+        vMeadow = vec3(kind, tone, loc);
         float ang = mix(h2 * 6.2831, vn2(xz * 0.3 + 5.0) * 12.566, 0.55);
         mat2 rot = mat2(cos(ang), -sin(ang), sin(ang), cos(ang));
         float wide = uWiden * (1.0 + dist * uFar);   // wider far away: a blade never thinner than a pixel
         vec3 p = position;
-        p.xz *= wide;
+        p.xz *= wide * spreadK;
         p.xz = rot * p.xz;
         // a blade seen edge-on is widened (in its own plane), so it does not thin out to a flickering line
-        vec2 acr = rot * across.xz * wide, nb = rot * bnorm.xz;
+        vec2 acr = rot * across.xz * wide * spreadK, nb = rot * bnorm.xz;
         float edgeOn = 1.0 - abs(dot(normalize(nb), normalize(cameraPosition.xz - xz + 1e-4)));
         p.xz += acr * edgeOn * 1.3;
         vN = normalize(vec3(nb.x, bnorm.y, nb.y)); vAc = vec3(acr.x, 0.0, acr.y) + 1e-5; vU = uv.x;
         p *= vec3(1.0, size, 1.0);
         // wind: the blades lie down with the gust passing over them, rock a little around that, and shiver
         float g = windGust(xz);
-        float bend = g * (0.55 + 0.1 * sin(uWindTime * 2.2 + h2 * 6.3)) + sin(uWindTime * 3.1 + h1 * 20.0) * 0.07 * (0.4 + g);
+        float bend = windLean(g, h2 * 6.3);   // the motion itself is wind.js's
         float tip = position.y * position.y * size * (0.6 + 0.4 * uWindLook);
         p.xz += uWindDir * bend * tip * 0.75;
         p.y -= bend * bend * tip * 0.25;
@@ -165,8 +189,14 @@ export function createGrass(ground, scene) {
         vT = position.y; vHue = mix(h3, vn2(xz * 0.3 + 7.0), 0.7); vWPos = world;
         // dry patches across the field, and the season's dryness over all (straw in autumn, dead in winter)
         vDry = clamp(smoothstep(0.55, 0.8, vn2(xz * 0.045) * 0.75 + vn2(xz * 0.21) * 0.25) * 0.7 + uDry * (0.8 + 0.4 * h2), 0.0, 1.0);
+        // blades are of different ages: beside the fresh green ones stand older ones, half withered (straw towards the
+        // tip), and some dead and brown; each blade of a clump its own
+        float age = fract(sin(dot(bnorm.xz, vec2(12.9898, 78.233)) + h1 * 40.0) * 43758.5453);
+        vDry = clamp(vDry + smoothstep(0.55, 0.92, age) * 0.95, 0.0, 1.0);
         float fl = h01(ci, 5u);
         vFlower = fl > 1.0 - 0.035 * uFlowers ? (fl > 0.99 ? vec3(0.62, 0.42, 0.75) : fl > 0.981 ? vec3(0.92, 0.82, 0.25) : vec3(0.9, 0.9, 0.86)) : vec3(-1.0);
+        // where the herbs grow (herbs.js) the meadow's flowers are plants of their own: no coloured blade tips there
+        if (loc >= 0.5) vFlower = vec3(-1.0);
         // the ground's hollows, and the shade of the wood (forest floor share) darken the blades too
         vShade = (0.75 + 0.25 * h2) * texture2D(uWeights2, (xz - uExt.xy) / uExt.zw).a * (1.0 - 0.45 * w.g);
         vec4 mvPosition = viewMatrix * vec4(world, 1.0);
@@ -178,12 +208,15 @@ export function createGrass(ground, scene) {
       #include <fog_pars_fragment>
       ${lamps.glsl}
       ${canopyGLSL}
-      uniform vec3 uSunDir, uSunCol, uAmb; uniform float uTone; varying vec3 vN, vAc, vWPos; varying float vU; varying float vT; varying float vShade; varying float vHue; varying float vDry; varying vec3 vFlower; varying float vWind;
+      uniform vec3 uSunDir, uSunCol, uAmb; uniform float uTone; varying vec3 vN, vAc, vWPos; varying float vU; varying float vT; varying float vShade; varying float vHue; varying float vDry; varying vec3 vFlower; varying float vWind; varying vec3 vMeadow;
       void main() {
         vec3 root = vec3(0.04, 0.055, 0.02), tip = mix(vec3(0.19, 0.23, 0.09), vec3(0.29, 0.27, 0.12), vHue * 0.8);
         tip = mix(tip, vec3(0.40, 0.35, 0.17), vDry * 0.85);                         // straw
         tip = mix(tip, vec3(0.30, 0.24, 0.14), smoothstep(0.75, 1.0, vDry) * 0.6);   // dead, brown
+        // the meadow's colour in the large: stretches lusher and darker, others yellow-green
+        tip = mix(tip, mix(vec3(0.12, 0.23, 0.07), vec3(0.33, 0.31, 0.11), smoothstep(0.3, 0.7, vMeadow.y)) * (1.0 + 0.5 * vDry), vMeadow.z * 0.55 * (1.0 - vDry * 0.6));
         vec3 c = mix(root, tip, vT) * vShade;
+        if (vMeadow.x > 0.5 && vMeadow.x < 1.5) c = mix(c, vec3(0.38, 0.32, 0.18) * vShade, smoothstep(0.78, 0.9, vT));   // tussocks: straw seed heads
         c *= 1.0 + 0.4 * vWind * vT;   // blades bent by a gust show their light side: the wave can be seen running
         if (vFlower.x >= 0.0 && vT > 0.82) c = vFlower * 0.8;
         // light: the blade is round across (its normal turns from one edge to the other), lit by the sky from above and
