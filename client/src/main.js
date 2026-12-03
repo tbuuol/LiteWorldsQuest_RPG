@@ -17,7 +17,8 @@ import { createRemotes } from './remotes.js';
 import { createSelf } from './self.js';
 import { openCreator } from './creator.js';
 import { createBoot } from './boot.js';
-import { createQuality } from './quality.js';
+import { createQuality, LEVELS } from './quality.js';
+import { createMenu } from './menu.js';
 import { createGrade } from './grade.js';
 import { createWater } from './water.js';
 import { wind } from './wind.js';
@@ -128,8 +129,13 @@ async function start() {
     grass.configure(L.grass);
     clutter.configure(L.clutter);
     rain.configure([0.35, 0.5, 0.7, 0.85, 1][lvl] ?? 0.7);
-  }, Q.has('q') ? Number(Q.get('q')) : TOUCH ? 0 : 2, TOUCH ? 1 : undefined);   // phones and tablets: light, no shadows
-  if (Q.has('q')) quality.setFixed(Number(Q.get('q')));
+  }, { start: TOUCH ? 0 : 2, forced: Q.has('q') ? Number(Q.get('q')) : null, most: TOUCH ? 1 : LEVELS.length - 1,   // phones and tablets: light, no shadows
+       onPropose: (to, fps, from) => menu.propose(to, from) });
+  // the graphics menu (G): the player chooses the level; while it is open the keys do not walk
+  const menu = createMenu({ quality, levels: LEVELS, touch: TOUCH,
+    blocked: () => !player || $('#chat').style.display === 'block' || !!document.getElementById('creator'),
+    onOpen: () => { player.setTyping(true); document.exitPointerLock && document.exitPointerLock(); },
+    onClose: () => player.setTyping(false) });
 
   // a tab opened in the background (phones) starts with a window of 0 x 0 and may not say when it grows: look each frame
   let sizeW = -1, sizeH = -1, sizeNext = '', sizeSince = 0;   // -1: fit at the first frame (the camera may have been made with 0 / 0 = NaN aspect)
@@ -183,7 +189,7 @@ async function start() {
     onDone: rec => { myLook = rec; net.look(rec); own.set(me.id, rec); } });
   let near = null;   // the villager one could talk to now, or the door one could open or shut (near.door)
   addEventListener('keydown', e => {
-    if (e.code === 'Enter' || e.key === 'Enter') {   // an on-screen keyboard often sends no code
+    if ((e.code === 'Enter' || e.key === 'Enter') && !menu.open) {   // an on-screen keyboard often sends no code
       if (chat.style.display === 'block') {
         if (chat.value.trim()) net.say(chat.value.trim());
         chat.value = ''; chat.style.display = 'none'; player.setTyping(false); chat.blur();
@@ -191,12 +197,16 @@ async function start() {
         chat.style.display = 'block'; player.setTyping(true); document.exitPointerLock && document.exitPointerLock(); chat.focus();
       }
       e.preventDefault();
-    } else if (e.code === 'KeyC' && chat.style.display !== 'block' && me && !document.getElementById('creator')) {
+    } else if (e.code === 'KeyC' && chat.style.display !== 'block' && me && !menu.open && !document.getElementById('creator')) {
       creator();
     } else if (e.code === 'KeyE' && chat.style.display !== 'block' && near) {
       if (near.door) net.use(near.door.id); else if (near.candles) net.use(near.candles.id); else net.talk(near.id);
     } else if (e.code === 'Escape' && chat.style.display === 'block') {
       chat.value = ''; chat.style.display = 'none'; player.setTyping(false);
+    } else if (e.code === 'KeyG' && chat.style.display !== 'block' && !document.getElementById('creator')) {
+      menu.toggle();
+    } else if (e.code === 'Escape' && menu.open) {
+      menu.close();
     }
   });
 
@@ -315,14 +325,14 @@ async function start() {
     if (film) return;
     quality.frame(now, pending > 6);
     if (now - statAt > 500) {
-      statAt = now;
+      statAt = now; menu.tick();
       const p = player.pos;
       const fs = flora.stats();
       $('#stats').textContent = `${quality.fps.toFixed(0)} fps · ${quality.name}\n${remotes.count + 1} here\n${p.x.toFixed(0)}, ${p.z.toFixed(0)} · ${p.y.toFixed(1)} m · ${sky.now.hour.toFixed(1).padStart(4, '0')} h · ${sky.weather.name} · ${sky.weather.season.name} ${sky.weather.temp.toFixed(0)} °C\ntrees ${fs.full} + ${fs.light} + ${fs.far} (${(fs.tris / 1e6).toFixed(2)} M) · grass ${grass.count} · clutter ${clutter.stats()}`;
     }
   }
   if (FILM) {
-    for (const id of ['#hud', '#beta']) { const e = $(id); if (e) e.style.display = 'none'; }
+    for (const id of ['#hud', '#beta', '#gfx']) { const e = $(id); if (e) e.style.display = 'none'; }
   } else {
     renderer.setAnimationLoop(now => frame(now));
   }

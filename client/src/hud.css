@@ -55,3 +55,26 @@ body.touch #chatlog { bottom: auto; top: 76px; max-height: 26vh; justify-content
 /* desktop view on a tablet: the page is shown zoomed out, the interface is zoomed back in (touch.js sets --ui) */
 body.touch #who, body.touch #stats, body.touch #chatlog, body.touch #chat, body.touch #pad, body.touch #stick,
 body.touch #beta { zoom: var(--ui, 1); }
+/* the graphics menu (menu.js): a small button under the name, the panel in the middle, the one proposal as a note */
+#gfx { position: absolute; left: 12px; top: 34px; z-index: 40; padding: 2px 8px; border-radius: 4px; border: 1px solid rgba(255,255,255,.25);
+  background: rgba(10,12,16,.4); color: #f2ead8; font: 12px system-ui, sans-serif; opacity: .7; cursor: pointer; }
+#gfx:hover { opacity: 1; }
+body.touch #gfx { zoom: var(--ui, 1); padding: 6px 10px; font-size: 16px; }
+#menu { position: absolute; inset: 0; z-index: 45; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.35); }
+#menu.on { display: flex; }
+#menu .box { width: min(420px, 88vw); padding: 16px 18px; border-radius: 8px; border: 1px solid rgba(201,163,90,.55);
+  background: rgba(14,17,20,.92); color: #f2ead8; font: 13px/1.35 system-ui, sans-serif; }
+body.touch #menu .box { zoom: var(--ui, 1); }
+#menu .head { font: 600 18px Georgia, 'Times New Roman', serif; letter-spacing: .06em; color: #f0c66a; }
+#menu .sub { opacity: .7; margin: 2px 0 12px; }
+#menu .level { display: grid; grid-template-columns: 84px 1fr auto; gap: 8px; align-items: baseline; width: 100%; margin-top: 6px; padding: 8px 10px;
+  text-align: left; border-radius: 6px; border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.04); color: inherit; font: inherit; cursor: pointer; }
+#menu .level:hover { border-color: rgba(255,255,255,.5); }
+#menu .level.on { border-color: #f0c66a; background: rgba(201,163,90,.22); }
+#menu .level span { opacity: .75; }
+#menu .level i { font-style: normal; font-size: 11px; color: #9fd08a; }
+#menu .fps { margin-top: 12px; font: 12px ui-monospace, monospace; opacity: .8; }
+#menu .shut { margin-top: 10px; padding: 6px 14px; border-radius: 6px; border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.06);
+  color: inherit; font: inherit; cursor: pointer; }
+#gfxnote { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); z-index: 40; max-width: 80vw; padding: 7px 12px; border-radius: 6px;
+  border: 1px solid rgba(201,163,90,.55); background: rgba(14,17,20,.85); color: #f2ead8; font: 13px system-ui, sans-serif; pointer-events: none; }
