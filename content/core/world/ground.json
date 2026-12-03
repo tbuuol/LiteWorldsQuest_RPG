@@ -37,5 +37,26 @@
   },
   "min": -9.5,
   "max": 416.09
+ },
+ "deepened": {
+  "tool": "tools/bake/deepen.py",
+  "boxes": [
+   {
+    "name": "Mermaid Cove",
+    "box": [
+     -340,
+     -700,
+     210,
+     -540
+    ],
+    "deep": 9.15,
+    "run": 70,
+    "rim": 40
+   }
+  ]
+ },
+ "mended_edge": {
+  "tool": "tools/bake/mend_edge.py",
+  "cells": 10
  }
 }
