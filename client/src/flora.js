@@ -125,11 +125,7 @@ function makeVariant(kind, preset, seed) {
   const t = new Tree();
   // where each branch lies in the branch geometry: first vertex, rings - 1, sides (lightBranches thins by these)
   const spans = [], grow = t.generateBranch.bind(t);
-  t.generateBranch = (b) => {
-    const at = t.branches.verts.length / 3;
-    if (at === 0) spans.length = 0;   // the trunk: a tree begins (loading the preset grows one already)
-    spans.push([at, b.sectionCount, b.segmentCount]); grow(b);
-  };
+  t.generateBranch = (b) => { spans.push([t.branches.verts.length / 3, b.sectionCount, b.segmentCount]); grow(b); };
   const json = JSON.parse(JSON.stringify(TreePreset[preset]));
   json.seed = seed;
   if (k.tint) json.leaves.tint = k.tint;
@@ -142,7 +138,7 @@ function makeVariant(kind, preset, seed) {
   json.leaves.size = (json.leaves.size || 2.5) * D.size;
   json.leaves.billboard = 'single';
   if (k.droop) json.branch.force.strength = -0.03;
-  t.loadFromJson(json);
+  t.options.copy(json);   // (not loadFromJson: that grows the tree, and generate() would grow it a second time)
   t.generate();
   t.updateMatrixWorld(true);
   const bb = new THREE.Box3().setFromObject(t);

@@ -5,6 +5,7 @@
 #   2. the code builds (esbuild in the build chroot, where there is one)
 # client/dev (working aids) is not delivered. Only files that differ are copied; what they replace is kept in a folder of its own first. Nothing is deleted:
 # files that are served but no longer in the worktree are only counted.
+# Last it writes manifest.json beside client/ and content/: the list of what is delivered, with hashes.
 # The house walks on content/core/world and places: if those differ from the house's copy, the script says so
 # (putting them there and restarting the house is a deliberate step of its own).
 set -eu
@@ -41,6 +42,14 @@ for f in $(find client/index.html client/src client/vendor content/core -type f)
   if [ -f "$WWW/$f" ]; then mkdir -p "$BAK/$(dirname "$f")"; cp -p "$WWW/$f" "$BAK/$f"; fi
   mkdir -p "$WWW/$(dirname "$f")"; cp "$f" "$WWW/$f"; chmod a+r "$WWW/$f"; n=$((n + 1)); echo "  put $f"
 done
+# the manifest: every delivered file with its hash and size, and one hash over all of the client (the list a
+# launcher and the inscription go by: what changed, is a file whole)
+files=$(find client/index.html client/src client/vendor content/core -type f | sort)
+sums=$(for f in $files; do echo "$(sha256sum < "$f" | cut -c1-64) $(wc -c < "$f") $f"; done)
+code=$(echo "$sums" | grep ' client/' | sha256sum | cut -c1-64)
+{ printf '{"client":"%s","files":{\n' "$code"; echo "$sums" | awk '{printf "%s\"%s\":[\"%s\",%s]", (NR>1?",\n":""), $3, $1, $2}'; printf '\n}}\n'; } > "$WWW/manifest.json.new"
+chmod a+r "$WWW/manifest.json.new"; mv "$WWW/manifest.json.new" "$WWW/manifest.json"
+echo "manifest: $(echo "$sums" | wc -l) files, client $(echo "$code" | cut -c1-12)"
 gone=0
 for f in $(cd "$WWW" && find client content/core -type f); do [ -f "$f" ] || gone=$((gone + 1)); done
 echo "deployed: $n files${BAK:+ (what they replaced: $BAK)}; served but not in the worktree: $gone"
