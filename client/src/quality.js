@@ -24,10 +24,15 @@ function store(s) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch 
 // Once, at the first start, the game measures itself for a few seconds and proposes a level (onPropose); it does
 // not switch to it. start: the level before any choice. forced: a level from the address (?q=), shown, not kept.
 // most: the highest level that is proposed (touch devices: 1); the player may still choose any.
+const clamp = l => Math.max(0, Math.min(LEVELS.length - 1, Math.round(Number(l))));
+/** the level the game starts with (what is made once at load, like the trees' far pictures, is made for it) */
+export function firstLevel({ start = 2, forced = null } = {}) {
+  const mem = stored();
+  return clamp(forced !== null ? forced : Number.isFinite(mem.level) ? mem.level : start);
+}
 export function createQuality(apply, { start = 2, forced = null, most = LEVELS.length - 1, onPropose = null } = {}) {
   const mem = stored();
-  const clamp = l => Math.max(0, Math.min(LEVELS.length - 1, Math.round(Number(l))));
-  let level = clamp(forced !== null ? forced : Number.isFinite(mem.level) ? mem.level : start);
+  let level = firstLevel({ start, forced });
   let frames = 0, since = performance.now(), fps = 60;
   // the measurement for the proposal: only when the player never chose and was never asked
   let probe = forced === null && !Number.isFinite(mem.level) && !mem.asked ? { from: 0, frames: 0 } : null;

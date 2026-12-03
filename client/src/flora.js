@@ -4,8 +4,9 @@
 //   L1  the same tree, lighter, made from L0 itself (every second branch ring, half the sides, every second leaf
 //       card, grown): the same shape, so nothing jumps; for trees mostly hidden behind one other crown, small on
 //       screen, or just outside the view (they still cast shadows into it);
-//   L2  impostors: a picture of each variant, rendered once at load from the real tree, always facing the camera;
-//       for trees hidden behind two crowns or more, tiny on screen, or beyond the near ring.
+//   L2  impostors: pictures of each variant from VIEWS sides, rendered once at load from the real tree; a card
+//       facing the camera shows the side one really looks at (of this tree, turned as it stands), mixed from the
+//       two nearest pictures; for trees hidden behind two crowns or more, tiny on screen, or beyond the near ring.
 // The choice works front to back over a coarse coverage map of the screen: each crown, once drawn, covers its part
 // of the map, and a tree behind it gets the level of the part of it that is still free. How far the near ring
 // reaches and how dense the forest is follow the quality level.
@@ -208,39 +209,68 @@ export function alphaDepthPass(leafMat, bend = BEND, flutter = FLUTTER) {
 
 const tris = g => (g.index ? g.index.count : g.attributes.position.count) / 3;
 
-// a picture of the tree from the side, with alpha, lit like the world
-function impostorTexture(renderer, v, bare = false) {
+// how many sides of a tree are pictured for its impostor (every 360 / VIEWS degrees around it)
+const VIEWS = 8;
+// what the pictures are made with, per picture size: a small smoothed picture, copied side by side into the sheet
+// (the sheet itself needs no multisampling, which would cost four times its memory for good)
+const shots = new Map();
+function shotKit(W, H) {
+  const key = `${W}x${H}`;
+  if (!shots.has(key)) {
+    const rt = new THREE.WebGLRenderTarget(W, H, { samples: 4 });
+    const scene = new THREE.Scene();
+    scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ name: 'flora:copy',
+      uniforms: { t: { value: rt.texture } }, depthTest: false, depthWrite: false, blending: THREE.NoBlending,
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: 'uniform sampler2D t; varying vec2 vUv; void main() { gl_FragColor = texture2D(t, vUv); }' })));
+    shots.set(key, { rt, scene, cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1) });
+  }
+  return shots.get(key);
+}
+function dropShotKits() { for (const k of shots.values()) { k.rt.dispose(); k.scene.children[0].geometry.dispose(); k.scene.children[0].material.dispose(); } shots.clear(); }
+
+// pictures of the tree from VIEWS sides, side by side in one sheet, with alpha, lit like the world. Picture k looks
+// at the tree from the direction k * 360 / VIEWS degrees around it (0: from +z); the light comes with the camera,
+// so every side is lit alike.
+function impostorTexture(renderer, v, bare = false, W = 256, H = 512) {
   if (bare && v.leaves) v.leaves.visible = false;
-  const W = 256, H = 512, aspect = W / H;
-  const rt = new THREE.WebGLRenderTarget(W, H, { samples: 4 });
+  const aspect = W / H, kit = shotKit(W, H);
+  const sheet = new THREE.WebGLRenderTarget(W * VIEWS, H, { depthBuffer: false });
+  sheet.scissorTest = true;
   const scene = new THREE.Scene();
   scene.add(new THREE.HemisphereLight(0xc4d8f0, 0x5c5a3c, 2.0));
-  const sun = new THREE.DirectionalLight(0xfff1dc, 2.6); sun.position.set(0.4, 1, 0.8); scene.add(sun);
+  const sun = new THREE.DirectionalLight(0xfff1dc, 2.6); scene.add(sun);
   scene.add(v.tree);
   const h = v.height * 1.04, w = h * aspect;
   const cam = new THREE.OrthographicCamera(-w / 2, w / 2, v.base + h, v.base, -1000, 1000);
-  cam.position.set(0, 0, 200); cam.lookAt(0, 0, 0); cam.updateProjectionMatrix();
   const old = renderer.getRenderTarget(), oldAlpha = renderer.getClearAlpha(), oldTone = renderer.toneMapping;
   const oldColor = new THREE.Color(); renderer.getClearColor(oldColor);
-  renderer.setRenderTarget(rt); renderer.setClearColor(0x000000, 0); renderer.toneMapping = THREE.NoToneMapping;
-  renderer.clear(); renderer.render(scene, cam);
+  renderer.setClearColor(0x000000, 0); renderer.toneMapping = THREE.NoToneMapping;
+  for (let k = 0; k < VIEWS; k++) {
+    const a = k / VIEWS * Math.PI * 2, sa = Math.sin(a), ca = Math.cos(a);
+    cam.position.set(sa * 200, 0, ca * 200); cam.lookAt(0, 0, 0); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+    sun.position.set(0.4 * ca + 0.8 * sa, 1, 0.8 * ca - 0.4 * sa);   // (0.4, 1, 0.8) as the camera at +z sees it, turned with the camera
+    renderer.setRenderTarget(kit.rt); renderer.clear(); renderer.render(scene, cam);
+    sheet.viewport.set(k * W, 0, W, H); sheet.scissor.set(k * W, 0, W, H);
+    renderer.setRenderTarget(sheet); renderer.render(kit.scene, kit.cam);
+  }
   renderer.setRenderTarget(old); renderer.setClearColor(oldColor, oldAlpha); renderer.toneMapping = oldTone;
   scene.remove(v.tree);
   if (v.leaves) v.leaves.visible = true;
-  return { texture: rt.texture, w, h };
+  return { texture: sheet.texture, w, h, pad: 0.5 / W };
 }
 
 // the impostors were drawn once in daylight: they are tinted by the light there is now (dusk, moonlight)
 const impostorTint = { value: new THREE.Color(1, 1, 1) };
-function impostorMaterial(tex, bareTex, deciduous) {
+function impostorMaterial(tex, bareTex, deciduous, pad) {
   return new THREE.ShaderMaterial({ name: 'flora:147',
     uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), map: { value: tex }, mapBare: { value: bareTex }, uTint: impostorTint,
-                uDecid: { value: deciduous ? 1 : 0 }, ...seasonU, ...wind.uniforms, ...fadeU },
+                uDecid: { value: deciduous ? 1 : 0 }, uPad: { value: pad }, ...seasonU, ...wind.uniforms, ...fadeU },
     fog: true, side: THREE.DoubleSide,
     vertexShader: `
       #include <common>
       #include <fog_pars_vertex>
-      varying vec2 vUv; varying vec4 vSeas;
+      varying vec2 vUv; varying vec4 vSeas; varying float vView;
       uniform float uYear;
       attribute float aFade; uniform float uFadeNow; varying float vFade;
       ${wind.glsl}
@@ -252,6 +282,8 @@ function impostorMaterial(tex, bareTex, deciduous) {
         float th = treeHash(at.xz); vSeas = vec4(treeSeason(uYear, th), th, 0.0);   // the same as the real tree
         vec2 d = normalize(cameraPosition.xz - at.xz + vec2(1e-4));
         vec3 right = vec3(d.y, 0.0, -d.x);
+        // which side of this tree one looks at: the direction to the camera, less the turn the tree stands with
+        vView = fract((atan(d.x, d.y) - atan(-instanceMatrix[0].z, instanceMatrix[0].x)) / 6.2831853) * ${VIEWS}.0;
         vec3 p = at + right * position.x * sc + vec3(0.0, position.y * sc, 0.0);
         p += windOffset(at, p, ${BEND}, 0.0);   // the picture leans with the same gust as the real trees
         vec4 mvPosition = viewMatrix * vec4(p, 1.0);
@@ -261,16 +293,20 @@ function impostorMaterial(tex, bareTex, deciduous) {
     fragmentShader: `
       #include <common>
       #include <fog_pars_fragment>
-      uniform sampler2D map, mapBare; uniform vec3 uTint; uniform float uDecid, uSnow; varying vec2 vUv; varying vec4 vSeas;
-      varying float vFade;
+      uniform sampler2D map, mapBare; uniform vec3 uTint; uniform float uDecid, uSnow, uPad; varying vec2 vUv; varying vec4 vSeas;
+      varying float vFade, vView;
       ${FADE_NOISE}
       ${treeSeasonGLSL}
       void main() {
         ${FADE_FRAG}
-        vec4 c = texture2D(map, vUv);
+        // the two pictures nearest to the side one looks at, mixed by how far between them
+        float k0 = mod(floor(vView), ${VIEWS}.0), k1 = mod(k0 + 1.0, ${VIEWS}.0), kf = fract(vView);
+        float ux = clamp(vUv.x, uPad, 1.0 - uPad);   // not into the neighbour picture
+        vec2 ua = vec2((k0 + ux) / ${VIEWS}.0, vUv.y), ub = vec2((k1 + ux) / ${VIEWS}.0, vUv.y);
+        vec4 c = mix(texture2D(map, ua), texture2D(map, ub), kf);
         if (uDecid > 0.5) {
           // the season as on the real trees: leaves (what the bare picture lacks) coloured, thinned, gone
-          vec4 b = texture2D(mapBare, vUv);
+          vec4 b = mix(texture2D(mapBare, ua), texture2D(mapBare, ub), kf);
           float leafy = clamp(c.a - b.a, 0.0, 1.0);
           vec3 lc = c.rgb / max(c.a, 0.001);
           float lum = dot(lc, vec3(0.3, 0.59, 0.11));
@@ -289,7 +325,9 @@ function impostorMaterial(tex, bareTex, deciduous) {
   });
 }
 
-export async function loadFlora(contentBase, ground, scene, renderer, say = () => {}) {
+// small: smaller impostor pictures (the two lowest quality levels: a quarter of the memory)
+export async function loadFlora(contentBase, ground, scene, renderer, say = () => {}, { small = false } = {}) {
+  const IW = small ? 128 : 256, IH = IW * 2;
   const meta = await (await fetch(`${contentBase}/core/flora/flora.json`)).json();
   const raw = new DataView(await (await fetch(`${contentBase}/core/flora/${meta.trees.file}`)).arrayBuffer());
   const kinds = meta.trees.kinds;
@@ -308,8 +346,9 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
       // the lighter level is L0 thinned, not a tree grown again: the same trunk, the same boughs, the same crown
       const v1 = { branches: { geometry: lightBranches(v.branches.geometry, v.spans) },
                    leaves: v.leafless ? null : { geometry: lightLeaves(v.leaves.geometry, LIGHT_GROW) } };
-      const imp = impostorTexture(renderer, v), impBare = impostorTexture(renderer, v, true);
       const deciduous = kind !== 'pine' && !v.leafless;
+      // the bare pictures are only looked at on trees that drop their leaves
+      const imp = impostorTexture(renderer, v, false, IW, IH), impBare = deciduous ? impostorTexture(renderer, v, true, IW, IH) : imp;
       const unit = k.height / v.height;           // instance scale 1 = the kind's height
       // both real levels share the L0 materials (one shader, one wind); only the shapes differ
       // the one wind for branches, leaves and their shadows (ez-tree's own sway, leaves only, is replaced)
@@ -338,13 +377,15 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
         return { b, l, fade, n: 0, tris: tris(w.branches.geometry) + (l ? tris(w.leaves.geometry) : 0) };
       });
       const quad = new THREE.PlaneGeometry(imp.w * unit, imp.h * unit); quad.translate(0, imp.h * unit / 2 + v.base * unit, 0);
-      const rec = { kind, unit, lv, leafless: v.leafless, quad, mat: impostorMaterial(imp.texture, impBare.texture, deciduous), far: null, f: 0, inner: null, i: 0, total: 0,
+      const rec = { kind, unit, lv, leafless: v.leafless, quad, mat: impostorMaterial(imp.texture, impBare.texture, deciduous, imp.pad), far: null, f: 0, inner: null, i: 0, total: 0,
                     // the crown as the coverage map sees it, at instance scale 1: half width, bottom and top
                     crownR: v.width * unit * 0.5, crownLo: (v.base + v.height * 0.3) * unit, crownHi: (v.base + v.height) * unit };
       variants.push(rec); byKind[kind].push(rec);
     }
   }
+  dropShotKits();
   // every tree once: where, how big, which variant; both instance matrices made once here, copied when drawn
+  // (the impostor's matrix carries the tree's turn too: its shader picks the picture of the side one looks at)
   const trees = [];
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), sc = new THREE.Vector3();
   for (let i = 0; i < raw.byteLength / 6; i++) {
@@ -357,7 +398,7 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
     const t = { x, y, z, s, v, keep: ((h >>> 10) % 1000) / 1000, lod: 2, mn: new Float32Array(16), mf: new Float32Array(16) };
     p.set(x, y, z);
     q.setFromAxisAngle(up, (h % 6283) / 1000); sc.setScalar(s * v.unit); m4.compose(p, q, sc); m4.toArray(t.mn);
-    q.identity(); sc.setScalar(s); m4.compose(p, q, sc); m4.toArray(t.mf);
+    sc.setScalar(s); m4.compose(p, q, sc); m4.toArray(t.mf);
     trees.push(t);
   }
   for (const rec of variants) {

@@ -17,7 +17,7 @@ import { createRemotes } from './remotes.js';
 import { createSelf } from './self.js';
 import { openCreator } from './creator.js';
 import { createBoot } from './boot.js';
-import { createQuality, LEVELS } from './quality.js';
+import { createQuality, firstLevel, LEVELS } from './quality.js';
 import { createMenu } from './menu.js';
 import { createGrade } from './grade.js';
 import { createWater } from './water.js';
@@ -99,7 +99,8 @@ async function start() {
   const ground = await loadGround(CONTENT, say);
   scene.add(ground.group);
   say('Growing the forest…');
-  const flora = await loadFlora(CONTENT, ground, scene, renderer, say);
+  const qStart = { start: TOUCH ? 0 : 2, forced: Q.has('q') ? Number(Q.get('q')) : null };   // phones and tablets: light, no shadows
+  const flora = await loadFlora(CONTENT, ground, scene, renderer, say, { small: firstLevel(qStart) <= 1 });
   const grass = createGrass(ground, scene);
   const clutter = await loadClutter(CONTENT, ground, scene, say);
   const water = createWater(ground, sky, scene);
@@ -129,7 +130,7 @@ async function start() {
     grass.configure(L.grass);
     clutter.configure(L.clutter);
     rain.configure([0.35, 0.5, 0.7, 0.85, 1][lvl] ?? 0.7);
-  }, { start: TOUCH ? 0 : 2, forced: Q.has('q') ? Number(Q.get('q')) : null, most: TOUCH ? 1 : LEVELS.length - 1,   // phones and tablets: light, no shadows
+  }, { ...qStart, most: TOUCH ? 1 : LEVELS.length - 1,
        onPropose: (to, fps, from) => menu.propose(to, from) });
   // the graphics menu (G): the player chooses the level; while it is open the keys do not walk
   const menu = createMenu({ quality, levels: LEVELS, touch: TOUCH,
