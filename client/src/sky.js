@@ -14,6 +14,19 @@ import * as THREE from 'three';
 import { skyAt } from './clock.js';
 import { wind } from './wind.js';
 import { weatherAt } from './weather.js';
+import { mistAt } from './mood.js';
+
+// The sun's shadow covers a square around the player (setShadows). Where it ended, the shadows stopped at a line
+// that walked along with the player. Now they thin out over the square's outer fifth, so there is no line to see.
+// (three.js's own shadow lookup, changed before any material is compiled.)
+{
+  const end = '\t\t}\n\t\treturn mix( 1.0, shadow, shadowIntensity );\n\t}\n\tvec2 cubeToUV';
+  const chunk = THREE.ShaderChunk.shadowmap_pars_fragment;
+  if (chunk.includes(end)) {
+    THREE.ShaderChunk.shadowmap_pars_fragment = chunk.replace(end,
+      '\t\t}\n\t\t{ vec2 rim = abs( shadowCoord.xy - 0.5 ) * 2.0; shadow = mix( shadow, 1.0, smoothstep( 0.78, 0.98, max( rim.x, rim.y ) ) ); }\n' + end.slice(4));
+  } else console.warn('sky: the shadow lookup of this three.js is not the one known; the shadow ends at a line');
+}
 
 const FAR = 4500;   // where sky things are placed around the camera (then pushed to the far plane)
 
@@ -443,7 +456,7 @@ export async function createSky(scene, renderer, contentBase) {
     tick(t) { update(t); },
     follow(p) {
       // the haze lies in the valleys: from up high one sees far
-      scene.fog.density = baseFog * (weather ? weather.fog : 1) * (1 - 0.65 * THREE.MathUtils.smoothstep(p.y, 40, 260));
+      scene.fog.density = baseFog * (weather ? weather.fog : 1) * (1 - 0.65 * THREE.MathUtils.smoothstep(p.y, 40, 260)) * mistAt(sunAlt);
       sun.target.position.set(p.x, p.y, p.z);
       sun.position.set(p.x + lightDir.x * 200, p.y + lightDir.y * 200, p.z + lightDir.z * 200);
       dome.mesh.position.set(p.x, p.y, p.z); clouds.mesh.position.set(p.x, p.y, p.z);

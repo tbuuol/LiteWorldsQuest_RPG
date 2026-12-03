@@ -20,6 +20,7 @@ import { createBoot } from './boot.js';
 import { createQuality, firstLevel, LEVELS } from './quality.js';
 import { createMenu } from './menu.js';
 import { createGrade } from './grade.js';
+import { setCanopy, moodFrame, canopyU } from './mood.js';
 import { createWater } from './water.js';
 import { wind } from './wind.js';
 import { setClock, worldTime } from './clock.js';
@@ -101,6 +102,7 @@ async function start() {
   say('Growing the forest…');
   const qStart = { start: TOUCH ? 0 : 2, forced: Q.has('q') ? Number(Q.get('q')) : null };   // phones and tablets: light, no shadows
   const flora = await loadFlora(CONTENT, ground, scene, renderer, say, { small: firstLevel(qStart) <= 1 });
+  setCanopy(flora.canopy, flora.canopyExtent);   // the crowns' shade on the forest floor (mood.js)
   const grass = createGrass(ground, scene);
   const clutter = await loadClutter(CONTENT, ground, scene, say);
   const water = createWater(ground, sky, scene);
@@ -127,6 +129,7 @@ async function start() {
     camera.far = L.view + 400; camera.updateProjectionMatrix();
     flora.configure({ near: L.near, dist: L.trees, density: L.density, shadows: L.shadows > 0, leafShadows: L.shadows >= 2048, edge: L.edge, around: L.around });
     shadowEvery = L.shadowEvery || 1;
+    canopyU.uLeafShadow.value = L.shadows >= 2048 ? 1 : 0;   // real leaf shadows near the player: the crowns' shade only beyond them
     grass.configure(L.grass);
     clutter.configure(L.clutter);
     rain.configure([0.35, 0.5, 0.7, 0.85, 1][lvl] ?? 0.7);
@@ -301,6 +304,8 @@ async function start() {
     if (film && film.w !== undefined) setWeather(film.w);
     sky.tick(film ? (film.wt ?? now / 1000) : Date.now() / 1000);
     grade.setSun(sky.sunDir, rays * THREE.MathUtils.smoothstep(sky.sunAlt, 0, 6));
+    grade.setMood(sky.sunAlt, sky.dark, sky.weather ? sky.weather.cover : 0);
+    moodFrame(sky.light.dir, sky.sunAlt, sky.weather ? sky.weather.cover : 0, now / 1000);
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = !!film || (frameNo++ % shadowEvery) === 0;
     water.update(now / 1000, sky.light.dir);

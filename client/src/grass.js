@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { wind } from './wind.js';
 import { lamps } from './lamps.js';
+import { canopyU, canopyGLSL } from './mood.js';
 
 const SPACING = 0.34;   // metres between clumps
 const GRID = 260;       // clumps per side at most (radius = GRID * SPACING / 2)
@@ -59,7 +60,7 @@ export function createGrass(ground, scene) {
     uSunCol: { value: new THREE.Color(1.0, 0.93, 0.80) }, uAmb: { value: new THREE.Color(0.50, 0.55, 0.62) },
     uDry: { value: 0.05 }, uFlowers: { value: 1 }, uSnow: { value: 0 },
     uMask: { value: null }, uMaskExt: { value: new THREE.Vector4(0, 0, 0, 0) },
-    ...wind.uniforms, ...lamps.uniforms,
+    ...wind.uniforms, ...lamps.uniforms, ...canopyU,
   };
   // near: eight fine blades a clump (was five, twice as wide): the look of real grass, not of ribbons
   const near = layer(clump(8, 2, 0.017), SPACING, GRID, { uWiden: 1, uFar: 0.004, uTone: 1, uWindLook: 1 });
@@ -173,6 +174,7 @@ export function createGrass(ground, scene) {
       #include <common>
       #include <fog_pars_fragment>
       ${lamps.glsl}
+      ${canopyGLSL}
       uniform vec3 uSunDir, uSunCol, uAmb; uniform float uTone; varying vec3 vN, vAc, vWPos; varying float vU; varying float vT; varying float vShade; varying float vHue; varying float vDry; varying vec3 vFlower; varying float vWind;
       void main() {
         vec3 root = vec3(0.04, 0.055, 0.02), tip = mix(vec3(0.19, 0.23, 0.09), vec3(0.29, 0.27, 0.12), vHue * 0.8);
@@ -192,7 +194,8 @@ export function createGrass(ground, scene) {
         float spec = pow(max(dot(n, normalize(L + V)), 0.0), 24.0) * 0.1 * vT;
         vec3 light = uAmb * (0.65 + 0.35 * n.y) + uSunCol * (diff * 0.85 + trans) * sunUp;
         light += lampLight(vWPos, n, uLampN);   // fires, lanterns, windows of the places
-        c = c * light * 1.3 + spec * sunUp;
+        float can = canopyLight(vWPos, 1.0);   // under the crowns: their shade, and the flecks of sun (mood.js)
+        c = (c * light * 1.3 + spec * sunUp) * can;
         c *= uTone;
         gl_FragColor = vec4(c, 1.0);
         #include <tonemapping_fragment>

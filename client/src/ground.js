@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { lamps } from './lamps.js';
+import { canopyU, canopyGLSL } from './mood.js';
 
 const TILE = 64;                                  // metres per tile
 const SKIRT = Number(new URLSearchParams(location.search).get('skirt') ?? 4);   // a tile's skirt against cracks (m)
@@ -105,7 +106,7 @@ export async function loadGround(contentBase, say) {
   const material = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0 });
   material.defines = { DETAIL: 1 };
   material.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, uniforms, lamps.uniforms);
+    Object.assign(sh.uniforms, uniforms, lamps.uniforms, canopyU);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWP; varying vec3 vWN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz; vWN = normalize(mat3(modelMatrix) * objectNormal);');
@@ -114,6 +115,7 @@ export async function loadGround(contentBase, say) {
         reflectedLight.directDiffuse += diffuseColor.rgb * lampLight(vWP, normalize(vWN), uLampV);   // window light (lamps.js)`)
       .replace('#include <common>', `#include <common>
         ${lamps.glsl}
+        ${canopyGLSL}
         precision highp sampler2DArray;
         uniform sampler2DArray tColors, tNormals; uniform sampler2D tW0, tW1; uniform vec4 uExt; uniform float uTile, uSoft, uWet, uDry, uSnowCover;
         varying vec3 vWP; varying vec3 vWN;
@@ -162,6 +164,14 @@ export async function loadGround(contentBase, say) {
         col = mix(col, vec3(0.80, 0.84, 0.90) * (0.82 + lum * 0.6), snow);
         col *= w1.a;                                                                // hollows: less sky
         col *= 1.0 - 0.32 * uWet * (1.0 - gW[4] / max(sum, 1e-3) * 0.5);               // wet ground is darker
+        // the crowns' shade and the flecks of sun in it (mood.js); not where real leaf shadows fall already: inside
+        // the sun's shadow square on the quality levels that have them
+        float canK = 1.0;
+        #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+        { vec3 sc = vDirectionalShadowCoord[ 0 ].xyz / vDirectionalShadowCoord[ 0 ].w; vec2 rim = abs(sc.xy - 0.5) * 2.0;
+          canK = mix(1.0, smoothstep(0.78, 0.98, max(rim.x, rim.y)), uLeafShadow); }
+        #endif
+        col *= canopyLight(vWP, canK);
         diffuseColor.rgb *= col;`)
       .replace('#include <normal_fragment_maps>', `
         float gdist = length(vWP - cameraPosition);

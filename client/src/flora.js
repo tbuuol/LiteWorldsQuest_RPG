@@ -401,6 +401,20 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
     sc.setScalar(s); m4.compose(p, q, sc); m4.toArray(t.mf);
     trees.push(t);
   }
+  // the map of the crowns for the forest floor's shade (mood.js): how much crown stands over each 2 m of the world
+  const [ex0, ez0, ex1, ez1] = ground.meta.extent, CM = 2, cw = Math.ceil((ex1 - ex0) / CM), ch = Math.ceil((ez1 - ez0) / CM);
+  const crowns = new Uint8Array(cw * ch);
+  for (const t of trees) {
+    if (t.v.leafless) continue;
+    const r = Math.max(2.5, t.v.crownR * t.s), i0 = Math.floor((t.x - r - ex0) / CM), i1 = Math.ceil((t.x + r - ex0) / CM);
+    const j0 = Math.floor((t.z - r - ez0) / CM), j1 = Math.ceil((t.z + r - ez0) / CM);
+    for (let j = Math.max(0, j0); j <= Math.min(ch - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(cw - 1, i1); i++) {
+      const d = Math.hypot(ex0 + (i + 0.5) * CM - t.x, ez0 + (j + 0.5) * CM - t.z) / r;
+      if (d < 1) crowns[j * cw + i] = Math.min(255, crowns[j * cw + i] + Math.round(230 * Math.min(1, (1 - d) * 2.2)));
+    }
+  }
+  const canopy = new THREE.DataTexture(crowns, cw, ch, THREE.RedFormat, THREE.UnsignedByteType);
+  canopy.magFilter = canopy.minFilter = THREE.LinearFilter; canopy.needsUpdate = true;
   for (const rec of variants) {
     // impostors in two sets: beyond the near ring (laid again only every few metres), and inside it (the hidden ones,
     // with the levels)
@@ -536,6 +550,8 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
   }
   return {
     count: trees.length,
+    /** how much crown stands where: a red texture over the ground's extent, 2 m a texel */
+    canopy, canopyExtent: [ex0, ez0, ex0 + cw * CM, ez0 + ch * CM],
     /** the light now relative to the noon it was drawn in (the impostors' tint) */
     setLight(c) { impostorTint.value.copy(c); },
     /** the season: year fraction and how much snow lies (0..1) */

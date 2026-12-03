@@ -2,6 +2,7 @@
 // less saturation, blue-grey shadows, warm highlights, a little contrast and a soft vignette. Off on the lowest level.
 
 import * as THREE from 'three';
+import { MOOD } from './mood.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
@@ -59,6 +60,18 @@ export function createGrade(renderer, scene, camera) {
       grade.uniforms.uRays.value = rays;
     },
     setOn(v) { on = v; },
+    // the grade follows the hour (mood.js): sunAlt in degrees, dark 0..1 (night), cover 0..1 (clouds)
+    setMood(sunAlt, dark, cover) {
+      const G = MOOD.grade; if (!G) return;
+      const S = THREE.MathUtils.smoothstep, u = grade.uniforms;
+      const low = S(sunAlt, -4, 2) * (1 - S(sunAlt, 8, 22));   // the sun stands low: morning and evening
+      const day = S(sunAlt, 4, 20) * (1 - cover * 0.8);
+      u.uSat.value = 0.72 + G * (0.10 * low * (1 - cover) + 0.05 * day - 0.12 * dark - 0.07 * cover);
+      u.uContrast.value = 1.08 + G * (0.04 * day + 0.03 * low - 0.03 * dark);
+      // lights: warm when the sun is low, cool under the moon; shadows: the more blue the warmer the light
+      u.uLight.value.set(1.05 + G * (0.07 * low - 0.08 * dark), 1.0, 0.92 + G * (-0.08 * low + 0.12 * dark));
+      u.uShadow.value.set(0.92 + G * (-0.03 * low - 0.05 * dark), 0.97 - G * 0.03 * low, 1.06 + G * (0.05 * low + 0.05 * dark));
+    },
     setSize(w, h) { composer.setSize(w, h); },
     setPixelRatio(r) { composer.setPixelRatio(r); },
     render() { if (on) composer.render(); else renderer.render(scene, camera); },
