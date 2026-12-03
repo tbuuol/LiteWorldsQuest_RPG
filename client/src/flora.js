@@ -1,13 +1,20 @@
 // The trees of content/core/flora, placed as content. Three levels of detail (LOD), chosen by what the camera
 // really sees, not only by distance:
 //   L0  the real tree (ez-tree: branches with bark, leaf cards, wind), for the first trees one sees;
-//   L1  the same tree, lighter (fewer branch rings and sides, half the leaf cards, larger), for trees mostly hidden
-//       behind one other crown, small on screen, or just outside the view (they still cast shadows into it);
+//   L1  the same tree, lighter, made from L0 itself (every second branch ring, half the sides, every second leaf
+//       card, grown): the same shape, so nothing jumps; for trees mostly hidden behind one other crown, small on
+//       screen, or just outside the view (they still cast shadows into it);
 //   L2  impostors: a picture of each variant, rendered once at load from the real tree, always facing the camera;
 //       for trees hidden behind two crowns or more, tiny on screen, or beyond the near ring.
 // The choice works front to back over a coarse coverage map of the screen: each crown, once drawn, covers its part
 // of the map, and a tree behind it gets the level of the part of it that is still free. How far the near ring
 // reaches and how dense the forest is follow the quality level.
+// A tree that changes its level does not switch: for FADE seconds both levels are drawn, each pixel belonging to
+// exactly one of them (a dither pattern), the new one taking over.
+// The levels are laid for more than the picture: a rim around it (edge, by the quality level) counts as seen, so a
+// tree has its level before one looks there. A tree that comes from outside even that (a fast turn) switches at
+// once, without the fade: nobody was looking. The nearest trees all around (around) are real trees always; they
+// cast shadows into the view, too.
 
 import * as THREE from 'three';
 import { Tree } from '../vendor/ez-tree/index.js';
@@ -71,18 +78,47 @@ const KINDS = {
   palm:  { presets: ['Ash Medium'], height: 9, tint: 0xb9d77a, leaves: 0.8 },
 };
 const NEAR_CAP = 900;     // most real trees of one variant and level drawn at once
-// how light each real level is against the preset: branch rings, branch sides, leaf cards, leaf size
-const DETAIL = [
-  { sections: 0.55, segments: 0.6, leaves: 0.4, size: 1.55 },   // L0 (light enough for an integrated GPU already)
-  { sections: 0.28, segments: 0.4, leaves: 0.2, size: 2.1 },    // L1: about the same leaf area in half the cards
-];
+// how light the real tree (L0) is against the preset: branch rings, branch sides, leaf cards, leaf size
+// (light enough for an integrated GPU already)
+const DETAIL = { sections: 0.55, segments: 0.6, leaves: 0.4, size: 1.55 };
+// L1 keeps every second leaf card of L0; the kept ones grow by this (about the same leaf area in half the cards)
+const LIGHT_GROW = 2.1 / 1.55;
+// how long a tree takes to change its level, in seconds
+const FADE = 0.45;
+const fadeU = { uFadeNow: { value: 0 } };   // the trees' clock, in seconds
+
+// A built-in material whose instances fade between levels. The instance attribute aFade says how: 0 stands,
+// t > 0 comes in since time t, t < 0 goes out since time -t. The coming and the going level test the same noise
+// from opposite sides, so together they fill every pixel once.
+const FADE_NOISE = 'float fadeNoise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }\n';
+const FADE_VERT = `{ float fp = aFade == 0.0 ? 1.0 : clamp((uFadeNow - abs(aFade)) / ${FADE.toFixed(3)}, 0.0, 1.0); vFade = aFade < 0.0 ? -1.0 - fp : fp; }`;
+const FADE_FRAG = '{ float fn = fadeNoise(gl_FragCoord.xy); if (vFade >= 0.0 ? fn >= vFade : fn < -1.0 - vFade) discard; }';
+function fadePatch(mat) {
+  const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey ? mat.customProgramCacheKey() : '';
+  mat.onBeforeCompile = (sh) => {
+    prev(sh);
+    Object.assign(sh.uniforms, fadeU);
+    sh.vertexShader = 'attribute float aFade; uniform float uFadeNow; varying float vFade;\n' +
+      sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + FADE_VERT);
+    sh.fragmentShader = 'varying float vFade;\n' + FADE_NOISE + sh.fragmentShader.replace('void main() {', 'void main() {\n' + FADE_FRAG);
+  };
+  mat.customProgramCacheKey = () => prevKey + ':fade';
+  mat.needsUpdate = true;
+  return mat;
+}
 // the coverage map: bins across and up the screen
 const BW = 96, BH = 40;
-const SHADOW_RING = 22;   // trees just outside the view this close still cast shadows into it (as L1)
 
-function makeVariant(kind, preset, seed, lod = 0) {
-  const k = KINDS[kind], D = DETAIL[lod];
+function makeVariant(kind, preset, seed) {
+  const k = KINDS[kind], D = DETAIL;
   const t = new Tree();
+  // where each branch lies in the branch geometry: first vertex, rings - 1, sides (lightBranches thins by these)
+  const spans = [], grow = t.generateBranch.bind(t);
+  t.generateBranch = (b) => {
+    const at = t.branches.verts.length / 3;
+    if (at === 0) spans.length = 0;   // the trunk: a tree begins (loading the preset grows one already)
+    spans.push([at, b.sectionCount, b.segmentCount]); grow(b);
+  };
   const json = JSON.parse(JSON.stringify(TreePreset[preset]));
   json.seed = seed;
   if (k.tint) json.leaves.tint = k.tint;
@@ -100,7 +136,60 @@ function makeVariant(kind, preset, seed, lod = 0) {
   t.updateMatrixWorld(true);
   const bb = new THREE.Box3().setFromObject(t);
   return { tree: t, height: bb.max.y - bb.min.y, width: Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z), base: bb.min.y,
-           branches: t.branchesMesh, leaves: t.leavesMesh, leafless: k.leaves === 0 };
+           branches: t.branchesMesh, leaves: t.leavesMesh, leafless: k.leaves === 0, spans };
+}
+
+// L1's branches from L0's: of every branch every second ring (the last always), and every second side where there
+// are six or more. Kept vertices stay where they are.
+function lightBranches(g, spans) {
+  const P = g.attributes.position.array, N = g.attributes.normal.array, U = g.attributes.uv.array;
+  const pos = [], nor = [], uvs = [], idx = [];
+  for (const [off, sec, seg] of spans) {
+    const rings = []; for (let i = 0; i < sec; i += 2) rings.push(i); rings.push(sec);
+    const step = seg >= 6 && seg % 2 === 0 ? 2 : 1, cols = [];
+    for (let j = 0; j <= seg; j += step) cols.push(j);
+    const base = pos.length / 3, M = cols.length;
+    for (const i of rings) for (const j of cols) {
+      const v = off + i * (seg + 1) + j;
+      pos.push(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]); nor.push(N[v * 3], N[v * 3 + 1], N[v * 3 + 2]);
+      uvs.push(U[v * 2], i);   // the bark runs on at L0's density (L0 alternates 0 and 1 from ring to ring)
+    }
+    for (let a = 0; a < rings.length - 1; a++) for (let b = 0; b < M - 1; b++) {
+      const v1 = base + a * M + b, v2 = v1 + 1, v3 = v1 + M, v4 = v2 + M;
+      idx.push(v1, v3, v2, v2, v3, v4);
+    }
+  }
+  const o = new THREE.BufferGeometry();
+  o.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  o.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  o.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  o.setIndex(idx);
+  o.computeBoundingSphere();
+  return o;
+}
+
+// L1's leaves from L0's: every second card, grown from its stalk end so that the crown stays as full.
+function lightLeaves(g, grow) {
+  const P = g.attributes.position.array, N = g.attributes.normal.array, U = g.attributes.uv.array;
+  const pos = [], nor = [], uvs = [], idx = [];
+  for (let q = 0; q < P.length / 12; q += 2) {
+    const o = q * 12, base = pos.length / 3;
+    // a card is top left, bottom left, bottom right, top right; the stalk end is the middle of its bottom edge
+    const sx = (P[o + 3] + P[o + 6]) / 2, sy = (P[o + 4] + P[o + 7]) / 2, sz = (P[o + 5] + P[o + 8]) / 2;
+    for (let v = 0; v < 4; v++) {
+      const a = o + v * 3;
+      pos.push(sx + (P[a] - sx) * grow, sy + (P[a + 1] - sy) * grow, sz + (P[a + 2] - sz) * grow);
+      nor.push(N[a], N[a + 1], N[a + 2]); uvs.push(U[(q * 4 + v) * 2], U[(q * 4 + v) * 2 + 1]);
+    }
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+  const o = new THREE.BufferGeometry();
+  o.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  o.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  o.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  o.setIndex(idx);
+  o.computeBoundingSphere();
+  return o;
 }
 
 // Leaves are the forest's cost: many alpha-tested cards behind each other, each lit in full (overdraw). So they are drawn
@@ -146,17 +235,19 @@ const impostorTint = { value: new THREE.Color(1, 1, 1) };
 function impostorMaterial(tex, bareTex, deciduous) {
   return new THREE.ShaderMaterial({ name: 'flora:147',
     uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), map: { value: tex }, mapBare: { value: bareTex }, uTint: impostorTint,
-                uDecid: { value: deciduous ? 1 : 0 }, ...seasonU, ...wind.uniforms },
+                uDecid: { value: deciduous ? 1 : 0 }, ...seasonU, ...wind.uniforms, ...fadeU },
     fog: true, side: THREE.DoubleSide,
     vertexShader: `
       #include <common>
       #include <fog_pars_vertex>
       varying vec2 vUv; varying vec4 vSeas;
       uniform float uYear;
+      attribute float aFade; uniform float uFadeNow; varying float vFade;
       ${wind.glsl}
       ${treeSeasonGLSL}
       void main() {
         vUv = uv;
+        ${FADE_VERT}
         vec3 at = instanceMatrix[3].xyz; float sc = length(instanceMatrix[0].xyz);
         float th = treeHash(at.xz); vSeas = vec4(treeSeason(uYear, th), th, 0.0);   // the same as the real tree
         vec2 d = normalize(cameraPosition.xz - at.xz + vec2(1e-4));
@@ -171,8 +262,11 @@ function impostorMaterial(tex, bareTex, deciduous) {
       #include <common>
       #include <fog_pars_fragment>
       uniform sampler2D map, mapBare; uniform vec3 uTint; uniform float uDecid, uSnow; varying vec2 vUv; varying vec4 vSeas;
+      varying float vFade;
+      ${FADE_NOISE}
       ${treeSeasonGLSL}
       void main() {
+        ${FADE_FRAG}
         vec4 c = texture2D(map, vUv);
         if (uDecid > 0.5) {
           // the season as on the real trees: leaves (what the bare picture lacks) coloured, thinned, gone
@@ -210,19 +304,26 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
     for (const [preset, seed] of list) {
       say(`Growing the forest… (${kind})`);
       await new Promise(r => setTimeout(r, 0));   // let the page breathe between trees
-      const v = makeVariant(kind, preset, seed, 0);
-      const v1 = makeVariant(kind, preset, seed, 1);
+      const v = makeVariant(kind, preset, seed);
+      // the lighter level is L0 thinned, not a tree grown again: the same trunk, the same boughs, the same crown
+      const v1 = { branches: { geometry: lightBranches(v.branches.geometry, v.spans) },
+                   leaves: v.leafless ? null : { geometry: lightLeaves(v.leaves.geometry, LIGHT_GROW) } };
       const imp = impostorTexture(renderer, v), impBare = impostorTexture(renderer, v, true);
       const deciduous = kind !== 'pine' && !v.leafless;
       const unit = k.height / v.height;           // instance scale 1 = the kind's height
       // both real levels share the L0 materials (one shader, one wind); only the shapes differ
       // the one wind for branches, leaves and their shadows (ez-tree's own sway, leaves only, is replaced)
-      seasonPatch(wind.patch(v.branches.material, BEND), 'snow');
-      if (!v.leafless) seasonPatch(wind.patch(v.leaves.material, BEND, FLUTTER), deciduous ? 'leaves' : 'needles');
+      fadePatch(seasonPatch(wind.patch(v.branches.material, BEND), 'snow'));
+      if (!v.leafless) fadePatch(seasonPatch(wind.patch(v.leaves.material, BEND, FLUTTER), deciduous ? 'leaves' : 'needles'));
       const branchDepth = wind.patch(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), BEND);
       const pre = v.leafless ? null : alphaDepthPass(v.leaves.material);
       if (pre && deciduous) seasonPatch(pre, 'cut');
+      if (pre) fadePatch(pre);   // the depth pass fades with the lit leaves, pixel for pixel
       const lv = [v, v1].map((w) => {
+        // how each instance fades: one list for the level's branches and leaves (they hold the same trees)
+        const fade = new THREE.InstancedBufferAttribute(new Float32Array(NEAR_CAP), 1);
+        w.branches.geometry.setAttribute('aFade', fade);
+        if (!v.leafless) w.leaves.geometry.setAttribute('aFade', fade);
         const b = instanced(w.branches.geometry, v.branches.material, NEAR_CAP);
         const l = v.leafless ? null : instanced(w.leaves.geometry, v.leaves.material, NEAR_CAP);
         b.castShadow = true; b.receiveShadow = true; b.customDepthMaterial = branchDepth;
@@ -234,7 +335,7 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
           d.instanceMatrix = l.instanceMatrix; d.renderOrder = -10; d.castShadow = false; d.receiveShadow = false;
           l.pre = d;
         }
-        return { b, l, n: 0, tris: tris(w.branches.geometry) + (l ? tris(w.leaves.geometry) : 0) };
+        return { b, l, fade, n: 0, tris: tris(w.branches.geometry) + (l ? tris(w.leaves.geometry) : 0) };
       });
       const quad = new THREE.PlaneGeometry(imp.w * unit, imp.h * unit); quad.translate(0, imp.h * unit / 2 + v.base * unit, 0);
       const rec = { kind, unit, lv, leafless: v.leafless, quad, mat: impostorMaterial(imp.texture, impBare.texture, deciduous), far: null, f: 0, inner: null, i: 0, total: 0,
@@ -263,16 +364,23 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
     // impostors in two sets: beyond the near ring (laid again only every few metres), and inside it (the hidden ones,
     // with the levels)
     rec.far = instanced(rec.quad, rec.mat, Math.max(1, rec.total));
-    rec.inner = instanced(rec.quad, rec.mat, NEAR_CAP);
+    // (the far set never fades: its list stays 0, "stands")
+    rec.quad.setAttribute('aFade', new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, rec.total)), 1));
+    const quad = rec.quad.clone();
+    rec.fade = new THREE.InstancedBufferAttribute(new Float32Array(NEAR_CAP), 1);
+    quad.setAttribute('aFade', rec.fade);
+    rec.inner = instanced(quad, rec.mat, NEAR_CAP);
   }
 
   let nearDist = 120, farDist = 600, density = 1, shadows = true, leafShadows = true, time = 0, dirty = true;
+  let edge = 0.1, around = 22;   // the rim around the picture (in half pictures), the ring of real trees all around (m)
   const cov = new Uint8Array(BW * BH);
   const last = { x: 1e9, y: 0, z: 0, dx: 0, dy: 0, dz: 0, at: -1e9, fx: 1e9, fz: 0 };
   let ring = [];   // the trees of the near ring, by the last time the far set was laid
   const vp = new THREE.Matrix4(), dir = new THREE.Vector3(), e = vp.elements;
   const cand = [];
   let shown = [0, 0, 0];
+  let refillNo = 0, fadeEnd = 0;   // fadeEnd: when the last running fade is over (the levels are laid once more then)
 
   // where a world point lands: [ndc x, ndc y, depth w] (w <= 0: behind the camera)
   function proj(x, y, z, out) {
@@ -283,19 +391,32 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
   }
   const A = [0, 0, 0], B = [0, 0, 0];
 
-  function put(t, lod) {
+  // one instance of the tree at a level, with how it fades (0 stands, > 0 comes in, < 0 goes out)
+  function place(t, lod, fade) {
     const rec = t.v;
     if (lod < 2) {
       const L = rec.lv[lod];
       if (L.n < NEAR_CAP) {
         L.b.instanceMatrix.array.set(t.mn, L.n * 16);
         if (L.l) L.l.instanceMatrix.array.set(t.mn, L.n * 16);
-        L.n++; t.lod = lod; shown[lod]++;
+        L.fade.array[L.n] = fade;
+        L.n++;
         return;
       }
     }
-    if (rec.i < NEAR_CAP) rec.inner.instanceMatrix.array.set(t.mf, rec.i++ * 16);
-    t.lod = 2; shown[2]++;
+    if (rec.i < NEAR_CAP) { rec.inner.instanceMatrix.array.set(t.mf, rec.i * 16); rec.fade.array[rec.i] = fade; rec.i++; }
+  }
+  // snap: the tree was out of sight (or goes there): it takes its level at once
+  function put(t, lod, snap = false) {
+    const known = !snap && t.stamp === refillNo - 1;   // laid the last time too: it has a level to fade from
+    t.stamp = refillNo;
+    if (!known) { t.lod = lod; t.t0 = 0; }
+    else if (lod !== t.lod && !(t.t0 > 0 && time - t.t0 < FADE)) { t.from = t.lod; t.lod = lod; t.t0 = Math.max(time, 1e-3); }   // one fade at a time
+    if (t.t0 > 0 && time - t.t0 < FADE) {
+      place(t, t.lod, t.t0); place(t, t.from, -t.t0);
+      fadeEnd = Math.max(fadeEnd, t.t0 + FADE);
+    } else { t.t0 = 0; place(t, t.lod, 0); }
+    shown[t.lod]++;
   }
   // the far set and the list of near-ring trees; only when the camera moved some metres (or the settings changed)
   function layFar(cx, cz) {
@@ -315,7 +436,7 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
 
   function refill(camera) {
     for (const rec of variants) { rec.i = 0; for (const L of rec.lv) L.n = 0; }
-    shown = [0, 0, 0];
+    shown = [0, 0, 0]; refillNo++;
     cov.fill(0);
     vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     const cx = camera.position.x, cz = camera.position.z;
@@ -327,21 +448,23 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
       if (d2 >= n2) { put(t, 2); continue; }
       t.d2 = d2; cand.push(t);
     }
+    // the coverage map spans the picture and its rim: -X .. X in both directions (the picture itself is -1 .. 1)
+    const X = 1 + edge, KX = BW / (2 * X), KY = BH / (2 * X);
     cand.sort((a, b) => a.d2 - b.d2);   // front to back: the coverage map fills from the front, the GPU draws so too
     for (const t of cand) {
       const rec = t.v, r = rec.crownR * t.s, lo = t.y + rec.crownLo * t.s, hi = t.y + rec.crownHi * t.s;
       const d = Math.sqrt(t.d2);
-      if (d < r + 1.5) { put(t, 0); continue; }   // standing under it
+      if (d < r + 1.5) { put(t, 0, t.out); t.out = false; continue; }   // standing under it
       // the crown as a box on the screen: its top and bottom at the centre, widened by its radius
       proj(t.x, hi, t.z, A); proj(t.x, lo, t.z, B);
-      if (A[2] <= 0.5 || B[2] <= 0.5) { put(t, d < SHADOW_RING ? 1 : 2); continue; }   // behind the camera
+      if (A[2] <= 0.5 || B[2] <= 0.5) { put(t, d < around ? 1 : 2, true); t.out = true; continue; }   // behind the camera
       // half width in ndc: the radius seen side-on at that depth (the projection's x scale over w)
       const hw = r * Math.hypot(e[0], e[8]) / Math.min(A[2], B[2]);
       let x0 = Math.min(A[0], B[0]) - hw, x1 = Math.max(A[0], B[0]) + hw, y0 = Math.min(A[1], B[1]), y1 = Math.max(A[1], B[1]);
-      if (x1 < -1.1 || x0 > 1.1 || y1 < -1.1 || y0 > 1.1) { put(t, d < SHADOW_RING ? 1 : 2); continue; }   // outside the view
+      if (x1 < -X || x0 > X || y1 < -X || y0 > X) { put(t, d < around ? 1 : 2, true); t.out = true; continue; }   // outside the view and its rim
       // into bins
-      const bx0 = Math.max(0, Math.floor((x0 + 1) * 0.5 * BW)), bx1 = Math.min(BW - 1, Math.floor((x1 + 1) * 0.5 * BW));
-      const by0 = Math.max(0, Math.floor((y0 + 1) * 0.5 * BH)), by1 = Math.min(BH - 1, Math.floor((y1 + 1) * 0.5 * BH));
+      const bx0 = Math.max(0, Math.floor((x0 + X) * KX)), bx1 = Math.min(BW - 1, Math.floor((x1 + X) * KX));
+      const by0 = Math.max(0, Math.floor((y0 + X) * KY)), by1 = Math.min(BH - 1, Math.floor((y1 + X) * KY));
       const size = (y1 - y0) * 0.5 * BH;   // how tall on screen, in bins
       let all = 0, free0 = 0, free1 = 0;
       for (let by = by0; by <= by1; by++) for (let bx = bx0, o = by * BW + bx0; bx <= bx1; bx++, o++) {
@@ -352,19 +475,21 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
       let lod = all === 0 ? 2 : free0 >= keep0 * all ? 0 : free1 >= keep1 * all ? 1 : 2;
       if (size < 7) lod = Math.max(lod, 1);   // small on screen: the details would not show
       if (size < 2.5) lod = 2;
-      put(t, lod);
+      put(t, lod, t.out); t.out = false;
       if (rec.leafless) continue;   // bare branches hide nothing
       // the crown covers its inner part (leaf cards have gaps at the rim)
       const ix0 = x0 + (x1 - x0) * 0.15, ix1 = x1 - (x1 - x0) * 0.15, iy0 = y0 + (y1 - y0) * 0.1, iy1 = y1 - (y1 - y0) * 0.05;
-      const cx0 = Math.max(0, Math.ceil((ix0 + 1) * 0.5 * BW)), cx1 = Math.min(BW - 1, Math.floor((ix1 + 1) * 0.5 * BW) - 1);
-      const cy0 = Math.max(0, Math.ceil((iy0 + 1) * 0.5 * BH)), cy1 = Math.min(BH - 1, Math.floor((iy1 + 1) * 0.5 * BH) - 1);
+      const cx0 = Math.max(0, Math.ceil((ix0 + X) * KX)), cx1 = Math.min(BW - 1, Math.floor((ix1 + X) * KX) - 1);
+      const cy0 = Math.max(0, Math.ceil((iy0 + X) * KY)), cy1 = Math.min(BH - 1, Math.floor((iy1 + X) * KY) - 1);
       for (let by = cy0; by <= cy1; by++) for (let bx = cx0, o = by * BW + cx0; bx <= cx1; bx++, o++) if (cov[o] < 255) cov[o]++;
     }
     for (const rec of variants) {
       for (const L of rec.lv) {
+        L.fade.needsUpdate = true;
         L.b.count = L.n; L.b.instanceMatrix.needsUpdate = true; L.b.castShadow = shadows; L.b.visible = L.n > 0;
         if (L.l) { L.l.count = L.l.pre.count = L.n; L.l.instanceMatrix.needsUpdate = true; L.l.castShadow = shadows && leafShadows; L.l.visible = L.l.pre.visible = L.n > 0; }
       }
+      rec.fade.needsUpdate = true;
       rec.inner.count = rec.i; rec.inner.instanceMatrix.needsUpdate = true; rec.inner.visible = rec.i > 0;   // empty: not even a draw call
     }
   }
@@ -374,10 +499,12 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
     setLight(c) { impostorTint.value.copy(c); },
     /** the season: year fraction and how much snow lies (0..1) */
     setSeason(yf, snow) { seasonU.uYear.value = yf; seasonU.uSnow.value = snow; },
-    configure(o) { nearDist = o.near; farDist = o.dist; density = o.density; shadows = o.shadows; leafShadows = o.leafShadows !== false; dirty = true; last.fx = 1e9; },
+    configure(o) { nearDist = o.near; farDist = o.dist; density = o.density; shadows = o.shadows; leafShadows = o.leafShadows !== false;
+      edge = o.edge ?? 0.1; around = o.around ?? 22; dirty = true; last.fx = 1e9; },
     // camera: the one the world is drawn with (its matrices up to date); the levels follow what it sees
     update(camera, dt = 0, now = performance.now(), force = false) {
-      time += dt;
+      time += dt; fadeU.uFadeNow.value = time;
+      if (fadeEnd && time > fadeEnd) { fadeEnd = 0; dirty = true; }   // the fades are over: drop the levels that went
       camera.updateMatrixWorld();
       camera.getWorldDirection(dir);
       const P = camera.position;

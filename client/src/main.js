@@ -124,7 +124,7 @@ async function start() {
     ground.setDetail(L.detail);
     ground.setSoft(L.soft || 1);
     camera.far = L.view + 400; camera.updateProjectionMatrix();
-    flora.configure({ near: L.near, dist: L.trees, density: L.density, shadows: L.shadows > 0, leafShadows: L.shadows >= 2048 });
+    flora.configure({ near: L.near, dist: L.trees, density: L.density, shadows: L.shadows > 0, leafShadows: L.shadows >= 2048, edge: L.edge, around: L.around });
     shadowEvery = L.shadowEvery || 1;
     grass.configure(L.grass);
     clutter.configure(L.clutter);
