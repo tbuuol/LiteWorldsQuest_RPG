@@ -10,7 +10,7 @@
 import * as THREE from 'three';
 import { wind } from './wind.js';
 
-const CELL = 32, PLOT = 5, REACH = 60, CAP = 3000;
+const CELL = 30, PLOT = 5, REACH = 60, CAP = 3000;
 const LEAN = 0.45;            // how far a tuft's top leans in a full gust, of its height (the grass: about as much)
 const TW = 384, TH = 384;    // one tuft on the sheet
 
@@ -258,7 +258,12 @@ export function createHerbs(ground, flora, clutter, scene) {
 
   const cells = new Map(), counts = KINDS.map(() => 0); let total = 0;
   const [, , x1, z1] = ground.meta.extent, p0 = Math.ceil((x0 + 4) / PLOT), p1 = Math.floor((x1 - 4) / PLOT) - 1, q0 = Math.ceil((z0 + 4) / PLOT), q1 = Math.floor((z1 - 4) / PLOT) - 1;
-  for (let pj = q0; pj <= q1; pj++) for (let pi = p0; pi <= p1; pi++) {
+  // a cell of the land (6 x 6 plots) is sown when the player first comes near it, not the whole map at the start
+  const made = (i, j) => {
+    const key = i + ',' + j; let got = cells.get(key); if (got) return got;
+    got = []; cells.set(key, got); const N = CELL / PLOT;
+    for (let pj = j * N; pj < (j + 1) * N; pj++) for (let pi = i * N; pi < (i + 1) * N; pi++) {
+    if (pi < p0 || pi > p1 || pj < q0 || pj > q1) continue;
     const mx = (pi + 0.5) * PLOT, mz = (pj + 0.5) * PLOT;
     const where = place(mx, mz); if (!where) continue;
     const list = COMMUNITIES[where];
@@ -275,20 +280,21 @@ export function createHerbs(ground, flora, clutter, scene) {
       let pick = hash(pi + p * 3, pj - p * 5, 33), id = ids[ids.length - 1]; for (const k of ids) { if (pick < com.of[k]) { id = k; break; } pick -= com.of[k]; }
       const ki = KI[id];
       if (clutter.occupied && clutter.occupied(x, z, 0.3)) continue;   // not in a trunk, a stone, a stump
-      const key = Math.floor(x / CELL) + ',' + Math.floor(z / CELL); if (!cells.has(key)) cells.set(key, []);
       // patches of a few metres share their height (as the grass's clumps do), each plant differs a little
       const s = (0.72 + 0.4 * noise(x * 0.4, z * 0.4, 41)) * (0.88 + 0.24 * hash(pi - p, pj + p, 34));
-      cells.get(key).push({ x, y: ground.height(x, z) - 0.01, z, s, r: hash(pi + p, pj + p * 7, 35) * Math.PI * 2, ki, v: hash(pi + p * 7, pj, 36) < 0.5 ? 0 : 1 });
+      got.push({ x, y: ground.height(x, z) - 0.01, z, s, r: hash(pi + p, pj + p * 7, 35) * Math.PI * 2, ki, v: hash(pi + p * 7, pj, 36) < 0.5 ? 0 : 1 });
       counts[ki]++; total++;
     }
-  }
+    }
+    return got;
+  };
 
   let scale = 1, lastX = 1e9, lastZ = 1e9, mask = null, season = 1;
   const masked = (x, z) => { const i = Math.floor((x - mask.x0) / mask.res), j = Math.floor((z - mask.z0) / mask.res); return i >= 0 && j >= 0 && i < mask.w && j < mask.h && mask.data[j * mask.w + i] > 0; };
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
   function refill(px, pz) {
     const n = meshes.map(() => [0, 0]), R = REACH * Math.max(0.5, Math.min(1.4, scale)), cr = Math.ceil(R / CELL), ci = Math.floor(px / CELL), cj = Math.floor(pz / CELL);
-    if (scale > 0 && season > 0.05) for (let j = cj - cr; j <= cj + cr; j++) for (let i = ci - cr; i <= ci + cr; i++) for (const o of cells.get(i + ',' + j) || []) {
+    if (scale > 0 && season > 0.05) for (let j = cj - cr; j <= cj + cr; j++) for (let i = ci - cr; i <= ci + cr; i++) for (const o of made(i, j)) {
       const dx = o.x - px, dz = o.z - pz; if (dx * dx + dz * dz > R * R || n[o.ki][o.v] >= CAP) continue;
       if (mask && masked(o.x, o.z)) continue;
       q.setFromAxisAngle(UP, o.r); p.set(o.x, o.y, o.z); sc.setScalar(o.s);
@@ -297,7 +303,8 @@ export function createHerbs(ground, flora, clutter, scene) {
     meshes.forEach((two, ki) => two.forEach((im, v) => { im.count = n[ki][v]; im.instanceMatrix.needsUpdate = true; }));
   }
   return {
-    total, kinds: KINDS.map((k, i) => ({ id: k.id, name: k.name, count: counts[i] })), sheet: tex,
+    /** (of the land sown so far) */
+    get total() { return total; }, get kinds() { return KINDS.map((k, i) => ({ id: k.id, name: k.name, count: counts[i] })); }, sheet: tex,
     configure(s) { scale = s; lastX = 1e9; },
     setMask(m) { mask = m; lastX = 1e9; },
     /** the season: no herbs in winter (as the ferns) */
@@ -305,6 +312,6 @@ export function createHerbs(ground, flora, clutter, scene) {
     update(px, pz) { if (Math.hypot(px - lastX, pz - lastZ) < 4) return; lastX = px; lastZ = pz; refill(px, pz); },
     stats() { return meshes.reduce((a, two) => a + two[0].count + two[1].count, 0); },
     /** (dev) where the nearest plant of a kind stands */
-    nearest(id, px, pz) { let best = null, bd = 1e18; const ki = KI[id]; for (const list of cells.values()) for (const o of list) if (o.ki === ki) { const d = (o.x - px) ** 2 + (o.z - pz) ** 2; if (d < bd) { bd = d; best = [o.x, o.z]; } } return best; },
+    nearest(id, px, pz) { for (let j = -10; j <= 10; j++) for (let i = -10; i <= 10; i++) made(Math.floor(px / CELL) + i, Math.floor(pz / CELL) + j); let best = null, bd = 1e18; const ki = KI[id]; for (const list of cells.values()) for (const o of list) if (o.ki === ki) { const d = (o.x - px) ** 2 + (o.z - pz) ** 2; if (d < bd) { bd = d; best = [o.x, o.z]; } } return best; },
   };
 }

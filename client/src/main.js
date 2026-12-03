@@ -33,7 +33,9 @@ import { TOUCH, createTouch } from './touch.js';
 const Q = new URLSearchParams(location.search);
 const $ = s => document.querySelector(s);
 const boot = createBoot($('#boot'));   // the curtain while the world is made (boot.js)
-const say = t => boot.say(t);
+// each step of the start is timed (LWQ.startTimes() tells them: which step a slow start is spent in)
+const startLog = [], warmDts = [];
+const say = t => { startLog.push([t, performance.now()]); boot.say(t); };
 // the size the game has on the page: the box it sits in (not innerWidth: a zoomed-out mobile page reports a bigger
 // window, a canvas made that big makes the page zoom out further, and so on)
 const VW = () => document.getElementById('view').clientWidth || innerWidth, VH = () => document.getElementById('view').clientHeight || innerHeight;
@@ -103,9 +105,11 @@ async function start() {
   say('Growing the forest…');
   const qStart = { start: TOUCH ? 0 : 2, forced: Q.has('q') ? Number(Q.get('q')) : null };   // phones and tablets: light, no shadows
   const flora = await loadFlora(CONTENT, ground, scene, renderer, say, { small: firstLevel(qStart) <= 1 });
+  sky.onShadowPass(() => flora.shadowPass(true));   // the trees' shadow throwers: in the shadow picture only
   setCanopy(flora.canopy, flora.canopyExtent);   // the crowns' shade on the forest floor (mood.js)
   const grass = createGrass(ground, scene);
   const clutter = await loadClutter(CONTENT, ground, scene, say, flora);
+  say('Sowing the herbs…');
   const herbs = createHerbs(ground, flora, clutter, scene);   // the herbs among the grass (a trial: around Blockshire)
   const water = createWater(ground, sky, scene);
   const rain = createRain(scene, renderer);
@@ -129,7 +133,7 @@ async function start() {
     ground.setDetail(L.detail);
     ground.setSoft(L.soft || 1);
     camera.far = L.view + 400; camera.updateProjectionMatrix();
-    flora.configure({ near: L.near, dist: L.trees, density: L.density, shadows: L.shadows > 0, leafShadows: L.shadows >= 2048, edge: L.edge, around: L.around });
+    flora.configure({ shadowReach: L.shadows > 0 ? sky.shadowReach : 0, near: L.near, dist: L.trees, density: L.density, shadows: L.shadows > 0, leafShadows: L.shadows >= 2048, edge: L.edge, around: L.around });
     shadowEvery = L.shadowEvery || 1;
     canopyU.uLeafShadow.value = L.shadows >= 2048 ? 1 : 0;   // real leaf shadows near the player: the crowns' shade only beyond them
     grass.configure(L.grass);
@@ -248,18 +252,30 @@ async function start() {
   flora.update(camera, 0);
   flora.showAll();
   // (a shader that fails to build never reports ready on some phones: do not wait for it forever)
-  if (renderer.compileAsync) await Promise.race([renderer.compileAsync(scene, camera), new Promise(r => setTimeout(r, 20000))]);
+  // for the picture the scene is really drawn into (the look pass's, where it is on): built for the canvas instead,
+  // every shader was built twice, the second time in the first frames of play
+  if (renderer.compileAsync) {
+    renderer.setRenderTarget(grade.target);
+    const built = renderer.compileAsync(scene, camera); renderer.setRenderTarget(null);
+    await Promise.race([built, new Promise(r => setTimeout(r, 20000))]);
+  }
   flora.update(camera, 0);
-  for (let i = 0; i < 3; i++) { renderer.render(scene, camera); await new Promise(r => requestAnimationFrame(r)); }
+  for (let i = 0; i < 3; i++) { grade.render(); await new Promise(r => requestAnimationFrame(r)); }
   // the first frames run behind the curtain (textures go up, the last shaders settle); it lifts once they run steadily
   say('Settling in…');
-  let warm = 0, steady = 0;
+  let warm = 0;
   const warmUntil = performance.now() + 6000;
-  const warmed = dt => {
+  // The curtain lifts once the frames come no slower than a moment before (12 frames against the 12 before them):
+  // the uploads and last shader builds are through. Measured against the machine's own pace, so a slow machine does
+  // not wait out the whole time; at the latest after 6 s.
+  let warmLast = performance.now();
+  const warmed = () => {
     if (warm < 0) return;
-    warm++; steady = dt < 0.05 ? steady + 1 : 0;
-    boot.part(Math.min(1, warm / 45));
-    if ((warm >= 45 && steady >= 15) || performance.now() > warmUntil) { warm = -1; boot.done(); $('#beta').style.display = 'block'; if (!myLook && !FILM) creator(); }
+    const now = performance.now(); warmDts.push(Math.round(now - warmLast)); warmLast = now; warm++;
+    boot.part(Math.min(1, warm / 24));
+    const sum = from => warmDts.slice(from, from + 12).reduce((a, v) => a + v, 0);
+    const settled = warm >= 25 && (sum(warm - 12) < 12 * 50 || sum(warm - 12) <= sum(warm - 24) * 1.15);
+    if (settled || now > warmUntil) { warm = -1; startLog.push(['(playing)', now]); boot.done(); $('#beta').style.display = 'block'; if (!myLook && !FILM) creator(); }
   };
 
   let last = performance.now(), statAt = 0, floraAt = 0;
@@ -330,6 +346,7 @@ async function start() {
     ground.setWet(wet * (1 - snowCover));
     if (Math.abs(season.yf - lastSeasonYf) > 0.002) { lastSeasonYf = season.yf; clutter.setSeason(season); herbs.setSeason(season); }
     grade.render();
+    flora.shadowPass(false);   // the shadow throwers leave again: they are no part of the picture
     if (film) return;
     quality.frame(now, pending > 6);
     if (now - statAt > 500) {
@@ -381,7 +398,7 @@ async function start() {
     c.shadowBlur = 0;
     return filmCv.toDataURL('image/jpeg', q);
   }
-  window.LWQ = { scene, camera, renderer, ground, flora, herbs, quality, player, remotes, grade, sky, rain, audio,
+  window.LWQ = { startTimes: () => startLog.slice(0, -1).map(([t, at], i) => `${((startLog[i + 1][1] - at) / 1000).toFixed(1)} s  ${t}`).join('\n') + `\n${renderer.info.programs.length} shader programs · first frames (ms): ${warmDts.join(' ')}`, scene, camera, renderer, ground, flora, herbs, quality, player, remotes, grade, sky, rain, audio,
     /** (dev) hold the hour of the day (null: run), or run the clock faster */
     time(hour, speed) { setClock({ hour, speed }); },
     tp(x, z, yaw, pitch) { net.tp(x, z); player.place(x, ground.height(x, z), z, yaw, pitch); },
@@ -394,7 +411,7 @@ async function start() {
       frame(10000 + t * 1000, film);
       if (gdx) {   // test: the grass grid's centre moved, the camera not (stable grass must look the same)
         grass.update(x + gdx, z, t);
-        grade.render();
+        grade.render(); flora.shadowPass(false);
       }
       if (world && world.caption !== false) return filmCaption(world, q);
       return renderer.domElement.toDataURL('image/jpeg', q);

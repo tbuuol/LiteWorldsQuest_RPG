@@ -16,6 +16,9 @@
 // tree has its level before one looks there. A tree that comes from outside even that (a fast turn) switches at
 // once, without the fade: nobody was looking. The nearest trees all around (around) are real trees always; they
 // cast shadows into the view, too.
+// Shadows do not follow the view: which tree throws one is a matter of the sun and the land, not of where one looks.
+// So the trees shown throw none themselves; a set of its own does (the light shape of every tree within reach of the
+// shadow picture, whatever level it is shown at), drawn into the shadow picture only (shadowPass).
 
 import * as THREE from 'three';
 import { Tree } from '../vendor/ez-tree/index.js';
@@ -387,8 +390,13 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
         }
         return { b, l, fade, n: 0, tris: tris(w.branches.geometry) + (l ? tris(w.leaves.geometry) : 0) };
       });
+      // the shadow throwers: the light shape, without the fade list (its own count of trees), never in the picture
+      const bare = (g) => { const o = new THREE.BufferGeometry(); for (const n in g.attributes) if (n !== 'aFade') o.setAttribute(n, g.attributes[n]); o.setIndex(g.index); return o; };
+      const sb = instanced(bare(v1.branches.geometry), v.branches.material, NEAR_CAP); sb.customDepthMaterial = branchDepth; sb.castShadow = true; sb.visible = false;
+      let sl = null;
+      if (!v.leafless) { sl = instanced(bare(v1.leaves.geometry), v.leaves.material, NEAR_CAP); sl.instanceMatrix = sb.instanceMatrix; sl.customDepthMaterial = lv[1].l.customDepthMaterial; sl.castShadow = true; sl.visible = false; }
       const quad = new THREE.PlaneGeometry(imp.w * unit, imp.h * unit); quad.translate(0, imp.h * unit / 2 + v.base * unit, 0);
-      const rec = { kind, unit, lv, leafless: v.leafless, quad, mat: impostorMaterial(imp.texture, impBare.texture, deciduous, imp.pad, !v.leafless), far: null, f: 0, inner: null, i: 0, total: 0,
+      const rec = { kind, unit, lv, sb, sl, sn: 0, leafless: v.leafless, quad, mat: impostorMaterial(imp.texture, impBare.texture, deciduous, imp.pad, !v.leafless), far: null, f: 0, inner: null, i: 0, total: 0,
                     // the crown as the coverage map sees it, at instance scale 1: half width, bottom and top
                     crownR: v.width * unit * 0.5, crownLo: (v.base + v.height * 0.3) * unit, crownHi: (v.base + v.height) * unit };
       variants.push(rec); byKind[kind].push(rec);
@@ -447,6 +455,7 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
     rec.inner = instanced(quad, rec.mat, NEAR_CAP);
   }
 
+  let shadowReach = 0, shadowAt = { x: 1e9, z: 0 }, shadowOn = false;
   let nearDist = 120, farDist = 600, density = 1, shadows = true, leafShadows = true, time = 0, dirty = true;
   let edge = 0.1, around = 22;   // the rim around the picture (in half pictures), the ring of real trees all around (m)
   const cov = new Uint8Array(BW * BH);
@@ -561,8 +570,8 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
     for (const rec of variants) {
       for (const L of rec.lv) {
         L.fade.needsUpdate = true;
-        L.b.count = L.n; L.b.instanceMatrix.needsUpdate = true; L.b.castShadow = shadows; L.b.visible = L.n > 0;
-        if (L.l) { L.l.count = L.l.pre.count = L.n; L.l.instanceMatrix.needsUpdate = true; L.l.castShadow = shadows && leafShadows; L.l.visible = L.l.pre.visible = L.n > 0; }
+        L.b.count = L.n; L.b.instanceMatrix.needsUpdate = true; L.b.castShadow = false; L.b.visible = L.n > 0;
+        if (L.l) { L.l.count = L.l.pre.count = L.n; L.l.instanceMatrix.needsUpdate = true; L.l.castShadow = false; L.l.visible = L.l.pre.visible = L.n > 0; }
       }
       rec.fade.needsUpdate = true;
       rec.inner.count = rec.i; rec.inner.instanceMatrix.needsUpdate = true; rec.inner.visible = rec.i > 0;   // empty: not even a draw call
@@ -578,7 +587,8 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
     setLight(c) { impostorTint.value.copy(c); },
     /** the season: year fraction and how much snow lies (0..1) */
     setSeason(yf, snow) { seasonU.uYear.value = yf; seasonU.uSnow.value = snow; },
-    configure(o) { nearDist = o.near; farDist = o.dist; density = o.density; shadows = o.shadows; leafShadows = o.leafShadows !== false;
+    configure(o) { shadowReach = o.shadowReach || 0; shadowAt.x = 1e9;
+      nearDist = o.near; farDist = o.dist; density = o.density; shadows = o.shadows; leafShadows = o.leafShadows !== false;
       edge = o.edge ?? 0.1; around = o.around ?? 22; dirty = true; last.fx = 1e9; },
     // camera: the one the world is drawn with (its matrices up to date); the levels follow what it sees
     update(camera, dt = 0, now = performance.now(), force = false) {
@@ -587,6 +597,14 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
       camera.updateMatrixWorld();
       camera.getWorldDirection(dir);
       const P = camera.position;
+      // the shadow throwers: every tree within reach, laid anew when one has walked a few metres (not when one turns)
+      if (Math.hypot(P.x - shadowAt.x, P.z - shadowAt.z) > 5) {
+        shadowAt.x = P.x; shadowAt.z = P.z;
+        for (const rec of variants) rec.sn = 0;
+        if (shadows && shadowReach > 0) { const R2 = shadowReach * shadowReach;
+          for (const t of trees) { const dx = t.x - P.x, dz = t.z - P.z; if (dx * dx + dz * dz > R2 || t.keep > density || t.v.sn >= NEAR_CAP) continue; t.v.sb.instanceMatrix.array.set(t.mn, t.v.sn++ * 16); } }
+        for (const rec of variants) { rec.sb.count = rec.sn; rec.sb.instanceMatrix.needsUpdate = true; if (rec.sl) rec.sl.count = leafShadows ? rec.sn : 0; }
+      }
       const moved = Math.hypot(P.x - last.x, P.y - last.y, P.z - last.z), turned = dir.x * last.dx + dir.y * last.dy + dir.z * last.dz;
       // look again when the camera moved or turned enough, at most ten times a second
       if (!force && !dirty && ((moved < 0.75 && turned > 0.9986) || now - last.at < 100)) return;
@@ -594,6 +612,10 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
       Object.assign(last, { x: P.x, y: P.y, z: P.z, dx: dir.x, dy: dir.y, dz: dir.z, at: now });
       refill(camera);
     },
+    /** the shadow throwers are there only while the shadow picture is drawn (sky.js calls with true right before
+     *  it; the frame loop with false once the picture is done) */
+    shadowPass(on) { if (on === shadowOn) return; shadowOn = on; for (const rec of variants) { rec.sb.visible = on && rec.sn > 0; if (rec.sl) rec.sl.visible = on && rec.sl.count > 0; } },
+    get shadowTrees() { return variants.reduce((a, r) => a + r.sn, 0); },
     stats() { return { full: shown[0], light: shown[1], far: shown[2] + variants.reduce((a, r) => a + r.f, 0),
       tris: variants.reduce((a, r) => a + r.lv[0].n * r.lv[0].tris + r.lv[1].n * r.lv[1].tris + (r.f + r.i) * 2, 0) }; },
     // every mesh shown for a moment, so the shaders compile behind the curtain (empty ones are hidden otherwise)

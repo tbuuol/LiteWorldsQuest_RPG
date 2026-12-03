@@ -12,10 +12,13 @@ import { canopyU, canopyGLSL, crownGLSL } from './mood.js';
 
 const SPACING = 0.34;   // metres between clumps
 const GRID = 260;       // clumps per side at most (radius = GRID * SPACING / 2)
-const FAR_SPACING = 0.9, FAR_MAX = 120, FAR_GRID = Math.ceil(2 * FAR_MAX / FAR_SPACING) + 4;
+// The rings share one grid: a far clump stands where one near clump of its cell stands (and is that clump, with
+// fewer, wider blades), a wide clump where one far clump stands. So nothing changes place where one ring hands over
+// to the next: the far spacing is 3 near spacings, the wide one 2 far spacings.
+const FAR_SPACING = SPACING * 3, FAR_MAX = 120, FAR_GRID = Math.ceil(2 * FAR_MAX / FAR_SPACING) + 4;
 const FAR_TIMES = 3.5;  // the far ring reaches this many times the near radius (at most FAR_MAX)
 // the third ring: thinner still, out to twice the far ring
-const WIDE_SPACING = 2.0, WIDE_MAX = 240, WIDE_GRID = Math.ceil(2 * WIDE_MAX / WIDE_SPACING) + 4, WIDE_TIMES = 2;
+const WIDE_SPACING = FAR_SPACING * 2, WIDE_MAX = 240, WIDE_GRID = Math.ceil(2 * WIDE_MAX / WIDE_SPACING) + 4, WIDE_TIMES = 2;
 
 function clump(blades = 5, segments = 2, width = 0.036) {
   // blades of one or two segments, tapering, standing at a little angle to each other. Per vertex also: across (from
@@ -63,11 +66,11 @@ export function createGrass(ground, scene) {
     ...wind.uniforms, ...lamps.uniforms, ...canopyU,
   };
   // near: eight fine blades a clump (was five, twice as wide): the look of real grass, not of ribbons
-  const near = layer(clump(8, 2, 0.017), SPACING, GRID, { uWiden: 1, uFar: 0.004, uTone: 1, uWindLook: 1 });
+  const near = layer(clump(8, 2, 0.017), SPACING, GRID, { uWiden: 1, uFar: 0.004, uTone: 1, uWindLook: 1, uRing: 0 });
   // wide blades show more of their light tips: a little darker; far away a gust is seen as a light wave running over
   // the meadow more than as bending blades, so the far ring bends more and brightens much more in a gust
-  const far = layer(clump(3, 1), FAR_SPACING, FAR_GRID, { uWiden: 2.1, uFar: 0.02, uTone: 0.86, uWindLook: 2.2 });
-  const wide = layer(clump(3, 1), WIDE_SPACING, WIDE_GRID, { uWiden: 3.4, uFar: 0.02, uTone: 0.82, uWindLook: 2.6 });
+  const far = layer(clump(3, 1), FAR_SPACING, FAR_GRID, { uWiden: 2.1, uFar: 0.02, uTone: 0.86, uWindLook: 2.2, uRing: 1 });
+  const wide = layer(clump(3, 1), WIDE_SPACING, WIDE_GRID, { uWiden: 3.4, uFar: 0.02, uTone: 0.82, uWindLook: 2.6, uRing: 2 });
   const rings = [near, far, wide];
 
   function layer(g, spacing, grid, own) {
@@ -93,7 +96,7 @@ export function createGrass(ground, scene) {
       #include <fog_pars_vertex>
       attribute vec2 offset; attribute vec3 across, bnorm;
       varying vec3 vN, vAc, vWPos; varying float vU;
-      uniform sampler2D uHeight, uWeights, uWeights2, uMask; uniform vec4 uExt, uMaskExt; uniform vec2 uSize, uCenter; uniform float uRadius, uInner, uTime, uSpacing, uWiden, uFar, uWindLook, uDry, uFlowers, uSnow;
+      uniform sampler2D uHeight, uWeights, uWeights2, uMask; uniform vec4 uExt, uMaskExt; uniform vec2 uSize, uCenter; uniform float uRadius, uInner, uTime, uSpacing, uRing, uWiden, uFar, uWindLook, uDry, uFlowers, uSnow;
       // integer hash (exact for the same cell from anywhere): a cell number and a salt to [0, 1)
       uint ihash(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
       float h01(vec2 c, uint salt) { ivec2 i = ivec2(c); return float(ihash(uint(i.x) * 1664525u ^ ihash(uint(i.y) + salt * 2654435761u)) >> 8) / 16777216.0; }
@@ -113,14 +116,20 @@ export function createGrass(ground, scene) {
       void main() {
         // the grid stays put in the world: snapped to its spacing, only the window moves with the player
         vec2 ci = floor(uCenter / uSpacing) + offset;   // whole numbers, exact
-        vec2 cell = ci * uSpacing;
+        // the outer rings: which clump of the finer grid this one is (a wide cell holds 2 x 2 far cells, a far cell
+        // 3 x 3 near cells; one of them, by the cell's own draw). From here on it is that near clump: same place,
+        // same height, same colour.
+        if (uRing > 1.5) ci = ci * 2.0 + min(floor(vec2(h01(ci, 12u), h01(ci, 13u)) * 2.0), 1.0);
+        if (uRing > 0.5) ci = ci * 3.0 + min(floor(vec2(h01(ci, 10u), h01(ci, 11u)) * 3.0), 2.0);
+        vec2 cell = ci * ${SPACING};
         float h1 = h01(ci, 1u), h2 = h01(ci, 2u), h3 = h01(ci, 3u), h4 = h01(ci, 4u);
-        vec2 xz = cell + (vec2(h1, h2) - 0.5) * uSpacing;
+        vec2 xz = cell + (vec2(h1, h2) - 0.5) * ${SPACING};
         float dist = length(xz - uCenter);
         // the edge: thinned out over a wide band (each clump has its own distance where it goes), no line in the field
         // the far ring comes in exactly where the near ring goes (the near ring's fade, turned round)
-        float fade = (1.0 - smoothstep(uRadius * 0.5, uRadius, dist))
-                   * (uInner > 0.0 ? smoothstep(uInner * 0.5, uInner, dist) : 1.0);
+        // and by the same draw (h4): a clump stands in the outer ring from the very distance where it leaves the inner
+        float fade = 1.0 - smoothstep(uRadius * 0.5, uRadius, dist);
+        if (uInner > 0.0) { float inner = smoothstep(uInner * 0.5, uInner, dist); if (h4 <= 1.0 - inner) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } fade = min(fade, mix(0.5, 1.0, inner)); }
         // a clump that is not drawn stops here, before any texture is read (most clumps of the outer rings' inner
         // discs, of the fade bands, the forest floor and the paths): all its vertices land outside the view
         #define SKIP { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }

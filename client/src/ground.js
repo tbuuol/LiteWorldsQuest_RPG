@@ -195,7 +195,7 @@ export async function loadGround(contentBase, say) {
         float canK = 1.0;
         #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
         { vec3 sc = vDirectionalShadowCoord[ 0 ].xyz / vDirectionalShadowCoord[ 0 ].w; vec2 rim = abs(sc.xy - 0.5) * 2.0;
-          canK = mix(1.0, smoothstep(0.78, 0.98, max(rim.x, rim.y)), uLeafShadow); }
+          canK = mix(1.0, smoothstep(0.55, 0.97, length(rim)), uLeafShadow); }
         #endif
         col *= canopyLight(vWP, canK);
         diffuseColor.rgb *= col;`)

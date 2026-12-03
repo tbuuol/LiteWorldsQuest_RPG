@@ -17,14 +17,15 @@ import { weatherAt } from './weather.js';
 import { mistAt } from './mood.js';
 
 // The sun's shadow covers a square around the player (setShadows). Where it ended, the shadows stopped at a line
-// that walked along with the player. Now they thin out over the square's outer fifth, so there is no line to see.
+// that walked along with the player. Now they thin out over the outer half, in a circle round the player: no line,
+// and none that comes up all at once.
 // (three.js's own shadow lookup, changed before any material is compiled.)
 {
   const end = '\t\t}\n\t\treturn mix( 1.0, shadow, shadowIntensity );\n\t}\n\tvec2 cubeToUV';
   const chunk = THREE.ShaderChunk.shadowmap_pars_fragment;
   if (chunk.includes(end)) {
     THREE.ShaderChunk.shadowmap_pars_fragment = chunk.replace(end,
-      '\t\t}\n\t\t{ vec2 rim = abs( shadowCoord.xy - 0.5 ) * 2.0; shadow = mix( shadow, 1.0, smoothstep( 0.78, 0.98, max( rim.x, rim.y ) ) ); }\n' + end.slice(4));
+      '\t\t}\n\t\t{ shadow = mix( shadow, 1.0, smoothstep( 0.55, 0.97, length( shadowCoord.xy - 0.5 ) * 2.0 ) ); }\n' + end.slice(4));
   } else console.warn('sky: the shadow lookup of this three.js is not the one known; the shadow ends at a line');
 }
 
@@ -324,7 +325,8 @@ export async function createSky(scene, renderer, contentBase) {
   const lightCol = new THREE.Color(), ambient = new THREE.Color();
   const eq = new THREE.Matrix3(), eqInv = new THREE.Matrix3();
   let auroraForce = null, weather = null, flash = 0;
-  let shadowSize = 0, baseFog = 0.0016, sunAlt = 30, dark = 0, lastBake = { alt: 999, at: -1e9 }, sky = null;
+  const snapR = new THREE.Vector3(), snapU = new THREE.Vector3(), snapP = new THREE.Vector3();
+  let shadowR = 70, shadowSize = 0, baseFog = 0.0016, sunAlt = 30, dark = 0, lastBake = { alt: 999, at: -1e9 }, sky = null;
 
   // light from the whole sky for every PBR material (rock, bark, leaves, ferns): the sky dome, prefiltered; baked
   // again when the sky has changed enough
@@ -444,11 +446,14 @@ export async function createSky(scene, renderer, contentBase) {
       if (size > 0) {
         sun.shadow.mapSize.set(size, size);
         if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
-        const c = sun.shadow.camera, r = size >= 2048 ? 70 : 45;
+        const c = sun.shadow.camera, r = shadowR = size >= 4096 ? 110 : size >= 2048 ? 70 : 45;   // metres around the player; the shadows fade out over the outer half (round)
         c.left = -r; c.right = r; c.top = r; c.bottom = -r; c.near = 1; c.far = 400; c.updateProjectionMatrix();
       }
       scene.traverse(o => { if (o.material) o.material.needsUpdate = true; });
     },
+    get shadowReach() { return shadowSize > 0 ? shadowR : 0; },
+    /** fn runs right before the shadow picture is drawn (after the picture's own list of things is made) */
+    onShadowPass(fn) { const um = sun.shadow.updateMatrices.bind(sun.shadow); sun.shadow.updateMatrices = (l) => { fn(); um(l); }; },
     setFog(density) { baseFog = density; scene.fog.density = density; },
     /** (dev) northern lights: 0..1, or null for the clock's choice */
     setAurora(v) { auroraForce = v; },
@@ -457,8 +462,17 @@ export async function createSky(scene, renderer, contentBase) {
     follow(p) {
       // the haze lies in the valleys: from up high one sees far
       scene.fog.density = baseFog * (weather ? weather.fog : 1) * (1 - 0.65 * THREE.MathUtils.smoothstep(p.y, 40, 260)) * mistAt(sunAlt);
-      sun.target.position.set(p.x, p.y, p.z);
-      sun.position.set(p.x + lightDir.x * 200, p.y + lightDir.y * 200, p.z + lightDir.z * 200);
+      // The shadow picture goes along with the player, but only in whole steps of its own grain (one texel, seen from
+      // the light): moved by fractions, every shadow edge would be cut anew each frame and flicker while one walks.
+      snapP.set(p.x, p.y, p.z);
+      if (shadowSize > 0) {
+        snapR.set(lightDir.z, 0, -lightDir.x); if (snapR.lengthSq() < 1e-6) snapR.set(1, 0, 0); snapR.normalize();   // across the light
+        snapU.crossVectors(lightDir, snapR);                                                                         // and up, seen from it
+        const texel = 2 * shadowR / shadowSize, a = snapP.dot(snapR), b = snapP.dot(snapU);
+        snapP.addScaledVector(snapR, Math.round(a / texel) * texel - a).addScaledVector(snapU, Math.round(b / texel) * texel - b);
+      }
+      sun.target.position.copy(snapP);
+      sun.position.set(snapP.x + lightDir.x * 200, snapP.y + lightDir.y * 200, snapP.z + lightDir.z * 200);
       dome.mesh.position.set(p.x, p.y, p.z); clouds.mesh.position.set(p.x, p.y, p.z);
     },
   };

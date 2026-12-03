@@ -17,7 +17,10 @@ export function createPlayer(camera, dom, ground, net) {
   addEventListener('keydown', e => { if (!typing) keys[e.code] = true; });
   addEventListener('keyup', e => { keys[e.code] = false; });
   addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
-  dom.addEventListener('click', () => { if (!locked && !typing && matchMedia('(pointer:fine)').matches) dom.requestPointerLock(); });
+  dom.addEventListener('click', () => { if (!locked && !typing && matchMedia('(pointer:fine)').matches) {
+    // the browser may refuse (the window not in front yet, or Esc pressed a moment ago): no error, the next click asks again
+    const asked = dom.requestPointerLock(); if (asked && asked.catch) asked.catch(() => {});
+  } });
   document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === dom; });
   addEventListener('mousemove', e => {
     if (!locked) return;

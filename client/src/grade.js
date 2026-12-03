@@ -60,6 +60,9 @@ export function createGrade(renderer, scene, camera) {
       grade.uniforms.uRays.value = rays;
     },
     setOn(v) { on = v; },
+    /** the picture the scene is drawn into (null: straight onto the canvas). Shaders are built for the picture they
+     *  draw into, so whoever builds them ahead builds them for this one. */
+    get target() { return on ? composer.readBuffer : null; },
     // the grade follows the hour (mood.js): sunAlt in degrees, dark 0..1 (night), cover 0..1 (clouds)
     setMood(sunAlt, dark, cover) {
       const G = MOOD.grade; if (!G) return;
