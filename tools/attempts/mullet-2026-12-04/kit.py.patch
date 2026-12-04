@@ -1,0 +1,174 @@
+--- a/tools/bake/kit.py
++++ b/tools/bake/kit.py
+@@ -45,6 +45,8 @@
+ TargetService = imp("mpfb.services.targetservice", "TargetService")
+ 
+ HAIR = ['short01', 'short02', 'short03', 'short04', 'bob01', 'bob02', 'long01', 'ponytail01', 'braid01', 'afro01']
++# hairstyles made here out of MakeHuman's: name -> (the short one for the top, the long one for the back)
++HAIR_MADE = {'mullet': ('long01', 'long01')}
+ BROWS = ['eyebrow001', 'eyebrow003', 'eyebrow006', 'eyebrow009', 'eyebrow010', 'eyebrow012']
+ # macro settings of the bases, and of each shape key (the change from the base)
+ BASE = {'m': {'gender': 1.0}, 'f': {'gender': 0.0}}
+@@ -450,6 +452,135 @@
+     return world_coords(o)
+ 
+ 
++def mullet(name, top, back, body, bodykeyed, keys):
++    """the hair on top short and brushed back, to the crown; the sides shorn to
++    stubble along a line that falls from the brow's corner to behind the ear; from behind the ears long thin hair
++    down the neck to the shoulders. Made of a short style (the top), a long one (the back) and a cap of stubble cut
++    from the scalp; their pictures side by side in one texture (thirds: short, long, stubble).
++    top, back: (object, {key: world coordinates}); returns the same for the made style"""
++    from mathutils.bvhtree import BVHTree
++    bodyw = bodykeyed[None]
++    ztop = bodyw[:, 2].max()
++    headv = bodyw[bodyw[:, 2] > ztop - 0.16]
++    yf = headv[:, 1].min()                                      # the face's front (the face is at -y)
++    yc = (yf + headv[:, 1].max()) / 2                           # the middle of the head, front to back
++    zc = ztop - 0.105                                           # about the brows' height
++    yb = yc + 0.035                                             # behind the ears: the long hair starts here
++    zlow = ztop - 0.37                                          # the back's length: onto the shoulders
++    clamp = lambda x: min(1.0, max(0.0, x))
++    zline = lambda y: zc + 0.040 + 0.030 * clamp((yb - y) / (yb - yf))   # the shorn side's upper line, higher to the front
++    def part(src, f, col, crumbs=0.0):
++        """the style's mesh where f > 0, parted along f's zero line (clean rims, as the cloth's); a new vertex on a
++        parted edge lies between the edge's two at every shape"""
++        o, keyed = src
++        c = o.copy(); c.data = o.data.copy(); bpy.context.collection.objects.link(c)
++        set_coords(c, keyed[None])
++        M = c.matrix_world
++        bm = bmesh.new(); bm.from_mesh(c.data)
++        bmesh.ops.triangulate(bm, faces=bm.faces[:])
++        bm.verts.ensure_lookup_table()
++        frm = {v: (v.index, v.index, 0.0) for v in bm.verts}
++        val = {v: (f(M @ v.co) or 1e-6) for v in bm.verts}
++        new = []
++        for e in bm.edges[:]:
++            v0, v1 = e.verts
++            if (val[v0] > 0) == (val[v1] > 0):
++                continue
++            p0, p1 = M @ v0.co, M @ v1.co
++            t0, t1 = 0.0, 1.0
++            for _ in range(20):
++                t = (t0 + t1) / 2
++                if (f(p0.lerp(p1, t)) > 0) == (val[v0] > 0):
++                    t0 = t
++                else:
++                    t1 = t
++            t = min(0.999, max(0.001, (t0 + t1) / 2))
++            _e, nv = bmesh.utils.edge_split(e, v0, t)
++            val[nv] = 0.0; frm[nv] = (frm[v0][0], frm[v1][0], t); new.append(nv)
++        bmesh.ops.connect_verts(bm, verts=new)
++        bmesh.ops.delete(bm, geom=[x for x in bm.faces if f(M @ x.calc_center_median()) <= 0], context='FACES')
++        bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
++        if crumbs:                                               # what the cut left of a strand, too small to be hair
++            seen = set()
++            for x in bm.faces[:]:
++                if x in seen:
++                    continue
++                isle, todo = [], [x]; seen.add(x)
++                while todo:
++                    y = todo.pop(); isle.append(y)
++                    for e in y.edges:
++                        for z_ in e.link_faces:
++                            if z_ not in seen:
++                                seen.add(z_); todo.append(z_)
++                if sum(y.calc_area() for y in isle) < crumbs:
++                    bmesh.ops.delete(bm, geom=isle, context='FACES')
++            bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
++        uv = bm.loops.layers.uv.active
++        for x in bm.faces:
++            for l in x.loops:
++                l[uv].uv.x = (col + clamp(l[uv].uv.x)) / 3
++        mix = [frm[v] for v in bm.verts]
++        bm.to_mesh(c.data); bm.free(); c.data.update()
++        i0 = np.array([m[0] for m in mix]); i1 = np.array([m[1] for m in mix]); t = np.array([m[2] for m in mix])[:, None]
++        return c, {k: keyed[k][i0] * (1 - t) + keyed[k][i1] * t for k in keys}
++    # one style for all of it (two joined never met cleanly): its hair on top above the shorn sides, and from behind
++    # the ears all it has, as wide as the head there, as the neck below; at the neck it starts further back, where
++    # no strand is cut in two
++    def f_hair(p):
++        wide = 0.074 + 0.016 * clamp((p[2] - (zc - 0.10)) / 0.04)
++        front = yb - 0.004 + 0.035 * clamp(((zc - 0.06) - p[2]) / 0.04)
++        back_ = min(p[1] - front, wide - abs(p[0]), p[2] - (zlow + 5.0 * p[0] * p[0]))
++        return max(back_, min(p[2] - zline(p[1]), (yb + 0.02) - p[1]))
++    a, ka = part(back, f_hair, 1, crumbs=0.0025)
++    # the stubble: the scalp itself where the short style had hair and the side is shorn, a hair's breadth over the skin
++    to = top[0]; to.data.calc_loop_triangles()
++    hair = BVHTree.FromPolygons([Vector(q) for q in top[1][None]], [tuple(t.vertices) for t in to.data.loop_triangles])
++    def f_cap(p):
++        # over the ear, behind the temple's hairline, under the top
++        return min((yb + 0.006) - p[1], p[1] - (yf + 0.062), (zline(p[1]) + 0.006) - p[2], p[2] - (zc + 0.004), abs(p[0]) - 0.03)
++    set_coords(body, bodyw)
++    cap = cut_cloth(body, f_cap)
++    idx, wts = follow(cap, body, bodyw)
++    kc = {k: keep_off((bodykeyed[k][idx] * wts[:, :, None]).sum(axis=1), body, bodykeyed[k], 0.0015, cap) for k in keys}
++    set_coords(cap, kc[None])
++    uvl = cap.data.uv_layers.active.data
++    M = cap.matrix_world
++    for l in cap.data.loops:
++        q = M @ cap.data.vertices[l.vertex_index].co
++        # the patch once over the stubble's picture, which fades out at its rims
++        uvl[l.index].uv = ((2 + 0.02 + 0.96 * clamp((q[1] - (yf + 0.062)) / (yb + 0.006 - (yf + 0.062)))) / 3, 0.02 + 0.96 * clamp((q[2] - (zc + 0.004)) / 0.078))
++    n = [len(o.data.vertices) for o in (a, cap)]
++    for o in (cap,):                                          # one after the other: the vertices keep this order
++        bpy.ops.object.select_all(action='DESELECT')
++        a.select_set(True); o.select_set(True); bpy.context.view_layer.objects.active = a
++        bpy.ops.object.join()
++    a.name = 'hair_' + name
++    assert len(a.data.vertices) == sum(n)
++    print(f'  {name}: hair {n[0]} + stubble {n[1]} vertices')
++    return a, {k: np.concatenate([ka[k], kc[k]]) for k in keys}
++
++
++def side_by_side(srcs, dst, size):
++    """the pictures in a row, and after them a square of stubble (dots of hair, skin between)"""
++    px = []
++    for s in srcs:
++        im = bpy.data.images.load(s); im.scale(size, size)
++        p = np.empty(size * size * 4, np.float32); im.pixels.foreach_get(p); px.append(p.reshape(size, size, 4))
++        bpy.data.images.remove(im)
++    rng = np.random.default_rng(7)
++    dots = np.repeat(np.repeat(rng.random((size // 2, size // 2)), 2, axis=0), 2, axis=1)
++    st = np.zeros((size, size, 4), np.float32)
++    st[..., :3] = (0.62 + 0.2 * rng.random((size, size)))[..., None]
++    g = (np.arange(size) + 0.5) / size
++    rim = lambda t: np.clip(t / 0.28, 0, 1) ** 1.5           # at the front (u 0) and over the ear (v 0); the top hair and the long hair cover the other rims
++    # all of it under the solid pass's threshold: a shadow of hair on the skin, running out at the rims
++    st[..., 3] = (0.34 + 0.20 * dots) * rim(g)[None, :] * rim(g)[:, None]
++    px.append(st)
++    im = bpy.data.images.new('pair', size * len(px), size, alpha=True)
++    im.pixels.foreach_set(np.concatenate(px, axis=1).ravel())
++    im.filepath_raw = dst; im.file_format = 'PNG'; im.save(); bpy.data.images.remove(im)
++
++
+ # ---------------------------------------------------------------- textures (once)
+ def save_jpg(src, dst, size, gray=False, alpha_png=False):
+     im = bpy.data.images.load(src)
+@@ -545,6 +676,8 @@
+         save_jpg(os.path.join(d, png[0]), os.path.join(OUT, 'hair', b + '.png'), 256, gray=True, alpha_png=True)
+     d = os.path.join(ASSETS, 'eyelashes', 'eyelashes01')
+     save_jpg(os.path.join(d, 'eyelashes01.png'), os.path.join(OUT, 'hair', 'eyelashes01.png'), 256, alpha_png=True)
++    for name, pair in HAIR_MADE.items():      # the two styles' pictures side by side: the made style's one texture
++        side_by_side([os.path.join(OUT, 'hair', h + '.png') for h in pair], os.path.join(OUT, 'hair', name + '.png'), TEX)
+     cloth_texture(os.path.join(OUT, 'tex', 'linen.jpg'), seed=3)
+     cloth_texture(os.path.join(OUT, 'tex', 'leather.jpg'), seed=5, leather=True)
+     return skins, eyes
+@@ -608,6 +741,8 @@
+         c = frozen_copy(o, n.replace(':', '_'))
+         objs[n] = (c, {k: shapes[k]['prox'][n] for k in [None] + KEYS})
+     bodyw = objs['body'][1][None]
++    for name, (top, back) in HAIR_MADE.items():
++        objs['hair:' + name] = mullet(name, objs['hair:' + top], objs['hair:' + back], objs['body'][0], objs['body'][1], [None] + KEYS)
+ 
+     # the export skeleton; shape keys on everything; rigged to it; exported one file each
+     rig = ual_rig(J)
+@@ -672,7 +807,7 @@
+ print('skins', skins); print('eyes', eyes)
+ json.dump({'about': 'What people may look like (client/src/kit.js; the house checks players\' looks against it, server/src/look.rs).',
+            'v': 3, 'bases': ['m', 'f'], 'ages': AGES, 'tones': TONES, 'eyes': eyes, 'eyesMore': EYES_MORE,
+-           'hair': {'m': HAIR, 'f': HAIR}, 'brows': BROWS, 'hairColors': HAIR_COLOURS, 'zones': ZONES,
++           'hair': {'m': HAIR + list(HAIR_MADE), 'f': HAIR + list(HAIR_MADE)}, 'hairMade': list(HAIR_MADE), 'brows': BROWS, 'hairColors': HAIR_COLOURS, 'zones': ZONES,
+            # the sliders a player has (-1..1, the origins 0..1; 'range' where a slider ends sooner), besides height
+            'shape': {'body': ['weight', 'muscle'], 'face': list(FACE_KEYS), 'origin': ['african', 'asian'],
+                      'range': {'weight': [-0.8, 0.8], 'muscle': [-0.8, 1.0]}}},
