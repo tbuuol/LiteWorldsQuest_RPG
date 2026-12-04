@@ -7,7 +7,7 @@ const LOOK_DOWN = 1.3;
 // How fast by where one goes, of what the legs do there (figure.js): straight ahead WALK / RUN; ahead at a slant
 // (45 degrees) DIAG of that, the lower body turned into the way; straight sideways the cross step, SIDE_WALK /
 // SIDE_RUN; backwards BACK_WALK / BACK_RUN, and back at a slant between that and sideways.
-const DIAG = 0.6, SIDE_WALK = 0.75, SIDE_RUN = 1.7, BACK_WALK = 1.0, BACK_RUN = 2.2;
+const DIAG = 0.9, SIDE_WALK = 0.75, SIDE_RUN = 1.7, BACK_WALK = 1.0, BACK_RUN = 2.2;
 function paceFor(fx, fz, run) {
   const a = Math.atan2(Math.abs(fx), Math.abs(fz)) / (Math.PI / 4);   // 0 ahead or back, 1 at a slant, 2 sideways
   const side = run ? SIDE_RUN : SIDE_WALK, back = fz > 0;
