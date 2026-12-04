@@ -28,6 +28,59 @@ pub struct Npc {
     pub home_yaw: u16,
     pub turns: bool,
     pub lines: Vec<String>,
+    /// its day: what it does from which hour on (sorted by hour; never empty)
+    pub day: Vec<Stage>,
+    /// the stage it is in (usize::MAX before the first tick)
+    pub stage: usize,
+    /// where it still has to go, in order
+    pub route: std::collections::VecDeque<[f32; 2]>,
+    pub moving: bool,
+    /// it stands still until this tick (someone speaks to it)
+    pub pause_until: u32,
+    /// what the snapshot says of it: bits 0-2 how it moves (0 stands, 1 walks, 2 runs), bits 4-7 what it does (ACT_*)
+    pub anim: u8,
+}
+
+/// what a villager does where it stays
+pub const ACT_STAND: u8 = 0;
+pub const ACT_GUARD: u8 = 1;
+pub const ACT_SIT: u8 = 2;
+
+/// a part of a villager's day (content: "day": [{"from": hour, "at": [x, z], "via": [[x, z] ...], "face": [x, z],
+/// "do": "stand" | "guard" | "sit", "lift": metres, "round": [[x, z] ...], "speed": m/s}])
+pub struct Stage {
+    pub from: f32,
+    /// where it stays (after going there by `via`)
+    pub at: [f32; 2],
+    pub via: Vec<[f32; 2]>,
+    /// which way it looks there
+    pub yaw: u16,
+    pub act: u8,
+    /// how far above the ground it is there (a seat higher than the clip's)
+    pub lift: f32,
+    /// a round it goes again and again instead of staying anywhere
+    pub round: Vec<[f32; 2]>,
+    pub speed: f32,
+}
+
+#[derive(Deserialize)]
+struct StageFile {
+    #[serde(default)]
+    from: f32,
+    #[serde(default)]
+    at: Option<[f32; 2]>,
+    #[serde(default)]
+    via: Vec<[f32; 2]>,
+    #[serde(default)]
+    face: Option<[f32; 2]>,
+    #[serde(default, rename = "do")]
+    act: String,
+    #[serde(default)]
+    lift: f32,
+    #[serde(default)]
+    round: Vec<[f32; 2]>,
+    #[serde(default)]
+    speed: Option<f32>,
 }
 
 #[derive(Deserialize)]
@@ -44,6 +97,8 @@ struct NpcFile {
     talk_turn: bool,
     #[serde(default)]
     lines: Vec<String>,
+    #[serde(default)]
+    day: Vec<StageFile>,
 }
 
 #[derive(Deserialize)]
@@ -163,7 +218,48 @@ impl Places {
                     None => 0,
                 };
                 let id = NPC_ID0 + out.npcs.len() as u32;
-                out.npcs.push(Npc { id, name: n.name, figure: n.id, pos, yaw, home_yaw: yaw, turns: n.talk_turn, lines: n.lines });
+                // its day; one that has none stays where it is all day
+                let mut day: Vec<Stage> = n
+                    .day
+                    .into_iter()
+                    .map(|d| {
+                        let at = d.at.map(|[ax, az]| [ax + ox, az + oz]).unwrap_or([x, z]);
+                        Stage {
+                            from: d.from.rem_euclid(24.0),
+                            at,
+                            via: d.via.iter().map(|[ax, az]| [ax + ox, az + oz]).collect(),
+                            yaw: d.face.map(|[lx, lz]| yaw_toward([at[0], 0.0, at[1]], lx + ox, lz + oz)).unwrap_or(yaw),
+                            act: match d.act.as_str() {
+                                "guard" => ACT_GUARD,
+                                "sit" => ACT_SIT,
+                                _ => ACT_STAND,
+                            },
+                            lift: d.lift,
+                            round: d.round.iter().map(|[ax, az]| [ax + ox, az + oz]).collect(),
+                            speed: d.speed.unwrap_or(1.4).clamp(0.3, 6.0),
+                        }
+                    })
+                    .collect();
+                if day.is_empty() {
+                    day.push(Stage { from: 0.0, at: [x, z], via: Vec::new(), yaw, act: ACT_STAND, lift: 0.0, round: Vec::new(), speed: 1.4 });
+                }
+                day.sort_by(|a, b| a.from.total_cmp(&b.from));
+                out.npcs.push(Npc {
+                    id,
+                    name: n.name,
+                    figure: n.id,
+                    pos,
+                    yaw,
+                    home_yaw: yaw,
+                    turns: n.talk_turn,
+                    lines: n.lines,
+                    day,
+                    stage: usize::MAX,
+                    route: Default::default(),
+                    moving: false,
+                    pause_until: 0,
+                    anim: 0,
+                });
             }
         }
         eprintln!("places: {} solids, {} doors, {} villagers", out.solids.len(), out.doors.len(), out.npcs.len());
@@ -190,6 +286,16 @@ impl Places {
         }
         d.open = !d.open;
         Some(d.open)
+    }
+
+    /// a villager at (x, z) finds its way shut: the shut doors within its reach open; their ids
+    pub fn open_doors_near(&mut self, x: f32, z: f32) -> Vec<String> {
+        let mut ids = Vec::new();
+        for d in self.doors.iter_mut().filter(|d| !d.open && (d.at[0] - x).hypot(d.at[1] - z) <= DOOR_REACH) {
+            d.open = true;
+            ids.push(d.id.clone());
+        }
+        ids
     }
 
     /// set the doors and switches as they were kept ({id: open/on}; doors not named stay shut, switches on)

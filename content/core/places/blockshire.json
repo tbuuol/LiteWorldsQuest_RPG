@@ -767,8 +767,8 @@
    "id": "bram",
    "name": "Elder Bram",
    "pos": [
-    -5.9,
-    -16.2
+    -4.5,
+    -16.57
    ],
    "lookAt": [
     -4.5,
@@ -801,7 +801,22 @@
     "hair": "short02",
     "beard": "short"
    },
-   "role": "elder"
+   "role": "elder",
+   "day": [
+    {
+     "from": 0,
+     "at": [
+      -4.5,
+      -16.57
+     ],
+     "face": [
+      -4.5,
+      -9.5
+     ],
+     "do": "sit",
+     "lift": 0.23
+    }
+   ]
   },
   {
    "id": "mara",
@@ -885,25 +900,6 @@
     5,
     -5
    ],
-   "walk": [
-    [
-     5,
-     -5
-    ],
-    [
-     5.5,
-     2.5
-    ],
-    [
-     -5,
-     5
-    ],
-    [
-     -5.2,
-     -4.5
-    ]
-   ],
-   "speed": 1.6,
    "look": {
     "person": "e",
     "skin": "#f0c8a0",
@@ -925,7 +921,31 @@
     "height": 0.5,
     "skin": "young_caucasian_male",
     "hair": "short04"
-   }
+   },
+   "day": [
+    {
+     "from": 0,
+     "round": [
+      [
+       5,
+       -5
+      ],
+      [
+       5.5,
+       2.5
+      ],
+      [
+       -5,
+       5
+      ],
+      [
+       -5.2,
+       -4.5
+      ]
+     ],
+     "speed": 3.0
+    }
+   ]
   },
   {
    "id": "odo",
@@ -1076,7 +1096,13 @@
     "height": 0.65,
     "skin": "young_caucasian_female",
     "hair": "braid01"
-   }
+   },
+   "day": [
+    {
+     "from": 0,
+     "do": "guard"
+    }
+   ]
   },
   {
    "id": "g2",
@@ -1107,7 +1133,13 @@
     "height": 0.6,
     "skin": "young_caucasian_male",
     "hair": "short02"
-   }
+   },
+   "day": [
+    {
+     "from": 0,
+     "do": "guard"
+    }
+   ]
   }
  ],
  "priest": {

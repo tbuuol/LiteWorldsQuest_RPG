@@ -295,10 +295,10 @@ function rebind(mesh, bones, inv) {
 function clips(base, hips) {
   const key = hips.toArray().map(x => x.toFixed(3)).join(',');
   if (!clipsFor.has(key)) {
-    clipsFor.set(key, Promise.all([gltf(`${K(base)}/anim.glb`), gltf(`${K(base)}/strafe.glb`), gltf(`${K(base)}/stand.glb`)]).then(([anim, side, stand]) => {
+    clipsFor.set(key, Promise.all([gltf(`${K(base)}/anim.glb`), gltf(`${K(base)}/strafe.glb`), gltf(`${K(base)}/stand.glb`), gltf(`${K(base)}/sit.glb`)]).then(([anim, side, stand, sit]) => {
       const ual = anim.scene.getObjectByName('pelvis')?.position || hips;
       const k = hips.length() / Math.max(1e-6, ual.length());
-      return [...anim.animations, ...side.animations, ...stand.animations].map(c => new THREE.AnimationClip(c.name, c.duration, c.tracks
+      return [...anim.animations, ...side.animations, ...stand.animations, ...sit.animations].map(closed).map(c => new THREE.AnimationClip(c.name, c.duration, c.tracks
         .filter(t => !t.name.endsWith('.scale') && (!t.name.endsWith('.position') || t.name.startsWith('pelvis.')))
         .map(t => {
           if (!t.name.endsWith('.position')) return t;
@@ -313,6 +313,33 @@ function clips(base, hips) {
     }));
   }
   return clipsFor.get(key);
+}
+
+/**
+ * A clip that loops without a jolt: one whose last key is not its first again (the library's jog ends a frame short:
+ * the hips would jump 2 cm at every turn of the loop, and the own eyes with them) gets one more key, a frame later,
+ * that is the first again.
+ */
+function closed(clip) {
+  let open = false, step = Infinity;
+  for (const t of clip.tracks) {
+    const n = t.getValueSize(), v = t.values, last = v.length - n;
+    let d = 0;
+    for (let i = 0; i < n; i++) d = Math.max(d, Math.abs(v[i] - v[last + i]));
+    if (n === 4) { let e = 0; for (let i = 0; i < n; i++) e = Math.max(e, Math.abs(v[i] + v[last + i])); d = Math.min(d, e); }   // q and -q are one turn
+    if (d > 0.008) open = true;
+    for (let i = 1; i < t.times.length; i++) step = Math.min(step, t.times[i] - t.times[i - 1]);
+  }
+  if (!open || !isFinite(step)) return clip;
+  const end = clip.duration + step;
+  const tracks = clip.tracks.map(t => {
+    const n = t.getValueSize();
+    const times = new Float32Array(t.times.length + 1), values = new Float32Array(t.values.length + n);
+    times.set(t.times); times[t.times.length] = end;
+    values.set(t.values); values.set(t.values.subarray(0, n), t.values.length);
+    return new t.constructor(t.name, times, values);
+  });
+  return new THREE.AnimationClip(clip.name, end, tracks);
 }
 
 /** a person ready for figure.js's createBody: { scene, animations } */

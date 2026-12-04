@@ -28,6 +28,11 @@ const RATE: u32 = 60;
 const SAVE_EVERY: Duration = Duration::from_secs(30);
 /// how close a player must stand to talk to a villager (metres)
 const TALK: f32 = 4.0;
+/// how long a villager stays with someone who spoke to it (seconds)
+const TALK_STAYS: u32 = 6;
+/// the world's clock, as the client's (client/src/clock.js): a game day is six real hours, day 0 began 2026-11-14 UTC
+const DAY_S: f64 = 6.0 * 3600.0;
+const EPOCH: f64 = 1_794_614_400.0;
 
 pub struct Ident {
     pub key: String,
@@ -92,8 +97,10 @@ pub struct World {
     players: HashMap<u64, Player>, // by connection
     next_id: u32,
     tick: u32,
-    /// villagers that turned this tick
+    /// villagers that turned or moved this tick
     npc_changed: HashSet<u32>,
+    /// (dev) the clock set forward by this many game hours
+    clock_shift: f64,
 }
 
 fn cell_of(x: f32, z: f32) -> (i32, i32) {
@@ -106,7 +113,7 @@ impl World {
         if let Some(m) = store.load_doors() {
             places.set_door_states(&m);
         }
-        World { dev: false, ground, places, store, looks, spawn, players: HashMap::new(), next_id: 1, tick: 0, npc_changed: HashSet::new() }
+        World { dev: false, ground, places, store, looks, spawn, players: HashMap::new(), next_id: 1, tick: 0, npc_changed: HashSet::new(), clock_shift: 0.0 }
     }
 
     pub async fn run(mut self, mut rx: mpsc::UnboundedReceiver<Event>) {
@@ -156,6 +163,13 @@ impl World {
                             let _ = p.out.send(Out::Bin(proto::fix(0, p.pos[0], p.pos[1], p.pos[2])));
                         }
                     }
+                    return;
+                }
+                if self.dev && v["t"] == "hour" {
+                    // (dev) make it this hour of the day now
+                    let want = v["h"].as_f64().unwrap_or(12.0);
+                    self.clock_shift = 0.0;
+                    self.clock_shift = (want - self.hour() as f64).rem_euclid(24.0);
                     return;
                 }
                 if v["t"] == "look" {
@@ -335,16 +349,102 @@ impl World {
         let k = p.talked.entry(id).or_insert(0);
         let line = n.lines[*k % n.lines.len()].clone();
         *k += 1;
-        if n.turns {
+        // it stays with whoever speaks to it; it turns to them if it does that, or was on its way (not from a seat)
+        n.pause_until = self.tick.wrapping_add(HZ * TALK_STAYS);
+        if (n.turns || n.moving) && n.anim >> 4 != places::ACT_SIT {
             n.yaw = places::yaw_toward(n.pos, p.pos[0], p.pos[2]);
             self.npc_changed.insert(id);
         }
         p.send_text(json!({"t": "say", "from": n.name, "npc": id, "text": line}));
     }
 
+    /// the hour of the game day (0..24), the same as every client's sky shows
+    fn hour(&self) -> f32 {
+        let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+        let days = (unix - EPOCH) / DAY_S + self.clock_shift / 24.0;
+        ((days - days.floor()) * 24.0) as f32
+    }
+
+    /// The villagers' day: each is in the stage its day gives for this hour; when the stage changes it goes there
+    /// (doors open for it), then does what the stage says; one that has a round goes it again and again.
+    fn villagers(&mut self) {
+        let hour = self.hour();
+        let dt = 1.0 / HZ as f32;
+        let mut npcs = std::mem::take(&mut self.places.npcs);
+        let mut opened: Vec<String> = Vec::new();
+        for n in npcs.iter_mut() {
+            let now = n.day.iter().rposition(|s| s.from <= hour).unwrap_or(n.day.len() - 1);
+            if now != n.stage {
+                let first = n.stage == usize::MAX;
+                n.stage = now;
+                let s = &n.day[now];
+                n.route.clear();
+                if s.round.is_empty() {
+                    n.route.extend(s.via.iter().copied());
+                    n.route.push_back(s.at);
+                } else {
+                    n.route.extend(s.round.iter().copied());
+                }
+                n.moving = true;
+                if first && s.round.is_empty() {
+                    // the house starts: everyone is where the hour has them
+                    n.pos = [s.at[0], self.ground.height(s.at[0], s.at[1]), s.at[1]];
+                    n.route.clear();
+                }
+            }
+            let s = &n.day[n.stage];
+            let before = (n.pos, n.yaw, n.anim);
+            if self.tick < n.pause_until && n.moving {
+                n.anim = 0; // stays with whoever spoke to it
+            } else if n.moving {
+                match n.route.front().copied() {
+                    None if !s.round.is_empty() => n.route.extend(s.round.iter().copied()),
+                    None => {
+                        // there: it does what this part of its day says
+                        n.moving = false;
+                        n.yaw = s.yaw;
+                        n.home_yaw = s.yaw;
+                        n.anim = s.act << 4;
+                        n.pos[1] = self.ground.height(n.pos[0], n.pos[2]) + s.lift;
+                    }
+                    Some([tx, tz]) => {
+                        let (dx, dz) = (tx - n.pos[0], tz - n.pos[2]);
+                        let (d, reach) = (dx.hypot(dz), s.speed * dt);
+                        let (x, z) = if d <= reach { (tx, tz) } else { (n.pos[0] + dx / d * reach, n.pos[2] + dz / d * reach) };
+                        if d <= reach {
+                            n.route.pop_front();
+                        }
+                        if !self.places.path_free(n.pos[0], n.pos[2], x, z) {
+                            opened.extend(self.places.open_doors_near(n.pos[0], n.pos[2]));
+                        }
+                        if d > 0.001 {
+                            n.yaw = places::yaw_toward(n.pos, tx, tz);
+                        }
+                        n.pos = [x, self.ground.height(x, z), z];
+                        n.anim = if s.speed >= 2.5 { 2 } else { 1 };
+                    }
+                }
+            }
+            if before != (n.pos, n.yaw, n.anim) {
+                self.npc_changed.insert(n.id);
+            }
+        }
+        self.places.npcs = npcs;
+        if !opened.is_empty() {
+            self.store.save_doors(&self.places.kept_states());
+            for id in opened {
+                let msg = json!({"t": "door", "id": id, "open": true});
+                for q in self.players.values() {
+                    q.send_text(msg.clone());
+                }
+            }
+        }
+    }
+
     /// One tick: who sees whom, and what changed.
     fn step(&mut self) {
         self.tick = self.tick.wrapping_add(1);
+        self.villagers();
         let full = self.tick % HZ == 0; // once a second everything visible, also what did not move
         let mut grid: HashMap<(i32, i32), Vec<u64>> = HashMap::new();
         for p in self.players.values() {
@@ -391,7 +491,7 @@ impl World {
                     texts.push(json!({"t": "spawn", "id": n.id, "kind": "npc", "name": n.name, "figure": n.figure}));
                 }
                 if new || full || self.npc_changed.contains(&n.id) {
-                    snap.push(SnapEntry { id: n.id, x: n.pos[0], y: n.pos[1], z: n.pos[2], yaw: n.yaw, pitch: 0, anim: 0 });
+                    snap.push(SnapEntry { id: n.id, x: n.pos[0], y: n.pos[1], z: n.pos[2], yaw: n.yaw, pitch: 0, anim: n.anim });
                 }
             }
             for gone in p.known.difference(&seen) {
@@ -414,7 +514,8 @@ impl World {
         self.npc_changed.clear();
         // a villager that turned to someone looks back where it looked after a while
         if self.tick % (HZ * 12) == 0 {
-            for n in self.places.npcs.iter_mut().filter(|n| n.yaw != n.home_yaw) {
+            let tick = self.tick;
+            for n in self.places.npcs.iter_mut().filter(|n| !n.moving && n.yaw != n.home_yaw && tick >= n.pause_until) {
                 n.yaw = n.home_yaw;
                 self.npc_changed.insert(n.id);
             }

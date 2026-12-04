@@ -72,7 +72,7 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
   return {
     obj, body, mixer, bones,
     /**
-     * pos: where it stands; look: its owner's yaw (as sent); state: {mode: 0 stand / 1 walk / 2 run, air, talk};
+     * pos: where it stands; look: its owner's yaw (as sent); state: {mode: 0 stand / 1 walk / 2 run, air, talk, act};
      * speed and direction are measured from the positions it is given.
      * faceLook (players): the chest faces where it looks, always; going sideways it does the cross step (slow or
      * fast) to that side (tools/bake/strafe.py); at a slant it walks ahead with the lower body turned into the way;
@@ -85,7 +85,11 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
       obj.position.copy(pos);
       const speed = Math.hypot(v.x, v.z);
       const face = look + yawBase;
-      let want = face, clip = state.talk ? 'talk' : acts.stand ? 'stand' : 'idle', scale = 1, lower = 0;   // 'idle' is the fighter's: for a fight
+      // what it does while it stays where it is (state.act, a villager's, from the house): 1 on guard (the fighter's
+      // 'idle': ready for a fight), 2 sitting; else it just stands
+      let want = face, scale = 1, lower = 0;
+      let clip = state.act === 2 && acts.sit ? (state.talk && acts.sit_talk ? 'sit_talk' : 'sit')
+        : state.talk ? 'talk' : state.act === 1 || !acts.stand ? 'idle' : 'stand';
       if (state.air) {
         clip = 'jump';
       } else if (speed > 0.35 && state.mode !== 0) {

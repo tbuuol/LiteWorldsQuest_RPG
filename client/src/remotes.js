@@ -95,7 +95,7 @@ export function createRemotes(scene, camera, hudEl, contentBase) {
         if (r.body) {
           const near = camera.position.distanceTo(p) < FIGURE_NEAR;
           r.obj.visible = near;
-          if (near) r.body.update(p, yaw, { mode: b.anim & 7, air: (b.anim & 8) !== 0, talk: now < r.talkUntil }, dt);
+          if (near) r.body.update(p, yaw, { mode: b.anim & 7, air: (b.anim & 8) !== 0, talk: now < r.talkUntil, act: r.npc ? b.anim >> 4 : 0 }, dt);
           else r.obj.position.copy(p);
         } else {
           r.obj.position.copy(p);
