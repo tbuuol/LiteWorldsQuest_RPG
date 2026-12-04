@@ -83,6 +83,18 @@ BUILD_KEYS = {
 }
 TARGET_KEYS = {**FACE_KEYS, **BUILD_KEYS}
 KEYS = list(MACRO_KEYS) + list(TARGET_KEYS)
+# what is worn: pieces from MakeHuman's asset packs (CC0 each, checked piece by piece; downloaded to PACKS, not in the
+# repository): name -> (pack, the piece's folder, a word of its object's name, the colour it has undyed).
+# A piece's number in this list is its bit in the skin's _HIDE attribute (the skin under it is not drawn).
+PACKS = os.environ.get('MHPACKS', '/root/dl/mhpacks')
+WEAR_ALL = {
+    'tunic': ('suits02', 'rehmanpolanski_viking_tunic', 'viking_tunic', '#6f747a'),
+    'pants': ('suits02', 'rehmanpolanski_viking_pants', 'viking_pants', '#7a5a3c'),
+    'boots': ('suits02', 'rehmanpolanski_viking_boots', 'viking_boots', '#6a4a30'),
+}
+WEAR = {k: v for k, v in WEAR_ALL.items() if k in os.environ.get('KIT_WEAR', ','.join(WEAR_ALL)).split(',')}
+WEAR_COLOURS = ['#e8e2d0', '#b8a888', '#6f747a', '#3a3a40', '#7a5a3c', '#6a4a30', '#4a3020', '#8a2a22', '#b8642a', '#c8a83a',
+                '#5a7a3a', '#2f5a4a', '#3a5a8a', '#2a3460', '#5a3a6a', '#8a4a6a']
 # beards: caps cut from the face's own skin (MakeHuman has none); name -> (the picture, how far over the skin)
 BEARDS = {'stubble': ('beard_stubble', 0.0008), 'short': ('beard_full', 0.0025), 'moustache': ('beard_full', 0.0025),
           'goatee': ('beard_full', 0.0025)}
@@ -166,6 +178,9 @@ def make_human(base, key):
             [('eyebrows', b, 'Eyebrows') for b in BROWS] + [('hair', h, 'Hair') for h in HAIR]:
         p = AssetService.find_asset_absolute_path(name + '.mhclo', asset_subdir=sub)
         HumanService.add_mhclo_asset(p, human, asset_type=kind, material_type='GAMEENGINE', subdiv_levels=0)
+    for name, (pack, folder, _word, _c) in WEAR.items():
+        d = os.path.join(PACKS, pack, 'x', 'clothes', folder)
+        HumanService.add_mhclo_asset(os.path.join(d, folder + '.mhclo'), human, asset_type='Clothes', material_type='GAMEENGINE', subdiv_levels=0)
     return human, rig
 
 
@@ -250,6 +265,9 @@ def proxies(human, rig):
             out['eyes'] = o
         if 'eyelashes' in n:
             out['lashes'] = o
+        for name, (_p, _f, word, _c) in WEAR.items():
+            if word in n:
+                out['wear:' + name] = o
     return out
 
 
@@ -473,6 +491,71 @@ def keep_off(pts, body, body_world, d, o):
     return world_coords(o)
 
 
+def islands(o):
+    """the connected pieces of a mesh, each a list of vertex numbers"""
+    n = len(o.data.vertices); par = list(range(n))
+    def find(i):
+        while par[i] != i:
+            par[i] = par[par[i]]; i = par[i]
+        return i
+    for e in o.data.edges:
+        a_, b_ = find(e.vertices[0]), find(e.vertices[1])
+        if a_ != b_:
+            par[a_] = b_
+    out = {}
+    for i in range(n):
+        out.setdefault(find(i), []).append(i)
+    return list(out.values())
+
+
+def hide_under(objs):
+    """which skin lies under which piece: on the body and its underwear an attribute _HIDE, a bit per piece (its
+    number in WEAR_ALL). A vertex is under a piece if the piece is close over it (within 4 cm, on its outer side)
+    and the piece's rim is not near (1.5 cm): skin at a collar, a cuff or a hem stays"""
+    from mathutils.bvhtree import BVHTree
+    for target in ('body', 'underwear'):
+        o, keyed = objs[target]
+        pts = keyed[None]
+        mask = np.zeros(len(pts), np.int32)
+        for name, (c, ckeyed) in objs.items():
+            if not name.startswith('wear:'):
+                continue
+            bit = 1 << list(WEAR_ALL).index(name[5:])
+            cp = [Vector(p) for p in ckeyed[None]]
+            polys = [tuple(p.vertices) for p in c.data.polygons]
+            bvh = BVHTree.FromPolygons(cp, polys)
+            bm = bmesh.new(); bm.from_mesh(c.data)
+            rim = KDTree(max(1, 2 * sum(1 for e in bm.edges if e.is_boundary)))
+            i = 0
+            for e in bm.edges:
+                if e.is_boundary:
+                    a_, b_ = cp[e.verts[0].index], cp[e.verts[1].index]
+                    rim.insert(a_, i); rim.insert((a_ + b_) / 2, i + 1); i += 2
+            bm.free(); rim.balance()
+            n = 0
+            for vi, p in enumerate(pts):
+                loc, nor, _i, dist = bvh.find_nearest(Vector(p), 0.04)
+                if loc is None or (Vector(p) - loc).dot(nor) > 0.002:
+                    continue
+                if i and rim.find(loc)[2] < 0.015:
+                    continue
+                mask[vi] |= bit; n += 1
+            if target == 'underwear':
+                # underwear goes whole or not at all: a piece of it (the briefs, the top) that is mostly under the
+                # cloth is hidden entirely, so no band of it looks out over a waist or through a seam
+                for comp in islands(o):
+                    under = sum(1 for vi in comp if mask[vi] & bit)
+                    for vi in comp:
+                        if under > 0.4 * len(comp):
+                            mask[vi] |= bit
+                        else:
+                            mask[vi] &= ~bit
+                n = int(((mask & bit) != 0).sum())
+            print(f'  under {name[5:]}: {n} of {len(pts)} vertices of the {target}')
+        at = o.data.attributes.get('_HIDE') or o.data.attributes.new('_HIDE', 'INT', 'POINT')
+        at.data.foreach_set('value', mask)
+
+
 def beards(body, bodykeyed, keys):
     """beards as caps of the face's own skin, each cut along a shape (as the underwear), following the face through
     every key, a little over the skin. A cap's v runs from 0 at its rim to 1 inside (the picture fades out at v 0),
@@ -546,7 +629,11 @@ def save_jpg(src, dst, size, gray=False, alpha_png=False):
     if gray:
         px = np.empty(im.size[0] * im.size[1] * 4, np.float32); im.pixels.foreach_get(px); px = px.reshape(-1, 4)
         lum = px[:, :3] @ np.array([0.2126, 0.7152, 0.0722], np.float32)
-        ref = np.percentile(lum[px[:, 3] > 0.5], 70) if (px[:, 3] > 0.5).any() else 0.5
+        used = px[:, 3] > 0.5
+        q = np.round(lum * 255).astype(np.int32); cnt = np.bincount(q, minlength=256)
+        if cnt.max() > 0.12 * len(q):        # a flat ground around the pieces (the unused sheet) says nothing of the cloth
+            used &= np.abs(q - cnt.argmax()) > 2
+        ref = np.percentile(lum[used], 70) if used.any() else 0.5
         v = np.clip(0.82 + 0.4 * (np.clip(lum / max(ref, 1e-4), 0, 1.6) - 1.0), 0.45, 1.15) / 1.15
         px[:, 0] = px[:, 1] = px[:, 2] = v
         im.pixels.foreach_set(px.ravel())
@@ -633,6 +720,10 @@ def textures():
         save_jpg(os.path.join(d, png[0]), os.path.join(OUT, 'hair', b + '.png'), 256, gray=True, alpha_png=True)
     d = os.path.join(ASSETS, 'eyelashes', 'eyelashes01')
     save_jpg(os.path.join(d, 'eyelashes01.png'), os.path.join(OUT, 'hair', 'eyelashes01.png'), 256, alpha_png=True)
+    for name, (pack, folder, _word, _c) in WEAR.items():     # a piece's picture in grey: the game dyes it
+        d = os.path.join(PACKS, pack, 'x', 'clothes', folder)
+        tex = [l.split(None, 1)[1].strip() for m in os.listdir(d) if m.endswith('.mhmat') for l in open(os.path.join(d, m)) if l.startswith('diffuseTexture')]
+        save_jpg(os.path.join(d, os.path.basename(tex[0])), os.path.join(OUT, 'tex', 'wear_' + name + '.jpg'), 1024, gray=True)
     beard_texture(os.path.join(OUT, 'hair', 'beard_stubble.png'), 0.50)
     beard_texture(os.path.join(OUT, 'hair', 'beard_full.png'), 1.0)
     cloth_texture(os.path.join(OUT, 'tex', 'linen.jpg'), seed=3)
@@ -701,6 +792,7 @@ def bake_base(b):
 
     # the export skeleton; shape keys on everything; rigged to it; exported one file each
     rig = ual_rig(J)
+    hide_under(objs)
     if b == 'm':
         objs.update(beards(objs['body'][0], objs['body'][1], [None] + KEYS))
     for name, (o, keyed) in objs.items():
@@ -742,7 +834,7 @@ def bake_base(b):
     sizes = {}
     sizes['body'] = export(os.path.join(OUT, f'{b}_body.glb'), [objs['body'][0], objs['eyes'][0], objs['lashes'][0], objs['underwear'][0]])
     for n in objs:
-        if n.startswith(('hair:', 'brows:', 'beard:')):
+        if n.startswith(('hair:', 'brows:', 'beard:', 'wear:')):
             sizes[n] = export(os.path.join(OUT, f'{b}_{n.replace(":", "_")}.glb'), [objs[n][0]])
     print('  sizes kB', sizes)
 
@@ -782,6 +874,7 @@ json.dump({'about': 'What people may look like (client/src/kit.js; the house che
                                'breast': [-1, 0.6], 'belly': [-0.3, 1], 'legs_long': [-0.4, 0.4], 'arms_long': [-0.5, 0.5],
                                'torso_long': [-0.6, 0.6], 'neck_long': [-0.7, 0.7], 'forehead': [-0.6, 0.6], 'shoulders': [-0.7, 0.7]},
                      'only': {'breast': 'f'}},
+           'wear': list(WEAR_ALL), 'wearColors': WEAR_COLOURS, 'wearDefault': {k: v[3] for k, v in WEAR_ALL.items()},
            'beards': {'m': list(BEARDS), 'f': []}, 'beardTex': {k: v[0] for k, v in BEARDS.items()}},
           open(os.path.join(OUT, 'kit.json'), 'w'), indent=1)
 for f in ('anim.glb', 'strafe.glb', 'stand.glb'):

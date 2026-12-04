@@ -244,6 +244,34 @@
    "breast": "f"
   }
  },
+ "wear": [
+  "tunic",
+  "pants",
+  "boots"
+ ],
+ "wearColors": [
+  "#e8e2d0",
+  "#b8a888",
+  "#6f747a",
+  "#3a3a40",
+  "#7a5a3c",
+  "#6a4a30",
+  "#4a3020",
+  "#8a2a22",
+  "#b8642a",
+  "#c8a83a",
+  "#5a7a3a",
+  "#2f5a4a",
+  "#3a5a8a",
+  "#2a3460",
+  "#5a3a6a",
+  "#8a4a6a"
+ ],
+ "wearDefault": {
+  "tunic": "#6f747a",
+  "pants": "#7a5a3c",
+  "boots": "#6a4a30"
+ },
  "beards": {
   "m": [
    "stubble",

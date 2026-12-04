@@ -92,6 +92,11 @@ export function checkLook(cat, l, { npc = false } = {}) {
   out.hairColor = cat.hairColors.includes(l.hairColor) ? l.hairColor : cat.hairColors[2];
   out.brows = cat.brows.includes(l.brows) ? l.brows : cat.brows[0];
   out.beard = (cat.beards?.[b] || []).includes(l.beard) ? l.beard : null;
+  // what it wears: a piece of the kit in one of the kit's dyes (a piece not named is not worn). A look from before
+  // there were clothes says nothing of them: it is dressed as a new one is
+  out.wear = {};
+  if (!l.wear || typeof l.wear !== 'object') Object.assign(out.wear, cat.wearDefault || {});
+  else for (const k of cat.wear || []) if ((cat.wearColors || []).includes(l.wear[k])) out.wear[k] = l.wear[k];
   // the sliders: each within its range (a villager's as its place says)
   const clamp = (v, lo, hi) => Math.round(Math.max(lo, Math.min(hi, Number(v) || 0)) * 100) / 100;
   out.shape = {};
@@ -118,6 +123,7 @@ export function diceLook(cat, seed, opts = {}) {
     // no two alike: a build and a face of its own, nothing extreme
     shape: Object.fromEntries([...cat.shape.body.map(k => [k, (R.f() - 0.5) * 1.1]), ...cat.shape.face.slice(0, 9).map(k => [k, (R.f() - 0.5) * 1.3])]),
     height: (R.f() - 0.5) * 1.5 });
+  l.wear = { ...(cat.wearDefault || {}) };   // dressed, undyed
   return more(cat, l, R);
 }
 
@@ -152,7 +158,10 @@ export function lookForNpc(cat, n) {
   l.shape = { ...l.shape, weight: two(b.weight), muscle: two(b.muscle), age: (b.age ?? 0.5) < 0.3 ? -1 + (b.age ?? 0.5) / 0.3 * 0.4 : two(b.age) * 0.7 };
   l.height = two(b.height);
   l.hairColor = /^#[0-9a-f]{6}$/i.test(look.hair || '') ? look.hair : l.hairColor;   // a villager's hair is as its place says
-  return more(cat, l, R, { child: (b.age ?? 0.5) < 0.3, beard: b.beard });
+  more(cat, l, R, { child: (b.age ?? 0.5) < 0.3, beard: b.beard });
+  // dressed: every piece of the kit, each in a dye of its own (rolled last of all)
+  l.wear = Object.fromEntries((cat.wear || []).map(k => [k, R.pick(cat.wearColors)]));
+  return l;
 }
 
 // ---------------------------------------------------------------- the shape: keys, joints, vertices
@@ -187,6 +196,28 @@ function keyWeights(shape = {}, age = 'young') {
  * shape, shared by everyone of that shape (wkey null: this one's own, to be thrown away with it). The normals stay
  * the base's (the keys carry none).
  */
+const unhidden = new Map();
+/**
+ * The geometry without the skin that lies under what is worn: the bake marks each vertex of body and underwear with
+ * the pieces over it (attribute _hide, a bit per piece); a triangle all of whose corners are under a worn piece is
+ * left out of the index. The vertices are shared with the full geometry.
+ */
+function withoutHidden(geom, mask, own) {
+  const at = geom.attributes._hide;
+  if (!mask || !at || !geom.index) return geom;
+  const key = geom.uuid + '|' + mask;
+  if (!own && unhidden.has(key)) return unhidden.get(key);
+  const src = geom.index.array, keep = [];
+  const under = i => (at.getX(i) & mask) !== 0;
+  for (let i = 0; i < src.length; i += 3) if (!(under(src[i]) && under(src[i + 1]) && under(src[i + 2]))) keep.push(src[i], src[i + 1], src[i + 2]);
+  const out = new THREE.BufferGeometry();
+  for (const [n, a] of Object.entries(geom.attributes)) out.setAttribute(n, a);
+  out.setIndex(keep);
+  out.boundingSphere = geom.boundingSphere; out.boundingBox = geom.boundingBox;
+  if (own) out.userData.own = true; else unhidden.set(key, out);
+  return out;
+}
+
 function shapeGeometry(mesh, weights, wkey) {
   const g = mesh.geometry, key = g.uuid + '|' + wkey;
   let made = wkey === null ? null : shaped.get(key);
@@ -296,6 +327,9 @@ export async function buildPerson(contentBase, look, { share = true } = {}) {
   const want = [gltf(`${F}/${b}_body.glb`), gltf(`${F}/${b}_brows_${l.brows}.glb`)];
   if (l.hair) want.push(gltf(`${F}/${b}_hair_${l.hair}.glb`));
   if (l.beard) want.push(gltf(`${F}/${b}_beard_${l.beard}.glb`));
+  const worn = (cat.wear || []).filter(k => l.wear?.[k]);
+  for (const k of worn) want.push(gltf(`${F}/${b}_wear_${k}.glb`));
+  const hide = worn.reduce((m, k) => m | (1 << cat.wear.indexOf(k)), 0);
   const [skin, body, ...rest] = await Promise.all([skinTexture(`${F}/skin/${l.age}_${b === 'm' ? 'male' : 'female'}.jpg`, cat.tones[l.tone]), ...want]);
   const root = cloneSkinned(body.scene);
   const { inv, hips } = fitJoints(root, info, weights);
@@ -319,12 +353,14 @@ export async function buildPerson(contentBase, look, { share = true } = {}) {
       o.material = material(`skin|${b}|${l.age}|${l.tone}`, () => new THREE.MeshStandardMaterial({ map: skin, roughness: 0.62 }));
     }
     finish(o);
+    if (hide && !n.includes('eyes') && !n.includes('lashes')) o.geometry = withoutHidden(o.geometry, hide, !share);
   });
 
   // brows and hair: each one's mesh joins this skeleton (its own bones by name), shaped as the body is
   const kinds = [{ color: l.hairColor, tex: `${F}/hair/${l.brows}.png`, dark: true }];
   if (l.hair) kinds.push({ color: l.hairColor, tex: `${F}/hair/${l.hair}.png` });
   if (l.beard) kinds.push({ color: l.hairColor, tex: `${F}/hair/${cat.beardTex[l.beard]}.png`, repeat: 1, dark: true });
+  for (const k of worn) kinds.push({ wear: true, color: l.wear[k], tex: `${F}/tex/wear_${k}.jpg` });
   rest.forEach((g, i) => {
     const kind = kinds[i];
     const part = cloneSkinned(g.scene), meshes = [];
@@ -333,6 +369,11 @@ export async function buildPerson(contentBase, look, { share = true } = {}) {
       m.removeFromParent();
       root.add(m);
       finish(m);
+      if (kind.wear) {   // a piece of clothing: its picture is grey, the dye its colour
+        m.material = material(['wear', kind.tex, kind.color].join('|'), () => new THREE.MeshStandardMaterial({ map: texture(kind.tex),
+          color: new THREE.Color(kind.color), roughness: 0.9, side: THREE.DoubleSide }));
+        continue;
+      }
       const solid = material(['hair', kind.tex, kind.color, kind.dark ? 'd' : ''].join('|'), () => {
         const c = new THREE.Color(kind.color);
         if (kind.dark) c.multiplyScalar(0.75);   // brows a little darker than the hair

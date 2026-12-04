@@ -18,6 +18,7 @@ const SLIDER_NAMES = { height: 'Height', weight: 'Weight', muscle: 'Muscle', nos
   eyes_apart: 'Eyes apart', eyes_high: 'Eye height', eyes_slant: 'Eye slant', nose_tip: 'Nose tip', nostrils: 'Nostrils',
   lip_upper: 'Upper lip', lip_lower: 'Lower lip', mouth_high: 'Mouth height', chin_forward: 'Chin forward', chin_long: 'Chin length',
   cheeks: 'Cheeks' };
+const WEAR_NAMES = { tunic: 'Tunic', pants: 'Trousers', boots: 'Boots' };
 const BEARD_NAMES = { stubble: 'Stubble', short: 'Short beard', moustache: 'Moustache', goatee: 'Goatee' };
 
 const CSS = `
@@ -155,6 +156,7 @@ export async function openCreator({ contentBase, id, look = null, onDone, player
       <div data-g="hairColor" style="margin-top:8px">${swatches(cat.hairColors, rec.hairColor)}</div>
       <h2>Brows</h2><div data-g="brows">${chips(cat.brows.map((x, i) => [x, String(i + 1)]), rec.brows)}</div>
       ${(cat.beards?.[rec.base] || []).length ? `<h2>Beard</h2><div data-g="beard">${chips([...cat.beards[rec.base].map(x => [x, BEARD_NAMES[x] || x]), ['', 'None']], rec.beard || '')}</div>` : ''}
+      ${(cat.wear || []).map(k => `<h2>${WEAR_NAMES[k] || k}</h2><div data-g="wear" data-w="${k}"><div class="chips" style="margin-bottom:6px"><button class="chip${rec.wear?.[k] ? '' : ' on'}" data-k="">None</button></div>${swatches(cat.wearColors, rec.wear?.[k])}</div>`).join('')}
       <h2>Build</h2>${slider('height', rec.height, [-1, 1])}${[...cat.shape.body, ...(cat.shape.build || [])].filter(k => !cat.shape.only?.[k] || cat.shape.only[k] === rec.base).map(k => slider(k, rec.shape[k], rangeOf(k))).join('')}
       <h2>Face</h2>${[...cat.shape.face, ...cat.shape.origin].map(k => slider(k, rec.shape[k], rangeOf(k))).join('')}`;
   }
@@ -178,6 +180,7 @@ export async function openCreator({ contentBase, id, look = null, onDone, player
     else if (g === 'hairColor') rec.hairColor = b.dataset.c;
     else if (g === 'brows') rec.brows = b.dataset.k;
     else if (g === 'beard') rec.beard = b.dataset.k || null;
+    else if (g === 'wear') { const w = b.closest('[data-w]').dataset.w; rec.wear = { ...rec.wear }; if (b.dataset.c) rec.wear[w] = b.dataset.c; else delete rec.wear[w]; }
     else return;
     changed();
   });

@@ -50,6 +50,22 @@ impl Looks {
         out.insert("hairColor".into(), json!(hair_colour));
         out.insert("brows".into(), json!(brows));
         out.insert("beard".into(), json!(l["beard"].as_str().filter(|x| strs(&cat["beards"][base]).contains(x))));
+        // what it wears: the kit's pieces, each in one of the kit's dyes
+        let dyes = strs(&cat["wearColors"]);
+        let mut wear = Map::new();
+        if !l["wear"].is_object() {
+            // a look from before there were clothes says nothing of them: dressed as a new one is
+            if let Some(d) = cat["wearDefault"].as_object() {
+                wear = d.clone();
+            }
+        } else {
+            for k in strs(&cat["wear"]) {
+                if let Some(c) = l["wear"][k].as_str().filter(|c| dyes.contains(c)) {
+                    wear.insert(k.to_string(), json!(c));
+                }
+            }
+        }
+        out.insert("wear".into(), Value::Object(wear));
         // the sliders: -1..1 (the origins 0..1), or the range the catalogue gives; two decimals; zero is left out
         let clamp = |v: &Value, lo: f64, hi: f64| (v.as_f64().unwrap_or(0.0).clamp(lo, hi) * 100.0).round() / 100.0;
         let mut shape = Map::new();
