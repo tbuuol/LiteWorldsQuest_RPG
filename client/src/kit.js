@@ -1,39 +1,154 @@
-// People from a recipe: one of two base bodies (content/core/people/kit, baked by tools/bake/kit.py), shaped by the
-// recipe's sliders (shape keys on body, clothes and hair alike, the skeleton's joints moved to match), dressed in its
-// parts, coloured as it says. Everything is loaded once and shared; a person costs only its recipe.
+// People from the kit (content/core/people/kit, baked by tools/bake/kit.py from MakeHuman, CC0): one of two base bodies
+// in its underwear, shaped by the look's sliders (shape keys on body, underwear and hair alike, the skeleton's joints
+// moved to match), with the look's skin, eyes, hair and brows. The shape is worked into the person's own vertices
+// once, when it is made: after that a person is a plain skinned mesh. Files, textures and materials are loaded once
+// and shared.
 //
-// recipe = { base: 'm'|'f', height: -1..1, shape: { weight, muscle, age (-1 child .. 1 old), african, asian, nose_wide,
-//            ... -1..1 }, skin: 'young_caucasian_male', eyes: 'brown', hair: 'short02' | null, brows: 'eyebrow001',
-//            hairColor, parts: [{ id: 'shirt', color: '#6b4a2a' }, ...] }
+// A look (format 3):
+//   { v: 3, base: 'm'|'f', age: 'young'|'middleage'|'old', tone: 0..5 (albino .. dark), eyes: 'brown', hair: 'short02' | null, hairColor: '#4a3020',
+//     brows: 'eyebrow001',
+//     shape: { weight, muscle, african, asian (0..1), nose_wide, ... -1..1 }, height: -1..1 }
+// The body's age follows the look's age; only villagers have a shape.age of their own (-1 child .. 1 old).
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 
+/** a small seeded random (mulberry32): the same seed gives the same person on every screen */
+function rng(seed) {
+  let a = (typeof seed === 'string' ? [...seed].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 2654435761) >>> 0, 7) : seed >>> 0) || 1;
+  const next = () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return { f: next, pick: list => list[Math.floor(next() * list.length) % list.length], chance: p => next() < p };
+}
+
 const loader = new GLTFLoader();
 const texLoader = new THREE.TextureLoader();
-const files = new Map(), textures = new Map(), clipsFor = new Map();
+const files = new Map(), textures = new Map(), materials = new Map(), shaped = new Map(), clipsFor = new Map();
 
 const once = (key, make) => { if (!files.has(key)) files.set(key, make()); return files.get(key); };
 const gltf = url => once(url, () => loader.loadAsync(url));
 const json = url => once(url, () => fetch(url).then(r => r.json()));
-function texture(url, srgb = true) {
-  if (!textures.has(url)) {
+const K = base => `${base}/core/people/kit`;
+function texture(url, repeat = 0) {
+  const key = url + '|' + repeat;
+  if (!textures.has(key)) {
     const t = texLoader.load(url);
     t.flipY = false;   // glTF's UVs
-    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = 4;
-    textures.set(url, t);
+    if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat, repeat); }
+    textures.set(key, t);
   }
-  return textures.get(url);
+  return textures.get(key);
+}
+/**
+ * A skin in a tone: the kit has one light skin per age and sex; its colours are moved so that their mean becomes the
+ * tone (every pixel by the same factors, so lips, shadows and wrinkles stay what they are to the skin around them).
+ * Made once per skin and tone, on a canvas.
+ */
+function skinTexture(url, tone) {
+  const key = url + '|' + tone;
+  if (!textures.has(key)) {
+    textures.set(key, new THREE.ImageLoader().loadAsync(url).then(img => {
+      const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+      const g = c.getContext('2d', { willReadFrequently: true });
+      g.drawImage(img, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height), p = d.data;
+      let r = 0, gg = 0, b = 0, n = 0;
+      for (let i = 0; i < p.length; i += 16) {   // the skin's mean: every fourth pixel, not the dark and not the white
+        const l = p[i] + p[i + 1] + p[i + 2];
+        if (l > 150 && l < 720) { r += p[i]; gg += p[i + 1]; b += p[i + 2]; n++; }
+      }
+      const t = new THREE.Color(tone).convertLinearToSRGB();
+      const f = [t.r * 255 * n / Math.max(1, r), t.g * 255 * n / Math.max(1, gg), t.b * 255 * n / Math.max(1, b)];
+      for (let i = 0; i < p.length; i += 4) { p[i] = Math.min(255, p[i] * f[0]); p[i + 1] = Math.min(255, p[i + 1] * f[1]); p[i + 2] = Math.min(255, p[i + 2] * f[2]); }
+      g.putImageData(d, 0, 0);
+      const tex = new THREE.CanvasTexture(c);
+      tex.flipY = false; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+      return tex;
+    }));
+  }
+  return textures.get(key);
+}
+const material = (key, make) => { if (!materials.has(key)) materials.set(key, make()); return materials.get(key); };
+
+// ---------------------------------------------------------------- looks: rolled, from a villager's description, checked
+export const kitCatalogue = base => json(`${K(base)}/kit.json`);
+
+/** a look made safe: only what the kit has; null if it is none (old looks of other formats are none) */
+export function checkLook(cat, l, { npc = false } = {}) {
+  if (!l || l.v !== 3 || !cat.bases.includes(l.base)) return null;
+  const b = l.base, out = { v: 3, base: b };
+  out.age = cat.ages.includes(l.age) ? l.age : cat.ages[0];
+  out.tone = Number.isInteger(l.tone) && l.tone >= 0 && l.tone < cat.tones.length ? l.tone : 1;
+  out.eyes = cat.eyes.includes(l.eyes) ? l.eyes : 'brown';
+  out.hair = cat.hair[b].includes(l.hair) ? l.hair : null;
+  out.hairColor = cat.hairColors.includes(l.hairColor) ? l.hairColor : cat.hairColors[2];
+  out.brows = cat.brows.includes(l.brows) ? l.brows : cat.brows[0];
+  // the sliders: each within its range (a villager's as its place says)
+  const clamp = (v, lo, hi) => Math.round(Math.max(lo, Math.min(hi, Number(v) || 0)) * 100) / 100;
+  out.shape = {};
+  for (const k of [...cat.shape.body, ...cat.shape.face, ...cat.shape.origin]) {
+    const r = npc ? [-1, 1] : cat.shape.range[k] || (cat.shape.origin.includes(k) ? [0, 1] : [-1, 1]);
+    const v = clamp(l.shape?.[k], r[0], r[1]);
+    if (v) out.shape[k] = v;
+  }
+  if (npc && l.shape?.age != null) out.shape.age = clamp(l.shape.age, -1, 1);
+  out.height = clamp(l.height, -1, 1);
+  return out;
 }
 
+// the eye colours nature gives; the others (cat.eyesMore: red, violet ...) are a player's choice, never rolled
+const natural = cat => cat.eyes.filter(e => !(cat.eyesMore && e in cat.eyesMore));
+
+/** a look rolled from a seed (a new player's first look; villagers without a description) */
+export function diceLook(cat, seed, opts = {}) {
+  const R = rng(seed);
+  const base = opts.base || (R.chance(0.5) ? 'm' : 'f');
+  return checkLook(cat, { v: 3, base, age: R.chance(0.7) ? 'young' : 'middleage', tone: Math.floor(R.f() * cat.tones.length), eyes: R.pick(natural(cat)),
+    hair: R.chance(0.94) ? R.pick(cat.hair[base]) : null, hairColor: R.pick(cat.hairColors.slice(0, 7)), brows: R.pick(cat.brows),
+    // no two alike: a build and a face of its own, nothing extreme
+    shape: Object.fromEntries([...cat.shape.body.map(k => [k, (R.f() - 0.5) * 1.1]), ...cat.shape.face.map(k => [k, (R.f() - 0.5) * 1.3])]),
+    height: (R.f() - 0.5) * 1.5 });
+}
+
+/** a villager as its place describes it (body: gender, age, muscle, weight, height 0..1, hair; look: skin and hair colour) */
+export function lookForNpc(cat, n) {
+  const b = n.body, look = n.look || {};
+  if (!b) return diceLook(cat, n.seed ?? n.id ?? 'npc');
+  const base = (b.gender ?? 1) < 0.5 ? 'f' : 'm';
+  const R = rng(n.id || 'npc');
+  const two = v => Math.max(-1, Math.min(1, ((v ?? 0.5) - 0.5) * 2));
+  const age = /^(young|middleage|old)_/.exec(b.skin || '')?.[1] || ((b.age ?? 0.5) > 0.75 ? 'old' : (b.age ?? 0.5) > 0.5 ? 'middleage' : 'young');
+  // its skin: the tone nearest to the colour its place gives it
+  const want = /^#[0-9a-f]{6}$/i.test(look.skin || '') ? new THREE.Color(look.skin) : null;
+  const far = hex => { const c = new THREE.Color(hex); return (c.r - want.r) ** 2 + (c.g - want.g) ** 2 + (c.b - want.b) ** 2; };
+  const tone = want ? cat.tones.reduce((best, hex, i) => far(hex) < far(cat.tones[best]) ? i : best, 0) : 1;
+  const l = checkLook(cat, { v: 3, base, age, tone, eyes: R.pick(natural(cat)), hair: b.hair || R.pick(cat.hair[base]),
+    hairColor: look.hair, brows: R.pick(cat.brows) }, { npc: true });
+  // a child's age is the key to a child; grown people only age a little by the key (their skin says the rest)
+  l.shape = { ...l.shape, weight: two(b.weight), muscle: two(b.muscle), age: (b.age ?? 0.5) < 0.3 ? -1 + (b.age ?? 0.5) / 0.3 * 0.4 : two(b.age) * 0.7 };
+  l.height = two(b.height);
+  l.hairColor = /^#[0-9a-f]{6}$/i.test(look.hair || '') ? look.hair : l.hairColor;   // a villager's hair is as its place says
+  return l;
+}
+
+// ---------------------------------------------------------------- the shape: keys, joints, vertices
 // how far a slider at its end drives a key: MakeHuman's own range of weight and muscle is mild (its heaviest body is
-// a few centimetres rounder), so the keys are driven past it; clothes, hair and joints follow the same keys
+// a few centimetres rounder), so the keys are driven past it; underwear, hair and joints follow the same keys
 const GAIN = { weight_hi: 2.6, weight_lo: 1.2, muscle_hi: 1.8, muscle_lo: 1.2 };
 
-/** the shape keys' weights from a recipe's sliders */
-function keyWeights(shape = {}) {
+const BODY_AGE = { young: 0, middleage: 0.35, old: 0.8 };   // the age key a look's age stands for
+
+/** the shape keys' weights from a look's sliders (the body's age from the look's age, if the shape has none) */
+function keyWeights(shape = {}, age = 'young') {
+  if (shape.age == null) shape = { ...shape, age: BODY_AGE[age] || 0 };
   const w = {};
   const two = (v, hi, lo) => {
     v = Math.max(-1, Math.min(1, v || 0));
@@ -44,16 +159,38 @@ function keyWeights(shape = {}) {
   two(shape.age, 'age_old', 'age_young');
   for (const [k, v] of Object.entries(shape)) {
     if (['weight', 'muscle', 'age'].includes(k)) continue;
-    w[k === 'african' ? 'race_african' : k === 'asian' ? 'race_asian' : k] = Math.max(-1, Math.min(1, v || 0));
+    const x = Math.max(-1, Math.min(1, v || 0));
+    if (x) w[k === 'african' ? 'race_african' : k === 'asian' ? 'race_asian' : k] = x;
   }
   return w;
 }
 
-function applyMorphs(mesh, weights) {
-  const d = mesh.morphTargetDictionary;
-  if (!d) return;
-  mesh.morphTargetInfluences.fill(0);
-  for (const [k, v] of Object.entries(weights)) if (k in d) mesh.morphTargetInfluences[d[k]] = v;
+/**
+ * The mesh's geometry with the shape worked into its vertices (no shape keys left on it): made once per file and
+ * shape, shared by everyone of that shape (wkey null: this one's own, to be thrown away with it). The normals stay
+ * the base's (the keys carry none).
+ */
+function shapeGeometry(mesh, weights, wkey) {
+  const g = mesh.geometry, key = g.uuid + '|' + wkey;
+  let made = wkey === null ? null : shaped.get(key);
+  if (!made) {
+    const out = g.clone();
+    const mp = g.morphAttributes.position, d = mesh.morphTargetDictionary;
+    if (mp && d) {
+      const pos = out.attributes.position.clone();
+      for (const [k, w] of Object.entries(weights)) {
+        const m = mp[d[k]];
+        if (!m || !w) continue;
+        for (let i = 0; i < pos.count; i++) pos.setXYZ(i, pos.getX(i) + m.getX(i) * w, pos.getY(i) + m.getY(i) * w, pos.getZ(i) + m.getZ(i) * w);
+      }
+      out.setAttribute('position', pos);
+    }
+    out.morphAttributes = {};
+    made = out;
+    if (wkey !== null) shaped.set(key, out); else out.userData.own = true;
+  }
+  mesh.geometry = made;
+  mesh.morphTargetInfluences = undefined; mesh.morphTargetDictionary = undefined;
 }
 
 /**
@@ -67,37 +204,29 @@ function fitJoints(root, info, weights) {
   root.updateMatrixWorld(true);
   let ref = null;
   root.traverse(o => { if (o.isSkinnedMesh && (!ref || o.skeleton.bones.length > ref.skeleton.bones.length)) ref = o; });
-  // three.js drops dots from node names ("DEF-upper_arm.L" is bone "DEF-upper_armL"): look the joints up the same way
-  const clean = n => THREE.PropertyBinding.sanitizeNodeName(n);
-  const joints = new Map(Object.entries(info.joints).map(([n, v]) => [clean(n), v]));
-  const jkeys = Object.fromEntries(Object.entries(info.jointKeys).map(([k, d]) => [k, Object.fromEntries(Object.entries(d).map(([n, v]) => [clean(n), v]))]));
   const W = new Map(), W2 = new Map();
   ref.skeleton.bones.forEach((bone, i) => W.set(bone.name, ref.skeleton.boneInverses[i].clone().invert()));
   const p = new THREE.Vector3();
   for (const [name, m] of W) {
-    const j = joints.get(name);
+    const j = info.joints[name];
     p.setFromMatrixPosition(m);
     if (j) {
       p.set(...j);
       for (const [k, w] of Object.entries(weights)) {
-        const d = jkeys[k]?.[name];
+        const d = info.jointKeys[k]?.[name];
         if (d) p.x += d[0] * w, p.y += d[1] * w, p.z += d[2] * w;
       }
     }
     W2.set(name, m.clone().setPosition(p));
   }
   const inv = new Map([...W2].map(([n, m]) => [n, m.clone().invert()]));
-  const local = (name, mats) => {
-    const bone = ref.skeleton.bones.find(x => x.name === name);
-    const parent = bone.parent;
-    const pm = parent && mats.has(parent.name) ? mats.get(parent.name) : (parent ? parent.matrixWorld : new THREE.Matrix4());
-    return new THREE.Vector3().setFromMatrixPosition(mats.get(name)).applyMatrix4(pm.clone().invert());
-  };
   let hips = new THREE.Vector3();
   for (const bone of ref.skeleton.bones) {
-    const now = local(bone.name, W2);
+    const parent = bone.parent;
+    const pm = parent && W2.has(parent.name) ? W2.get(parent.name) : (parent ? parent.matrixWorld : new THREE.Matrix4());
+    const now = new THREE.Vector3().setFromMatrixPosition(W2.get(bone.name)).applyMatrix4(pm.clone().invert());
     bone.position.copy(now);
-    if (bone.name === 'DEF-hips') hips = now.clone();
+    if (bone.name === 'pelvis') hips = now.clone();
   }
   root.updateMatrixWorld(true);
   return { inv, hips };
@@ -110,131 +239,100 @@ function rebind(mesh, bones, inv) {
   mesh.bind(new THREE.Skeleton(bs, is), mesh.bindMatrix);
 }
 
-// the body's skin under clothes is not drawn: bit i of its _hide attribute is set where garment i covers it
-function hideShader(mat, mask) {
-  mat.onBeforeCompile = sh => {
-    sh.uniforms.uHideMask = { value: mask };
-    sh.vertexShader = 'attribute float _hide;\nflat varying int vHide;\n' +
-      sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvHide = int(_hide + 0.5);');
-    sh.fragmentShader = 'uniform int uHideMask;\nflat varying int vHide;\n' +
-      sh.fragmentShader.replace('void main() {', 'void main() {\nif ((vHide & uHideMask) != 0) discard;');
-  };
-  mat.customProgramCacheKey = () => 'hide' + mask;
-}
-
 /**
- * The library's clips (one file for everyone: every person has its skeleton), the hips' track fitted to this body:
- * the library moves its hips about its own rest; here they move about this body's rest, by as much more or less as
- * this body's hips are higher or lower (a child bobs less). Only the hips move bones; every other bone keeps its length.
+ * The clips (one set for everyone: every person has the skeleton), the hips' track fitted to this body: the library
+ * moves its hips about its own rest; here they move about this body's rest, by as much more or less as this body's
+ * hips are higher or lower (a child bobs less). Only the hips move bones; every other bone keeps its length.
  */
-async function clips(base, hips) {
+function clips(base, hips) {
   const key = hips.toArray().map(x => x.toFixed(3)).join(',');
   if (!clipsFor.has(key)) {
-    clipsFor.set(key, gltf(`${base}/core/people/kit/anim.glb`).then(g => {
-      const ual = g.scene.getObjectByName('DEF-hips')?.position || hips;
+    clipsFor.set(key, Promise.all([gltf(`${K(base)}/anim.glb`), gltf(`${K(base)}/strafe.glb`), gltf(`${K(base)}/stand.glb`)]).then(([anim, side, stand]) => {
+      const ual = anim.scene.getObjectByName('pelvis')?.position || hips;
       const k = hips.length() / Math.max(1e-6, ual.length());
-      return g.animations.map(c => {
-        const tracks = [];
-        for (const tr of c.tracks) {
-          if (tr.name.endsWith('.scale')) continue;
-          if (tr.name.endsWith('.position')) {
-            if (!tr.name.startsWith('DEF-hips.')) continue;
-            const t2 = tr.clone();
-            for (let i = 0; i < t2.values.length; i += 3) {
-              t2.values[i] = hips.x + (t2.values[i] - ual.x) * k;
-              t2.values[i + 1] = hips.y + (t2.values[i + 1] - ual.y) * k;
-              t2.values[i + 2] = hips.z + (t2.values[i + 2] - ual.z) * k;
-            }
-            tracks.push(t2);
-            continue;
+      return [...anim.animations, ...side.animations, ...stand.animations].map(c => new THREE.AnimationClip(c.name, c.duration, c.tracks
+        .filter(t => !t.name.endsWith('.scale') && (!t.name.endsWith('.position') || t.name.startsWith('pelvis.')))
+        .map(t => {
+          if (!t.name.endsWith('.position')) return t;
+          const t2 = t.clone();
+          for (let i = 0; i < t2.values.length; i += 3) {
+            t2.values[i] = hips.x + (t2.values[i] - ual.x) * k;
+            t2.values[i + 1] = hips.y + (t2.values[i + 1] - ual.y) * k;
+            t2.values[i + 2] = hips.z + (t2.values[i + 2] - ual.z) * k;
           }
-          tracks.push(tr);
-        }
-        return new THREE.AnimationClip(c.name, c.duration, tracks);
-      });
+          return t2;
+        })));
     }));
   }
   return clipsFor.get(key);
 }
 
-/**
- * A person, ready for figure.js: { scene, animations }.
- * contentBase: where content/ is served; recipe as above.
- */
-export async function buildPerson(contentBase, recipe) {
-  const b = recipe.base === 'f' ? 'f' : 'm';
-  const K = `${contentBase}/core/people/kit`;
-  const info = await json(`${K}/${b}.json`);
-  const weights = keyWeights(recipe.shape);
-  const garments = (recipe.parts || []).filter(p => p && p.id);
-  const want = [gltf(`${K}/${b}_body.glb`)];
-  if (recipe.hair) want.push(gltf(`${K}/${b}_hair_${recipe.hair}.glb`));
-  if (recipe.brows) want.push(gltf(`${K}/${b}_brows_${recipe.brows}.glb`));
-  for (const p of garments) want.push(gltf(`${K}/${b}_${p.id}.glb`));
-  const [body, ...rest] = await Promise.all(want);
+/** a person ready for figure.js's createBody: { scene, animations } */
+/** opts.share: false for a figure that is tried and thrown away (the creator): its shape is not kept for others */
+export async function buildPerson(contentBase, look, { share = true } = {}) {
+  const F = K(contentBase), cat = await kitCatalogue(contentBase);
+  const l = checkLook(cat, look, { npc: true }) || diceLook(cat, 'fallback');
+  const b = l.base;
+  const info = await json(`${F}/${b}.json`);
+  const weights = keyWeights(l.shape, l.age);
+  const wkey = Object.entries(weights).sort().map(([k, v]) => `${k}:${v.toFixed(3)}`).join(',');
+  const want = [gltf(`${F}/${b}_body.glb`), gltf(`${F}/${b}_brows_${l.brows}.glb`)];
+  if (l.hair) want.push(gltf(`${F}/${b}_hair_${l.hair}.glb`));
+  const [skin, body, ...rest] = await Promise.all([skinTexture(`${F}/skin/${l.age}_${b === 'm' ? 'male' : 'female'}.jpg`, cat.tones[l.tone]), ...want]);
   const root = cloneSkinned(body.scene);
   const { inv, hips } = fitJoints(root, info, weights);
   const bones = new Map();
   root.traverse(o => { if (o.isBone) bones.set(o.name, o); });
+  const finish = m => { m.castShadow = true; m.frustumCulled = false; shapeGeometry(m, weights, share ? wkey : null); rebind(m, bones, inv); };
 
-  // the body: skin, eyes, lashes
-  const mask = garments.reduce((m, p) => m | (info.hideBits[p.id] !== undefined ? 1 << info.hideBits[p.id] : 0), 0);
+  // the body: skin, eyes, lashes, underwear
   root.traverse(o => {
     if (!o.isSkinnedMesh) return;
     const n = o.name.toLowerCase();
-    let mat;
-    if (n.includes('low-poly') || n.includes('eyes')) {
-      mat = new THREE.MeshStandardMaterial({ map: texture(`${K}/eyes/${recipe.eyes || 'brown'}.jpg`), roughness: 0.25 });
+    if (n.includes('eyes')) {
+      o.material = material('eyes|' + l.eyes, () => new THREE.MeshStandardMaterial({ map: texture(`${F}/eyes/${l.eyes}.jpg`), roughness: 0.25 }));
     } else if (n.includes('lashes')) {
-      mat = new THREE.MeshStandardMaterial({ map: texture(`${K}/hair/eyelashes01.png`), alphaTest: 0.5, side: THREE.DoubleSide, color: 0x222222 });
+      o.material = material('lashes', () => new THREE.MeshStandardMaterial({ map: texture(`${F}/hair/eyelashes01.png`), alphaTest: 0.5,
+        side: THREE.DoubleSide, color: 0x222222 }));
+    } else if (n.includes('underwear')) {
+      o.material = material('underwear', () => new THREE.MeshStandardMaterial({ map: texture(`${F}/tex/linen.jpg`, 40), color: 0xd9cfb6,
+        roughness: 0.95, side: THREE.DoubleSide }));
     } else {
-      mat = new THREE.MeshStandardMaterial({ map: texture(`${K}/skin/${recipe.skin || (b === 'm' ? 'young_caucasian_male' : 'young_caucasian_female')}.jpg`), roughness: 0.62 });
-      if (mask) hideShader(mat, mask);
+      o.material = material(`skin|${b}|${l.age}|${l.tone}`, () => new THREE.MeshStandardMaterial({ map: skin, roughness: 0.62 }));
     }
-    o.material = mat;
-    o.castShadow = true; o.frustumCulled = false;
-    applyMorphs(o, weights);
-    rebind(o, bones, inv);   // the joints moved: the skin binds to them at their new rest
+    finish(o);
   });
 
-  // parts: each one's mesh joins this skeleton (its own bones by name), shaped as the body is
-  const kinds = [];
-  if (recipe.hair) kinds.push({ id: 'hair', hair: true, color: recipe.hairColor || '#4a3020', tex: `${K}/hair/${recipe.hair}.png` });
-  if (recipe.brows) kinds.push({ id: 'brows', hair: true, color: recipe.browColor || recipe.hairColor || '#3a2a1a', tex: `${K}/hair/${recipe.brows}.png` });
-  for (const p of garments) kinds.push(p);
+  // brows and hair: each one's mesh joins this skeleton (its own bones by name), shaped as the body is
+  const kinds = [{ color: l.hairColor, tex: `${F}/hair/${l.brows}.png`, dark: true }];
+  if (l.hair) kinds.push({ color: l.hairColor, tex: `${F}/hair/${l.hair}.png` });
   rest.forEach((g, i) => {
     const kind = kinds[i];
-    const part = cloneSkinned(g.scene);
-    const meshes = [];
+    const part = cloneSkinned(g.scene), meshes = [];
     part.traverse(o => { if (o.isSkinnedMesh) meshes.push(o); });
     for (const m of meshes) {
       m.removeFromParent();
       root.add(m);
-      rebind(m, bones, inv);
-      const skel = m.skeleton;
-      applyMorphs(m, weights);
-      m.castShadow = true; m.frustumCulled = false;
-      if (kind.hair) {
-        m.material = new THREE.MeshStandardMaterial({ map: texture(kind.tex), color: new THREE.Color(kind.color), alphaTest: 0.62,
-          side: THREE.DoubleSide, roughness: 0.75 });
-        // the soft fringe over the solid middle (as the old figures had it): clean edges, not ragged ones
-        const soft = m.material.clone(); soft.transparent = true; soft.alphaTest = 0.08; soft.depthWrite = false; soft.side = THREE.FrontSide;
-        const fringe = new THREE.SkinnedMesh(m.geometry, soft);
-        fringe.morphTargetInfluences = m.morphTargetInfluences; fringe.morphTargetDictionary = m.morphTargetDictionary;
-        fringe.bind(skel, m.bindMatrix); fringe.renderOrder = 2; fringe.frustumCulled = false;
-        root.add(fringe);
-      } else {
-        const leather = /boots|belt/.test(kind.id);
-        m.material = new THREE.MeshStandardMaterial({ map: texture(`${K}/tex/${leather ? 'leather' : 'linen'}.jpg`),
-          color: new THREE.Color(kind.color || (leather ? '#4a3424' : '#6b5a48')), roughness: leather ? 0.7 : 0.95 });
-      }
+      finish(m);
+      const solid = material(['hair', kind.tex, kind.color, kind.dark ? 'd' : ''].join('|'), () => {
+        const c = new THREE.Color(kind.color);
+        if (kind.dark) c.multiplyScalar(0.75);   // brows a little darker than the hair
+        return new THREE.MeshStandardMaterial({ map: texture(kind.tex), color: c, alphaTest: 0.62, side: THREE.DoubleSide, roughness: 0.75 });
+      });
+      m.material = solid;
+      // the soft fringe over the solid middle: clean edges, not ragged ones
+      const soft = material(['fringe', kind.tex, kind.color, kind.dark ? 'd' : ''].join('|'), () => {
+        const s = solid.clone(); s.transparent = true; s.alphaTest = 0.08; s.depthWrite = false; s.side = THREE.FrontSide; return s;
+      });
+      const fringe = new THREE.SkinnedMesh(m.geometry, soft);
+      fringe.bind(m.skeleton, m.bindMatrix); fringe.renderOrder = 2; fringe.frustumCulled = false;
+      root.add(fringe);
     }
   });
 
   // height: the whole figure scaled (feet stay on the ground: the root is at the feet)
-  const scale = 1 + 0.08 * Math.max(-1, Math.min(1, recipe.height || 0));
   const outer = new THREE.Group();
   outer.add(root);
-  outer.scale.setScalar(scale);
+  outer.scale.setScalar(1 + 0.08 * Math.max(-1, Math.min(1, l.height || 0)));
   return { scene: outer, animations: await clips(contentBase, hips) };
 }

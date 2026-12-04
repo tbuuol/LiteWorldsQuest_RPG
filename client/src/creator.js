@@ -1,13 +1,17 @@
-// The character creator: on first entering (and with C later), the player chooses how it looks from what the
-// standard people have (standard.js, checkStandard; the house checks it again). A turning preview on the left, the
-// choices on the right; "Roll" rolls a whole new start; "Enter" sends it to the house, which keeps it and shows it
-// to everyone.
+// The character creator: on first entering (and with C later), the player chooses how it looks from what the people
+// kit has (kit.js, checkLook; the house checks it again). A turning preview on the left, the choices on the right;
+// "Roll" rolls a whole new start; "Enter" sends it to the house, which keeps it and shows it to everyone.
 
 import * as THREE from 'three';
-import { buildStandard, standardCatalogue, diceStandard, checkStandard, SLOTS, extrasOf } from './standard.js';
+import { buildPerson, kitCatalogue, diceLook, checkLook } from './kit.js';
 
-const OUTFIT_NAMES = { peasant: 'Peasant', ranger: 'Ranger' };
-const HAIR_NAMES = { simpleparted: 'Parted', buzzed: 'Buzzed', long: 'Long', buns: 'Buns', buzzedfemale: 'Short' };
+const HAIR_NAMES = { short01: 'Short', short02: 'Cropped', short03: 'Side', short04: 'Tousled', bob01: 'Bob', bob02: 'Long bob',
+  long01: 'Long', ponytail01: 'Ponytail', braid01: 'Braid', afro01: 'Curls' };
+const EYE_COLOURS = { blue: '#4a78b0', bluegreen: '#3f8a8a', brown: '#5a3a22', brownlight: '#8a6238', deepblue: '#2a4a8a', green: '#4a7a3a',
+  grey: '#7a8288', ice: '#a8c4d8', lightblue: '#7aa8d0' };
+const AGE_NAMES = { young: 'Young', middleage: 'Middle-aged', old: 'Old' };
+const SLIDER_NAMES = { height: 'Height', weight: 'Weight', muscle: 'Muscle', nose_wide: 'Nose width', nose_long: 'Nose length', nose_hump: 'Nose bridge',
+  jaw_wide: 'Jaw', chin: 'Chin', cheekbones: 'Cheekbones', mouth_wide: 'Mouth', face_round: 'Roundness', eyes_big: 'Eyes', african: 'Southerner', asian: 'Easterner' };
 
 const CSS = `
 #creator { position:absolute; inset:0; z-index:70; display:flex; background:radial-gradient(ellipse at 30% 40%, #1b2420 0%, #070908 80%);
@@ -21,9 +25,10 @@ const CSS = `
 #creator .sub { color:#c9a35a; font-size:12px; letter-spacing:.3em; text-transform:uppercase; margin-bottom:16px; }
 #creator h2 { font:600 12px system-ui,sans-serif; letter-spacing:.18em; text-transform:uppercase; color:#c9a35a; margin:18px 0 8px; }
 #creator .row { display:flex; align-items:center; gap:10px; margin:6px 0; }
-#creator .row label, #creator .row .lbl { flex:0 0 74px; color:#cfc3a6; font-size:13px; }
+#creator .row label, #creator .row .lbl { flex:0 0 96px; color:#cfc3a6; font-size:13px; }
 #creator .row { flex-wrap:wrap; }
 #creator input[type=range] { flex:1; accent-color:#d9a24a; }
+#creator .view .tools { position:absolute; left:14px; top:14px; display:flex; gap:6px; }
 #creator .chips { display:flex; flex-wrap:wrap; gap:6px; }
 #creator .chip { padding:5px 10px; border-radius:14px; border:1px solid rgba(201,163,90,.45); background:rgba(30,26,18,.6); color:#e8dcc0;
   cursor:pointer; font-size:13px; }
@@ -47,15 +52,15 @@ const CSS = `
  */
 export async function openCreator({ contentBase, id, look = null, onDone, player = null }) {
   if (document.getElementById('creator')) return;
-  const cat = await standardCatalogue(contentBase);
-  let rec = (look && checkStandard(cat, look)) || diceStandard(cat, id);
+  const cat = await kitCatalogue(contentBase);
+  let rec = (look && checkLook(cat, look)) || diceLook(cat, id);
   let rolls = 0;
 
   if (!document.getElementById('creator-css')) {
     const st = document.createElement('style'); st.id = 'creator-css'; st.textContent = CSS; document.head.appendChild(st);
   }
   const el = document.createElement('div'); el.id = 'creator';
-  el.innerHTML = `<div class="view"><div class="hint">Drag to turn</div></div><div class="panel"></div>
+  el.innerHTML = `<div class="view"><div class="tools"><button class="chip" data-t="spin"></button><button class="chip" data-t="body">Body</button><button class="chip" data-t="face">Face</button></div><div class="hint">Drag to turn, wheel to zoom</div></div><div class="panel"></div>
     <div class="bar"><button class="big roll">Roll</button><button class="big enter">Enter the world</button></div>`;
   document.body.appendChild(el);
   player?.setTyping(true);
@@ -76,13 +81,31 @@ export async function openCreator({ contentBase, id, look = null, onDone, player
   floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
   const camera = new THREE.PerspectiveCamera(28, 1, 0.1, 50);
   const stage = new THREE.Group(); scene.add(stage);
-  let mixer = null, turn = 0.4, drag = null, alive = true, building = 0;
+  let turn = 0.4, drag = null, alive = true, building = 0;
+  let spin = true, zoom = 0, zoomNow = 0, headY = 1.6, head = null, far = 4.6;   // zoom: 0 the whole body .. 1 the face
+  const at = new THREE.Vector3();
   const size = () => {
     const w = view.clientWidth, h = view.clientHeight;
     renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
-    const far = w < h ? 6.2 : 4.6;
-    camera.position.set(0, 1.15, far); camera.lookAt(0, 0.95, 0);
+    far = w < h ? 6.2 : 4.6;
   };
+  const tools = view.querySelector('.tools');
+  const drawTools = () => {
+    tools.querySelector('[data-t=spin]').textContent = spin ? 'Turning: on' : 'Turning: off';
+    tools.querySelector('[data-t=spin]').classList.toggle('on', spin);
+    tools.querySelector('[data-t=body]').classList.toggle('on', zoom < 0.5);
+    tools.querySelector('[data-t=face]').classList.toggle('on', zoom >= 0.5);
+  };
+  tools.addEventListener('pointerdown', e => e.stopPropagation());
+  tools.addEventListener('click', e => {
+    const t = e.target.dataset?.t;
+    if (t === 'spin') spin = !spin;
+    else if (t === 'body') zoom = 0;
+    else if (t === 'face') { zoom = 1; spin = false; turn = 0; }   // the face from the front, held still: for the face sliders
+    drawTools();
+  });
+  view.addEventListener('wheel', e => { e.preventDefault(); zoom = Math.min(1, Math.max(0, zoom - e.deltaY * 0.0012)); drawTools(); }, { passive: false });
+  drawTools();
   size(); addEventListener('resize', size);
   view.addEventListener('pointerdown', e => { drag = e.clientX; view.setPointerCapture(e.pointerId); });
   view.addEventListener('pointermove', e => { if (drag !== null) { turn += (e.clientX - drag) * 0.01; drag = e.clientX; } });
@@ -90,84 +113,73 @@ export async function openCreator({ contentBase, id, look = null, onDone, player
   let last = performance.now();
   renderer.setAnimationLoop(now => {
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
-    if (drag === null) turn += dt * 0.25;
+    if (drag === null && spin) turn += dt * 0.25;
     stage.rotation.y = turn;
-    mixer?.update(dt);
+    if (head) headY += (head.getWorldPosition(at).y - headY) * Math.min(1, dt * 3);
+    zoomNow += (zoom - zoomNow) * Math.min(1, dt * 8);
+    const z = zoomNow * zoomNow * (3 - 2 * zoomNow);
+    camera.position.set(0, 1.15 + (headY + 0.05 - 1.15) * z, far + (1.25 - far) * z);
+    camera.lookAt(0, 0.95 + (headY + 0.04 - 0.95) * z, 0);
     renderer.render(scene, camera);
   });
   async function show() {
     const n = ++building;
-    const p = await buildStandard(contentBase, rec).catch(e => { console.warn('creator', e); return null; });
+    const p = await buildPerson(contentBase, rec, { share: false }).catch(e => { console.warn('creator', e); return null; });
     if (!p || n !== building || !alive) return;
+    stage.traverse(o => { if (o.geometry?.userData.own) o.geometry.dispose(); });
     stage.clear(); stage.add(p.scene);
-    mixer = new THREE.AnimationMixer(p.scene);
-    const idle = p.animations.find(c => c.name === 'idle');
-    if (idle) mixer.clipAction(idle).play();
+    head = p.scene.getObjectByName('Head') || null;
+    // it stands as people stand, and holds still: a face is not shaped on a moving head
+    const stand = p.animations.find(c => c.name === 'stand');
+    if (stand) { const m = new THREE.AnimationMixer(p.scene); m.clipAction(stand).play(); m.update(0); }
   }
 
   // the choices
   const panel = el.querySelector('.panel');
   const chips = (items, on) => `<div class="chips">${items.map(([k, label]) => `<button class="chip${String(k) === String(on) ? ' on' : ''}" data-k="${k}">${label}</button>`).join('')}</div>`;
-  const toggle = (k, label, on) => `<button class="chip${on ? ' on' : ''}" data-t="${k}">${label}</button>`;
-  const swatches = (list, on) => `<div class="chips">${list.map(c => `<button class="sw${c === on ? ' on' : ''}" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('')}</div>`;
-  const SLOT_NAMES = { torso: 'Top', arms: 'Sleeves', legs: 'Legs', feet: 'Feet', hood: 'Hood', pauldrons: 'Shoulders',
-    bracers: 'Bracers', belt: 'Belt', apron: 'Apron', cloak: 'Cloak', hat: 'Head' };
-  const SET_NAMES = { peasant: 'Peasant', ranger: 'Ranger', shirt: 'Shirt', tunic: 'Tunic', robe: 'Robe', longsleeve: 'Long',
-    shortsleeve: 'Short', trousers: 'Trousers', breeches: 'Breeches', boots: 'Boots', shoes: 'Shoes', apron: 'Apron',
-    smithapron: 'Leather', cloak: 'Cloak', cap: 'Cap', cowl: 'Hood', scarf: 'Scarf', brimhat: 'Hat' };
-  const nameOf = k => SET_NAMES[k] || OUTFIT_NAMES[k] || k;
-  // every slot: which of its sets (the extras also none), and which colour: the packs' variants by number, our
-  // fabrics as swatches of their palette
+  const swatches = (list, on, hex = c => c) => `<div class="chips">${list.map(c => `<button class="sw${c === on ? ' on' : ''}" data-c="${c}" style="background:${hex(c)}" title="${c}"></button>`).join('')}</div>`;
   function draw() {
-    const fits = x => Object.entries(cat.slots[x].with || {}).every(([s, set]) => rec[s][0] === set);
-    const slotRow = s => {
-      const need = cat.slots[s].need, p = rec[s];
-      const options = [...cat.slots[s].sets.map(k => [k, nameOf(k)]), ...(need ? [] : [['', 'None']])];
-      let colours = '';
-      if (p) {
-        const set = cat.sets[p[0]];
-        colours = set.palette
-          ? `<div class="chips" data-g="colour" data-s="${s}">${set.colours.map(c => { const hex = cat.palettes[set.palette][c - 1]; return `<button class="sw${c === p[1] ? ' on' : ''}" data-k="${c}" style="background:${hex}" title="${hex}"></button>`; }).join('')}</div>`
-          : `<div data-g="colour" data-s="${s}">${chips(set.colours.map((c, i) => [c, String(i + 1)]), p[1])}</div>`;
-      }
-      return `<div class="row"><span class="lbl">${SLOT_NAMES[s] || s}</span><div data-g="slot" data-s="${s}">${chips(options, p ? p[0] : '')}</div>${colours}</div>`;
-    };
-    const extras = extrasOf(cat).filter(x => cat.slots[x].sets.length && fits(x));
     panel.innerHTML = `<h1>Your traveller</h1><div class="sub">LiteWorldsQuest</div>
       <h2>Body</h2><div data-g="base">${chips([['m', 'Man'], ['f', 'Woman']], rec.base)}</div>
-      <h2>Clothes</h2>${SLOTS.map(slotRow).join('')}
-      <h2>Over it</h2>${extras.map(slotRow).join('')}
+      <h2>Skin</h2><div data-g="tone">${swatches(cat.tones, cat.tones[rec.tone])}</div>
+      <h2>Age</h2><div data-g="age">${chips(cat.ages.map(a => [a, AGE_NAMES[a] || a]), rec.age)}</div>
+      <h2>Eyes</h2><div data-g="eyes">${swatches(cat.eyes, rec.eyes, c => EYE_COLOURS[c] || cat.eyesMore?.[c] || '#666')}</div>
       <h2>Hair</h2><div data-g="hair">${chips([...cat.hair[rec.base].map(h => [h, HAIR_NAMES[h] || h]), ['', 'None']], rec.hair || '')}</div>
-      ${cat.beard.includes(rec.base) ? `<div class="chips" style="margin-top:8px">${toggle('beard', 'Beard', rec.beard)}</div>` : ''}
-      <div data-g="hairColor" style="margin-top:8px">${swatches(cat.hairColors, rec.hairColor)}</div>`;
+      <div data-g="hairColor" style="margin-top:8px">${swatches(cat.hairColors, rec.hairColor)}</div>
+      <h2>Brows</h2><div data-g="brows">${chips(cat.brows.map((x, i) => [x, String(i + 1)]), rec.brows)}</div>
+      <h2>Build</h2>${slider('height', rec.height, [-1, 1])}${cat.shape.body.map(k => slider(k, rec.shape[k], rangeOf(k))).join('')}
+      <h2>Face</h2>${[...cat.shape.face, ...cat.shape.origin].map(k => slider(k, rec.shape[k], rangeOf(k))).join('')}`;
   }
+  const rangeOf = k => cat.shape.range[k] || (cat.shape.origin.includes(k) ? [0, 1] : [-1, 1]);
+  const slider = (k, v, [lo, hi]) => `<div class="row"><label>${SLIDER_NAMES[k] || k}</label><input type="range" data-s="${k}" min="${lo}" max="${hi}" step="0.05" value="${v || 0}"></div>`;
+  // a slider moves the figure as it is dragged; the panel is not drawn anew under the hand
+  panel.addEventListener('input', e => {
+    const k = e.target.dataset?.s; if (!k) return;
+    const v = Number(e.target.value);
+    if (k === 'height') rec.height = v; else rec.shape = { ...rec.shape, [k]: v };
+    clearTimeout(timer); timer = setTimeout(show, 120);
+  });
   panel.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.t === 'beard') { rec.beard = !rec.beard; return changed(); }
-    const box = b.closest('[data-g]'), g = box?.dataset.g, s = box?.dataset.s;
-    if (g === 'base') { rec.base = b.dataset.k; if (!cat.hair[rec.base].includes(rec.hair)) rec.hair = cat.hair[rec.base][0]; }
-    else if (g === 'slot') {
-      const k = b.dataset.k;
-      if (!k) rec[s] = null;
-      else {   // keep the colour if the new piece has it, else the colour of a worn piece of the same set, else its first
-        const cs = cat.sets[k].colours, same = SLOTS.map(x => rec[x]).find(p => p && p[0] === k);
-        rec[s] = [k, rec[s] && cs.includes(rec[s][1]) ? rec[s][1] : same ? same[1] : cs[0]];
-      }
-    }
-    else if (g === 'colour') rec[s] = [rec[s][0], Number(b.dataset.k)];
+    const g = b.closest('[data-g]')?.dataset.g;
+    if (g === 'base') rec.base = b.dataset.k;
+    else if (g === 'tone') rec.tone = cat.tones.indexOf(b.dataset.c);
+    else if (g === 'age') rec.age = b.dataset.k;
+    else if (g === 'eyes') rec.eyes = b.dataset.c;
     else if (g === 'hair') rec.hair = b.dataset.k || null;
     else if (g === 'hairColor') rec.hairColor = b.dataset.c;
+    else if (g === 'brows') rec.brows = b.dataset.k;
     else return;
     changed();
   });
   let timer = 0;
-  function changed() { rec = checkStandard(cat, rec) || rec; draw(); clearTimeout(timer); timer = setTimeout(show, 100); }
-  el.querySelector('.roll').addEventListener('click', () => { rec = diceStandard(cat, `${id}-${++rolls}-${Date.now()}`); draw(); show(); });
+  function changed() { rec = checkLook(cat, rec) || rec; draw(); clearTimeout(timer); timer = setTimeout(show, 100); }
+  el.querySelector('.roll').addEventListener('click', () => { rec = diceLook(cat, `${id}-${++rolls}-${Date.now()}`); draw(); show(); });
 
   draw(); show();
   return new Promise(done => {
     el.querySelector('.enter').addEventListener('click', () => {
-      const ok = checkStandard(cat, rec);
+      const ok = checkLook(cat, rec);
       if (!ok) return;
       alive = false;
       renderer.setAnimationLoop(null); renderer.dispose();

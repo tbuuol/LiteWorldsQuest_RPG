@@ -1,0 +1,174 @@
+{
+ "about": "What people may look like (client/src/kit.js; the house checks players' looks against it, server/src/look.rs).",
+ "v": 3,
+ "bases": [
+  "m",
+  "f"
+ ],
+ "ages": [
+  "young",
+  "middleage",
+  "old"
+ ],
+ "tones": [
+  "#f4e6e0",
+  "#ecc9ae",
+  "#d6a480",
+  "#b47f56",
+  "#80563a",
+  "#4c3122"
+ ],
+ "eyes": [
+  "blue",
+  "bluegreen",
+  "brown",
+  "brownlight",
+  "deepblue",
+  "green",
+  "grey",
+  "ice",
+  "lightblue",
+  "hazel",
+  "amber",
+  "gold",
+  "orange",
+  "red",
+  "crimson",
+  "pink",
+  "violet",
+  "purple",
+  "turquoise",
+  "emerald",
+  "lime",
+  "darkbrown",
+  "black",
+  "silver",
+  "white"
+ ],
+ "eyesMore": {
+  "hazel": "#8a7430",
+  "amber": "#c8901e",
+  "gold": "#e6c63c",
+  "orange": "#d86a1a",
+  "red": "#c81414",
+  "crimson": "#7a0a10",
+  "pink": "#e070a8",
+  "violet": "#8a50d0",
+  "purple": "#4e2088",
+  "turquoise": "#20b4aa",
+  "emerald": "#1a9a48",
+  "lime": "#8ccc48",
+  "darkbrown": "#3a2012",
+  "black": "#18161a",
+  "silver": "#c4c8cc",
+  "white": "#f0f0f0"
+ },
+ "hair": {
+  "m": [
+   "short01",
+   "short02",
+   "short03",
+   "short04",
+   "bob01",
+   "bob02",
+   "long01",
+   "ponytail01",
+   "braid01",
+   "afro01"
+  ],
+  "f": [
+   "short01",
+   "short02",
+   "short03",
+   "short04",
+   "bob01",
+   "bob02",
+   "long01",
+   "ponytail01",
+   "braid01",
+   "afro01"
+  ]
+ },
+ "brows": [
+  "eyebrow001",
+  "eyebrow003",
+  "eyebrow006",
+  "eyebrow009",
+  "eyebrow010",
+  "eyebrow012"
+ ],
+ "hairColors": [
+  "#141210",
+  "#2a1a10",
+  "#4a3020",
+  "#6a4a2a",
+  "#8a4a1e",
+  "#a0682e",
+  "#c8a060",
+  "#d8c9a0",
+  "#8a8a86",
+  "#d9d6cf",
+  "#f0e2b8",
+  "#e8b070",
+  "#c0501c",
+  "#a02818",
+  "#f4f4f4",
+  "#d01818",
+  "#7a0c14",
+  "#e07a20",
+  "#e0c030",
+  "#8ac840",
+  "#1e8a4a",
+  "#30a8c0",
+  "#2850c0",
+  "#1a2a6a",
+  "#8040c0",
+  "#4a1e7a",
+  "#e060a0",
+  "#f0a0c8"
+ ],
+ "zones": [
+  "head",
+  "neck",
+  "chest",
+  "belly",
+  "hips",
+  "upperarm",
+  "forearm",
+  "hand",
+  "thigh",
+  "calf",
+  "foot"
+ ],
+ "shape": {
+  "body": [
+   "weight",
+   "muscle"
+  ],
+  "face": [
+   "nose_wide",
+   "nose_long",
+   "nose_hump",
+   "jaw_wide",
+   "chin",
+   "cheekbones",
+   "mouth_wide",
+   "face_round",
+   "eyes_big"
+  ],
+  "origin": [
+   "african",
+   "asian"
+  ],
+  "range": {
+   "weight": [
+    -0.8,
+    0.8
+   ],
+   "muscle": [
+    -0.8,
+    1.0
+   ]
+  }
+ }
+}

@@ -1,4 +1,4 @@
-// People in the world: who they are (a look), put together from the standard people (standard.js), and moving
+// People in the world: who they are (a look), put together from the people kit (kit.js), and moving
 // like people move.
 //
 // The body turns toward where it goes, not where its owner looks (walking sideways or backwards: the legs turn,
@@ -7,26 +7,26 @@
 
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { buildStandard, standardCatalogue, diceStandard, standardForNpc, checkStandard } from './standard.js';
+import { buildPerson, kitCatalogue, diceLook, lookForNpc, checkLook } from './kit.js';
 
 /** speed (m/s) at which each clip's feet keep pace with the ground */
 const NATURAL = { walk: 1.45, run: 3.1, sprint: 5.6, side_walk: 0.75, side_run: 1.67, back_walk: 0.79, back_run: 2.05 };
 const UP = new THREE.Vector3(0, 1, 0), _q = new THREE.Quaternion(), _ax = new THREE.Vector3(), _tw = new THREE.Quaternion();
 
 /**
- * The look of whoever the house names (the standard people, standard.js): a player by the look it chose (m.look),
+ * The look of whoever the house names (kit.js): a player by the look it chose (m.look),
  * else a first one rolled from its id; a villager as its place describes it, else rolled from its seed.
  */
 export async function recipeFor(base, m, npc = null) {
-  const cat = await standardCatalogue(base);
-  if (npc) return npc.body || npc.look || npc.role ? standardForNpc(cat, npc) : diceStandard(cat, npc.seed ?? npc.id);
-  return (m.look && checkStandard(cat, m.look)) || diceStandard(cat, m.id);
+  const cat = await kitCatalogue(base);
+  if (npc) return lookForNpc(cat, npc);
+  return (m.look && checkLook(cat, m.look)) || diceLook(cat, m.id);
 }
 
 /** a person ready for createBody(), or null if it could not be made */
 export async function personFor(base, m, npc = null) {
   try {
-    return await buildStandard(base, await recipeFor(base, m, npc));
+    return await buildPerson(base, await recipeFor(base, m, npc));
   } catch (e) {
     console.warn('person', m.id, e);
     return null;
@@ -85,7 +85,7 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
       obj.position.copy(pos);
       const speed = Math.hypot(v.x, v.z);
       const face = look + yawBase;
-      let want = face, clip = state.talk ? 'talk' : 'idle', scale = 1, lower = 0;
+      let want = face, clip = state.talk ? 'talk' : acts.stand ? 'stand' : 'idle', scale = 1, lower = 0;   // 'idle' is the fighter's: for a fight
       if (state.air) {
         clip = 'jump';
       } else if (speed > 0.35 && state.mode !== 0) {

@@ -1,25 +1,31 @@
-"""Bakes the people kit: content/core/people/kit/ — two base bodies (m, f) and the parts people wear, all on one
-skeleton, all with the same shape keys, so the game puts any person together from a recipe (client/src/figure.js).
+"""Bakes the people kit: content/core/people/kit/ — two base bodies (m, f) in their underwear, all on one skeleton,
+all with the same shape keys, so the game puts any person together from a look (client/src/kit.js).
 
     blender -b --factory-startup -noaudio --python tools/bake/kit.py -- [m|f ...]
 
 What comes out, per base b:
-  b_body.glb       the body (skin from kit/skin/*.jpg at play time), eyes, eyelashes; the skeleton
-  b_<part>.glb     each part alone, skinned to the same skeleton: hair styles, brows, clothes (cloth texture from
-                   kit/tex/ at play time, coloured by the recipe)
-  b.json           the skeleton's joints at rest, how each shape key moves them, the parts (what each hides of the
-                   body: a bit in the body's _HIDE attribute)
-and once: kit/skin/*.jpg, kit/eyes/*.jpg, kit/tex/*.jpg, catalogue.json (what exists, for whom: npc / player).
+  b_body.glb       the body (skin from kit/skin/<age>_<sex>.jpg at play time, tinted to the look's tone), eyes, eyelashes, its underwear; the skeleton
+  b_<part>.glb     each part alone, skinned to the same skeleton: hair styles, brows
+  b.json           the skeleton's joints at rest, how each shape key moves them, the body's zones
+and once: kit/skin/*.jpg, kit/eyes/*.jpg, kit/hair/*.png, kit/tex/*.jpg, kit.json (what exists, for whom), and the
+clips (anim.glb, strafe.glb: copies of the core's, tools/core/people/std).
+
+The underwear (braies for both; for the woman a top: a band around the bust, a strap over each shoulder) is the
+body's own surface there, cut along clean lines and stood a few millimetres off: it lies on the body's surface at
+every shape, so it fits them all. The skin well under it is not in the file.
+
+Zones: every vertex of body and underwear says which part of the body it is (attribute _ZONE, the index in ZONES):
+what a garment covers is not drawn (clothes come later; the attribute is baked now so the body need not be again).
 
 Shape keys (all meshes): weight_hi, weight_lo, muscle_hi, muscle_lo, age_old, age_young (to a child of ~11),
 race_african, race_asian, and face features (one key each, weights -1..1 in play). Height is the figure's scale.
-Each key is the same body made by MakeHuman (MPFB 2, CC0) at that setting, every part fitted to it again; so clothes
-and hair keep fitting whatever the recipe says.
+Each key is the same body made by MakeHuman (MPFB 2, CC0) at that setting, every part fitted to it again; so hair
+keeps fitting whatever the look says.
 
-The skeleton is the one of Quaternius' Universal Animation Library (CC0), bone for bone (its names, its rest
-orientations, its T pose): every body is stood in that T pose (each limb along the library's bone), and that is its
-rest; the joints sit where this body has them. So the library's clips play on every person as they are, nothing
-converted (tools/bake/motions.py writes them, with the own body's variants)."""
+The skeleton is the one of Quaternius' Universal Animation Library (CC0), bone for bone (its rest orientations, its
+T pose), under the names the clips of the game use (pelvis, spine_01, ..., Head): every body is stood in that T pose
+(each limb along the library's bone), and that is its rest; the joints sit where this body has them. So the clips
+play on every person as they are."""
 import bpy, bmesh, sys, os, json, math, importlib, addon_utils, base64, shutil
 import numpy as np
 from mathutils import Matrix, Vector
@@ -28,6 +34,7 @@ from mathutils.kdtree import KDTree
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 OUT = os.path.join(ROOT, 'content', 'core', 'people', 'kit')
 ASSETS = os.environ.get('MHASSETS', '/root/dl/mhassets/x')
+CORE = os.path.join(ROOT, 'tools', 'core', 'people', 'std')   # the clips
 TEX = 512
 
 addon_utils.enable("bl_ext.user_default.mpfb", default_set=True, persistent=True)
@@ -69,6 +76,26 @@ for _s, _t in (('L', 'l'), ('R', 'r')):
             MH2UAL[f'{_f}_0{_k}_{_t}'] = f'DEF-f_{_f}.0{_k}.{_s}'
     for _k in (1, 2, 3):
         MH2UAL[f'thumb_0{_k}_{_t}'] = f'DEF-thumb.0{_k}.{_s}'
+# the names the game's clips use: MakeHuman's game-engine names, but for the head and the root
+OUTNAME = lambda mh: {'Root': 'root', 'head': 'Head'}.get(mh, mh)
+# the body's zones (attribute _ZONE holds the index): which bones' skin each is
+ZONES = ['head', 'neck', 'chest', 'belly', 'hips', 'upperarm', 'forearm', 'hand', 'thigh', 'calf', 'foot']
+ZONE_OF = {'head': 'head', 'neck_01': 'neck', 'spine_03': 'chest', 'spine_02': 'chest', 'clavicle': 'chest', 'spine_01': 'belly',
+           'pelvis': 'hips', 'Root': 'hips', 'upperarm': 'upperarm', 'lowerarm': 'forearm', 'hand': 'hand', 'index': 'hand',
+           'middle': 'hand', 'ring': 'hand', 'pinky': 'hand', 'thumb': 'hand', 'thigh': 'thigh', 'calf': 'calf', 'foot': 'foot',
+           'ball': 'foot'}
+# skin tones, albino to dark: the colour the skin's texture is tinted to (its mean becomes this)
+TONES = ['#f4e6e0', '#ecc9ae', '#d6a480', '#b47f56', '#80563a', '#4c3122']
+AGES = ['young', 'middleage', 'old']
+HAIR_COLOURS = ['#141210', '#2a1a10', '#4a3020', '#6a4a2a', '#8a4a1e', '#a0682e', '#c8a060', '#d8c9a0', '#8a8a86', '#d9d6cf',
+                # more of nature, then what only dye or magic gives (the dice keep to the first seven)
+                '#f0e2b8', '#e8b070', '#c0501c', '#a02818', '#f4f4f4',
+                '#d01818', '#7a0c14', '#e07a20', '#e0c030', '#8ac840', '#1e8a4a', '#30a8c0', '#2850c0', '#1a2a6a',
+                '#8040c0', '#4a1e7a', '#e060a0', '#f0a0c8']
+# eye colours beyond MakeHuman's nine: its iris drawn anew in the colour (name -> colour)
+EYES_MORE = {'hazel': '#8a7430', 'amber': '#c8901e', 'gold': '#e6c63c', 'orange': '#d86a1a', 'red': '#c81414', 'crimson': '#7a0a10',
+             'pink': '#e070a8', 'violet': '#8a50d0', 'purple': '#4e2088', 'turquoise': '#20b4aa', 'emerald': '#1a9a48', 'lime': '#8ccc48',
+             'darkbrown': '#3a2012', 'black': '#18161a', 'silver': '#c4c8cc', 'white': '#f0f0f0'}
 UREST = {}     # library bone -> (world rotation 3x3, length, parent)
 UORDER = []    # library bones, parents first
 
@@ -172,7 +199,7 @@ def ual_rig(J):
     for name in UORDER:
         R, ulen, parent = UREST[name]
         head, length = J[ual2mh[name]]
-        eb = arm.edit_bones.new(name)
+        eb = arm.edit_bones.new(OUTNAME(ual2mh[name]))
         eb.head = Vector(head)
         eb.tail = Vector(head) + R @ Vector((0, max(length, 0.01), 0))
         eb.align_roll(R @ Vector((0, 0, 1)))
@@ -292,68 +319,135 @@ def world_coords(o):
     return np.array([tuple(M @ v.co) for v in o.data.vertices], np.float64)
 
 
-# ---------------------------------------------------------------- the parts, as recipes over a human
-# each garment: which helper, which vertices (decided once on the base), how it stands off the body
-def garment_specs(J):
-    z = lambda b: J[b][0][2]
-    pelvis, neck = z('pelvis'), z('neck_01')
-    knee, ankle = (z('calf_l') + z('calf_r')) / 2, (z('foot_l') + z('foot_r')) / 2
-    hem = knee + 0.45 * (pelvis - knee)
-    boot = ankle + 0.62 * (knee - ankle)
-    arm = ('upperarm_', 'lowerarm_', 'clavicle_')
-    hand = ('hand_', 'index_', 'middle_', 'ring_', 'pinky_', 'thumb_')
-    foot = ('foot_', 'ball_')
-    w = lambda g, names: sum(x for n, x in g.items() if n.startswith(names))
-    return {
-        # upper body and sleeves to the wrist, to just under the hips
-        'shirt': dict(helper='helper-tights', loosen=(0.016, 8), sleeve=0.008,
-                      test=lambda p, g: (p.z >= pelvis - 0.02 or w(g, arm + hand) > 0.3) and w(g, hand) < 0.25 and p.z < neck + 0.015),
-        # the skirt of a tunic, to mid-thigh
-        'tunic_skirt': dict(helper='helper-skirt', loosen=(0.012, 4), test=lambda p, g: hem <= p.z <= pelvis + 0.02),
-        # a long skirt / the lower half of a robe, to the ankles
-        'skirt_long': dict(helper='helper-skirt', loosen=(0.012, 4), test=lambda p, g: ankle + 0.06 <= p.z <= pelvis + 0.02),
-        'trousers': dict(helper='helper-tights', loosen=(0.011, 6),
-                         test=lambda p, g: boot - 0.12 <= p.z < pelvis + 0.03 and w(g, foot) < 0.3 and w(g, arm + hand) < 0.3),
-        'boots_high': dict(helper='helper-tights', loosen=(0.014, 3), test=lambda p, g: p.z <= boot and w(g, arm + hand) < 0.3),
-        'boots_low': dict(helper='helper-tights', loosen=(0.012, 3), test=lambda p, g: p.z <= ankle + 0.12 and w(g, arm + hand) < 0.3),
-        'apron': dict(helper='helper-skirt', loosen=(0.03, 3), front=True,
-                      test=lambda p, g: knee - 0.1 <= p.z <= pelvis + 0.02),
-    }, (pelvis + 0.04, pelvis + 0.10)
+# ---------------------------------------------------------------- underwear, zones
+def zone_of(groups):
+    """the zone a vertex is of: where most of its weight is"""
+    z = {}
+    for n, w in groups.items():
+        k = ZONE_OF.get(n) or ZONE_OF.get(n.rsplit('_', 1)[0]) or ZONE_OF.get(n.split('_')[0])
+        if k:
+            z[k] = z.get(k, 0.0) + w
+    return ZONES.index(max(z, key=z.get)) if z else ZONES.index('hips')
 
 
-def build_garment(human, name, spec, front_y=None):
-    o = frozen_copy(human, name)
-    hg = spec['helper']
-    keep(o, lambda p, g: g.get(hg, 0) > 0 and spec['test'](p, g) and (front_y is None or p.y < front_y))
+def underwear_cut(b, J, body_world, groups):
+    """where the underwear is, as a shape (decided once on the base, in the T pose): f(p) > 0 inside the cloth, its
+    zero line the cloth's edge. Braies from under the navel to a hand below the crotch; for the woman a top: closed
+    all round from under the bust up to just under the armpits, a rounded neckline, a strap over each shoulder, the
+    armhole a curve from the strap down to the side. Returns f and deep(p) for the skin well under the cloth"""
+    z = lambda n: J[n][0][2]
+    hip = (z('thigh_l') + z('thigh_r')) / 2
+    waist, hem = hip + 0.10, hip - 0.17
+    cx = (J['thigh_l'][0][0] + J['thigh_r'][0][0]) / 2
+    top = None
+    if b == 'f':
+        arm = lambda g: sum(w for n, w in g.items() if n.startswith(('upperarm_', 'lowerarm_', 'hand_')))
+        chest = [i for i, p in enumerate(body_world) if hip + 0.25 < p[2] < z('neck_01') - 0.08 and arm(groups[i]) < 0.2]
+        bust = body_world[min(chest, key=lambda i: body_world[i][1])][2]
+        sx = abs(J['upperarm_l'][0][0] - cx)                     # the shoulder joint, from the middle
+        # the underside of the arms: the side of the top ends a finger under it, so it closes under the armpit
+        under_arm = min(p[2] for i, p in enumerate(body_world) if arm(groups[i]) > 0.5 and abs(p[0] - cx) > sx - 0.01)
+        lo = bust - 0.075
+        side = max(under_arm - 0.012, lo + 0.06)
+        S = max(z('upperarm_l') - 0.03, side + 0.02)             # where neckline and armhole run into the strap
+        mid = min(bust + 0.065, S - 0.05)                        # the neckline at the middle
+        s0 = 0.50 * sx; s1 = s0 + 0.036                          # the strap, from the middle: between neck and shoulder
+        w = max(0.03, sx - 0.015 - s1)                           # the armhole's width
+        top = (lo, side, S, mid, s0, s1, w, z('head') - 0.02)
+        print('top', b, 'bust %.3f lo %.3f side %.3f S %.3f mid %.3f s0 %.3f s1 %.3f w %.3f' % (bust, lo, side, S, mid, s0, s1, w))
+    def f(p):
+        x, pz = abs(p[0] - cx), p[2]
+        v = min(pz - hem, waist - pz)
+        if top:
+            lo, side, S, mid, s0, s1, w, roof = top
+            if x <= s0:      # neckline: a quarter ellipse, upright where it meets the strap
+                edge = S - (S - mid) * math.sqrt(max(0.0, 1 - (x / s0) ** 2))
+            elif x <= s1:
+                edge = S
+            else:            # armhole: upright at the strap, level where it reaches the side
+                u = min(1.0, (x - s1) / w)
+                edge = side + (S - side) * (1 - math.sqrt(max(0.0, 1 - (1 - u) ** 2)))
+            v = max(v, min(pz - lo, edge - pz), min(x - s0, s1 - x, roof - pz, pz - (S - 0.01)))
+        return v
+    def deep(p, m=0.015):
+        return all(f((p[0] + dx, p[1], p[2] + dz)) > 0 for dx, dz in ((0, 0), (m, 0), (-m, 0), (0, m), (0, -m), (m, m), (-m, m), (m, -m), (-m, -m)))
+    return f, deep
+
+
+def cut_cloth(body, f):
+    """a copy of the body (standing as it stands), cut along the zero line of f, only what is inside kept: every
+    edge that crosses the line is parted exactly there, so the cloth's rim is the line itself, not the mesh's steps"""
+    o = bpy.data.objects.new('underwear', body.data.copy())
+    bpy.context.collection.objects.link(o)
+    o.matrix_world = body.matrix_world.copy()
+    for g in body.vertex_groups:
+        o.vertex_groups.new(name=g.name)
+    M = o.matrix_world
+    bm = bmesh.new(); bm.from_mesh(o.data)
+    bmesh.ops.triangulate(bm, faces=bm.faces[:])
+    val = {}
+    for v in bm.verts:
+        d = f(M @ v.co)
+        val[v] = d if abs(d) > 1e-6 else 1e-6
+    new = []
+    for e in bm.edges[:]:
+        v0, v1 = e.verts
+        if (val[v0] > 0) == (val[v1] > 0):
+            continue
+        p0, p1 = M @ v0.co, M @ v1.co
+        t0, t1 = 0.0, 1.0                                   # the crossing, halved in on (f is not straight along the edge)
+        for _ in range(24):
+            t = (t0 + t1) / 2
+            if (f(p0.lerp(p1, t)) > 0) == (val[v0] > 0):
+                t0 = t
+            else:
+                t1 = t
+        t = min(0.999, max(0.001, (t0 + t1) / 2))
+        _e, nv = bmesh.utils.edge_split(e, v0, t)
+        val[nv] = 0.0; new.append(nv)
+    bmesh.ops.connect_verts(bm, verts=new)
+    bmesh.ops.delete(bm, geom=[x for x in bm.faces if f(M @ x.calc_center_median()) <= 0], context='FACES')
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
+    bm.to_mesh(o.data); bm.free(); o.data.update()
     return o
 
 
-def shape_garment(o, full_world, spec):
-    """the garment at another shape: its vertices from that shape's helper, then stood off the body the same way"""
-    set_coords(o, full_world[src_of(o)])
-    b, s = spec['loosen']
-    loosen(o, b, smooth=s, extra_group='lowerarm_' if spec.get('sleeve') else None, extra=spec.get('sleeve', 0.0))
+def follow(o, body, body_world):
+    """each of the cloth's vertices as a point of the body's surface: the three body vertices of the triangle it lies
+    on and its weights there, so it can be put where they are at any other shape"""
+    from mathutils.bvhtree import BVHTree
+    from mathutils.interpolate import poly_3d_calc
+    body.data.calc_loop_triangles()
+    tris = [tuple(t.vertices) for t in body.data.loop_triangles]
+    pts = [Vector(p) for p in body_world]
+    bvh = BVHTree.FromPolygons(pts, tris)
+    idx = np.zeros((len(o.data.vertices), 3), np.int64); wts = np.zeros((len(o.data.vertices), 3), np.float64)
+    M = o.matrix_world
+    for v in o.data.vertices:
+        loc, _n, ti, _d = bvh.find_nearest(M @ v.co)
+        idx[v.index] = tris[ti]
+        wts[v.index] = poly_3d_calc([pts[i] for i in tris[ti]], loc)
+    return idx, wts
+
+
+def keep_off(pts, body, body_world, d, o):
+    """the cloth's points, none of them nearer than d over the body's surface (smoothing pulls cloth into hollows and
+    through the skin at its rims); puts them on the object too"""
+    from mathutils.bvhtree import BVHTree
+    body.data.calc_loop_triangles()
+    tris = [tuple(t.vertices) for t in body.data.loop_triangles]
+    bp = [Vector(p) for p in body_world]
+    bvh = BVHTree.FromPolygons(bp, tris)
+    out = np.array(pts, np.float64)
+    for i, p in enumerate(out):
+        loc, _n, ti, _d = bvh.find_nearest(Vector(p))
+        a, b, c = (bp[k] for k in tris[ti])
+        n = (b - a).cross(c - a).normalized()
+        h = (Vector(p) - loc).dot(n)
+        if h < d:
+            out[i] = tuple(Vector(p) + n * (d - h))
+    set_coords(o, out)
     return world_coords(o)
-
-
-def belt_ring(tunic_world, arm_mask, zr, center, bins=48):
-    """a leather band around the shirt between the heights zr: per direction, just outside the shirt's farthest
-    point there. Returns ring vertices (2*bins) and, per vertex, the shirt vertex it moves with"""
-    cx, cy = center
-    sel = [i for i, p in enumerate(tunic_world) if zr[0] - 0.04 <= p[2] <= zr[1] + 0.04 and not arm_mask[i]]
-    rad = [0.0] * bins
-    for i in sel:
-        p = tunic_world[i]
-        a = int((math.atan2(p[1] - cy, p[0] - cx) + math.pi) / (2 * math.pi) * bins) % bins
-        rad[a] = max(rad[a], math.hypot(p[0] - cx, p[1] - cy))
-    for _ in range(3):
-        rad = [max(rad[i], 0.5 * (rad[i - 1] + rad[(i + 1) % bins])) for i in range(bins)]
-    ring = []
-    for z in zr:
-        for i in range(bins):
-            a = (i + 0.5) / bins * 2 * math.pi - math.pi
-            ring.append((cx + math.cos(a) * (rad[i] + 0.006), cy + math.sin(a) * (rad[i] + 0.006), z))
-    return np.array(ring), sel
 
 
 # ---------------------------------------------------------------- textures (once)
@@ -373,6 +467,30 @@ def save_jpg(src, dst, size, gray=False, alpha_png=False):
     bpy.context.scene.render.image_settings.quality = 85
     im.save()
     bpy.data.images.remove(im)
+
+
+def eye_recoloured(src, dst, colour, size=256):
+    """MakeHuman's eye texture with the iris in another colour: its light and dark kept, the white and the pupil as they are"""
+    im = bpy.data.images.load(src)
+    if im.size[0] != size:
+        im.scale(size, size)
+    px = np.empty(size * size * 4, np.float32); im.pixels.foreach_get(px); px = px.reshape(size, size, 4)
+    rgb = px[..., :3]
+    y, x = (np.mgrid[0:size, 0:size] + 0.5) / size
+    d = np.minimum(np.hypot(x - 0.703, y - 0.707), np.hypot(x - 0.293, y - 0.297))   # the two irises of the sheet
+    mx, mn = rgb.max(axis=2), rgb.min(axis=2)
+    sat = (mx - mn) / np.maximum(mx, 1e-3)
+    m = np.clip((sat - 0.12) / 0.14, 0, 1) * np.clip((0.150 - d) / 0.02, 0, 1)
+    lum = rgb @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    ref = np.percentile(lum[m > 0.9], 75)
+    c = np.array([int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)], np.float32) ** 2.2
+    gain = np.clip(lum / ref, 0, 1.5) ** 1.3
+    new = (c[None, None, :] * gain[..., None] + 0.10 * np.clip(gain - 1, 0, 1)[..., None]) ** (1 / 2.2)
+    px[..., :3] = rgb * (1 - m[..., None]) + np.clip(new, 0, 1) * m[..., None]
+    im.pixels.foreach_set(px.ravel())
+    im.filepath_raw = dst; im.file_format = 'JPEG'
+    bpy.context.scene.render.image_settings.quality = 85
+    im.save(); bpy.data.images.remove(im)
 
 
 def cloth_texture(path, n=256, seed=1, leather=False):
@@ -401,18 +519,22 @@ def textures():
     skins = []
     for sd in sorted(os.listdir(os.path.join(ASSETS, 'skins'))):
         mat = os.path.join(ASSETS, 'skins', sd, sd + '.mhmat')
-        if not os.path.exists(mat) or 'special' in sd or 'toon' in sd:
-            continue
+        if not os.path.exists(mat) or 'special' in sd or 'toon' in sd or 'caucasian' not in sd or sd.endswith('2'):
+            continue   # one skin per age and sex (the light one): the game tints it to the look's tone
         tex = [l.split(None, 1)[1].strip() for l in open(mat) if l.startswith('diffuseTexture')]
         if not tex:
             continue
-        save_jpg(os.path.join(ASSETS, 'skins', sd, os.path.basename(tex[0])), os.path.join(OUT, 'skin', sd + '.jpg'), 1024)
-        skins.append(sd)
+        name = sd.replace('_caucasian', '')   # young_male, middleage_female, ...
+        save_jpg(os.path.join(ASSETS, 'skins', sd, os.path.basename(tex[0])), os.path.join(OUT, 'skin', name + '.jpg'), 1024)
+        skins.append(name)
     eyes = []
     for f in sorted(os.listdir(os.path.join(ASSETS, 'eyes', 'materials'))):
         if f.endswith('_eye.png'):
             save_jpg(os.path.join(ASSETS, 'eyes', 'materials', f), os.path.join(OUT, 'eyes', f[:-8] + '.jpg'), 256)
             eyes.append(f[:-8])
+    for name, colour in EYES_MORE.items():
+        eye_recoloured(os.path.join(ASSETS, 'eyes', 'materials', 'blue_eye.png'), os.path.join(OUT, 'eyes', name + '.jpg'), colour)
+        eyes.append(name)
     for h in HAIR:
         d = os.path.join(ASSETS, 'hair', h)
         png = [f for f in os.listdir(d) if f.endswith('_diffuse.png') or (f.endswith('.png') and 'normal' not in f and 'thumb' not in f)]
@@ -446,89 +568,48 @@ def bake_base(b):
     human, rig = make_human(b, None)
     P = proxies(human, rig)
     J = shapes[None]['joints']
-    specs, belt_z = garment_specs(J)
-    pel = J['pelvis'][0]
     objs = {}
 
-    # garments: made on the base, then made again from every shape's helper vertices
-    for name, spec in specs.items():
-        front = pel[1] - 0.03 if spec.get('front') else None
-        o = build_garment(human, name, spec, front)
-        keyed = {}
-        for key in [None] + KEYS:
-            keyed[key] = shape_garment(o, shapes[key]['body'], spec)
-        set_coords(o, keyed[None])
-        objs[name] = (o, keyed)
-    # the tunic = shirt + its skirt (one part); a robe = shirt + long skirt (in the recipe)
-    # belt: a ring around the shirt, each ring vertex weighted as the nearest shirt vertex
-    shirt, sk = objs['shirt']
-    armg = {g.index for g in shirt.vertex_groups if g.name.startswith(('upperarm_', 'lowerarm_', 'hand_', 'clavicle_'))}
-    arm_mask = [sum(g.weight for g in v.groups if g.group in armg) > 0.2 for v in shirt.data.vertices]
-    ring0, sel = belt_ring(sk[None], arm_mask, belt_z, (pel[0], pel[1]))
-    kd = KDTree(len(sel))
-    for j, i in enumerate(sel):
-        kd.insert(Vector(sk[None][i]), j)
-    kd.balance()
-    near = [sel[kd.find(Vector(p))[1]] for p in ring0]
-    me = bpy.data.meshes.new('belt'); belt = bpy.data.objects.new('belt', me); bpy.context.collection.objects.link(belt)
-    bins = len(ring0) // 2
-    me.from_pydata([tuple(p) for p in ring0], [], [(i, (i + 1) % bins, bins + (i + 1) % bins, bins + i) for i in range(bins)])
-    me.update()
-    uv = me.uv_layers.new(name='UVMap')
-    for poly in me.polygons:
-        for li in poly.loop_indices:
-            vi = me.loops[li].vertex_index
-            uv.data[li].uv = ((vi % bins) / bins * 8, (vi // bins) * 0.25)
-    for g in shirt.vertex_groups:
-        belt.vertex_groups.new(name=g.name)
-    for vi, si in enumerate(near):
-        for g in shirt.data.vertices[si].groups:
-            belt.vertex_groups[g.group].add([vi], g.weight, 'REPLACE')
-    bk = {}
-    for key in [None] + KEYS:
-        # at that shape: around its own hips (a child's are lower), same directions
-        pk = shapes[key]['joints']['pelvis'][0]
-        r, _ = belt_ring(sk[key], arm_mask, (belt_z[0] - pel[2] + pk[2], belt_z[1] - pel[2] + pk[2]), (pk[0], pk[1]))
-        bk[key] = r
-    objs['belt'] = (belt, bk)
-
-    # body, eyes, lashes, brows, hair: the proxies themselves, at every shape
+    # the body; its underwear: the same surface where it is worn
     body = frozen_copy(human, 'body')
     keep(body, lambda p, g: g.get('body', 0) > 0)
+    names = {g.index: g.name for g in body.vertex_groups}
+    groups = [{names[g.group]: g.weight for g in v.groups} for v in body.data.vertices]
+    src = src_of(body)
+    base_w = shapes[None]['body'][src]
+    set_coords(body, base_w)                                   # stood in the T pose: the cuts are made there
+    cloth, deep = underwear_cut(b, J, base_w, groups)
+    under = cut_cloth(body, cloth)
+    idx, wts = follow(under, body, base_w)
+    def under_at(key):
+        B = shapes[key]['body'][src]
+        set_coords(under, (B[idx] * wts[:, :, None]).sum(axis=1))
+        loosen(under, 0.004, smooth=2)
+        return keep_off(world_coords(under), body, B, 0.003, under)
+    objs['underwear'] = (under, {k: under_at(k) for k in [None] + KEYS})
+    # the skin well under it is not in the file (the cloth's edges lie on skin)
+    bm = bmesh.new(); bm.from_mesh(body.data)
+    M = body.matrix_world
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if all(deep(M @ v.co) for v in f.verts)], context='FACES')
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
+    bm.to_mesh(body.data); bm.free()
     src = src_of(body)
     objs['body'] = (body, {k: shapes[k]['body'][src] for k in [None] + KEYS})
+    print(f'  body {len(body.data.vertices)} vertices, underwear {len(under.data.vertices)}')
+    # zones
+    for o in (body, under):
+        nm = {g.index: g.name for g in o.vertex_groups}
+        zs = np.array([zone_of({nm[g.group]: g.weight for g in v.groups}) for v in o.data.vertices], np.float32)
+        a = o.data.attributes.new('_ZONE', 'FLOAT', 'POINT')
+        a.data.foreach_set('value', zs)
+
+    # eyes, lashes, brows, hair: the proxies themselves, at every shape
     for n, o in P.items():
         c = frozen_copy(o, n.replace(':', '_'))
         objs[n] = (c, {k: shapes[k]['prox'][n] for k in [None] + KEYS})
-
-    # what each garment hides of the body: the body's vertices under it, not at its edge
-    hide_bits, garments = {}, ['shirt', 'tunic_skirt', 'skirt_long', 'trousers', 'boots_high', 'boots_low', 'apron', 'belt']
     bodyw = objs['body'][1][None]
-    hide = np.zeros(len(bodyw), np.int32)
-    for bit, name in enumerate(garments):
-        o, k = objs[name]
-        pts = k[None]
-        kd = KDTree(len(pts))
-        for i, p in enumerate(pts):
-            kd.insert(Vector(p), i)
-        kd.balance()
-        bm = bmesh.new(); bm.from_mesh(o.data)
-        edge = [Vector(pts[v.index]) for v in bm.verts if v.is_boundary]; bm.free()
-        ke = KDTree(max(1, len(edge)))
-        for i, p in enumerate(edge or [Vector((1e6, 0, 0))]):
-            ke.insert(p, i)
-        ke.balance()
-        lim = 0.05 if name != 'apron' else 0.0   # an apron hides nothing (it is over other clothes)
-        for i, p in enumerate(bodyw):
-            v = Vector(p)
-            if kd.find(v)[2] < lim and ke.find(v)[2] > 0.045:
-                hide[i] |= 1 << bit
-        hide_bits[name] = bit
-    a = body.data.attributes.new('_HIDE', 'FLOAT', 'POINT')
-    a.data.foreach_set('value', hide.astype(np.float32))
 
     # the export skeleton; shape keys on everything; rigged to it; exported one file each
-    mhrig = rig
     rig = ual_rig(J)
     for name, (o, keyed) in objs.items():
         set_coords(o, keyed[None])
@@ -540,7 +621,7 @@ def bake_base(b):
             sk_.data.foreach_set('co', d.ravel())
         for g in list(o.vertex_groups):
             if g.name in MH2UAL:
-                g.name = MH2UAL[g.name]
+                g.name = OUTNAME(g.name)
             else:
                 o.vertex_groups.remove(g)
         o.parent = rig
@@ -563,25 +644,23 @@ def bake_base(b):
                                   export_attributes=True, export_materials='PLACEHOLDER', export_image_format='NONE')
         return os.path.getsize(path) // 1024
     sizes = {}
-    sizes['body'] = export(os.path.join(OUT, f'{b}_body.glb'), [objs['body'][0], objs['eyes'][0], objs['lashes'][0]])
-    for name in garments:
-        sizes[name] = export(os.path.join(OUT, f'{b}_{name}.glb'), [objs[name][0]])
-    for n in P:
+    sizes['body'] = export(os.path.join(OUT, f'{b}_body.glb'), [objs['body'][0], objs['eyes'][0], objs['lashes'][0], objs['underwear'][0]])
+    for n in objs:
         if n.startswith(('hair:', 'brows:')):
             sizes[n] = export(os.path.join(OUT, f'{b}_{n.replace(":", "_")}.glb'), [objs[n][0]])
     print('  sizes kB', sizes)
 
     # joints at rest, and how each key moves them (glTF axes)
-    jbase = {MH2UAL[n]: to_gltf(h) for n, (h, l) in J.items()}
+    jbase = {OUTNAME(n): to_gltf(h) for n, (h, l) in J.items()}
     jkeys = {}
     for key in KEYS:
         d = {}
         for n, (h, l) in shapes[key]['joints'].items():
-            dd = [a - c for a, c in zip(to_gltf(h), jbase[MH2UAL[n]])]
+            dd = [a - c for a, c in zip(to_gltf(h), jbase[OUTNAME(n)])]
             if max(abs(x) for x in dd) > 1e-4:
-                d[MH2UAL[n]] = [round(x, 5) for x in dd]
+                d[OUTNAME(n)] = [round(x, 5) for x in dd]
         jkeys[key] = d
-    json.dump({'base': b, 'keys': KEYS, 'joints': jbase, 'jointKeys': jkeys, 'hideBits': hide_bits,
+    json.dump({'base': b, 'keys': KEYS, 'joints': jbase, 'jointKeys': jkeys, 'zones': ZONES,
                'height': round(max(p[2] for p in bodyw) - min(p[2] for p in bodyw), 4)},
               open(os.path.join(OUT, f'{b}.json'), 'w'), indent=1)
 
@@ -591,6 +670,14 @@ os.makedirs(OUT, exist_ok=True)
 read_ual()
 skins, eyes = textures()
 print('skins', skins); print('eyes', eyes)
-json.dump({'skins': skins, 'eyes': eyes, 'hair': HAIR, 'brows': BROWS}, open(os.path.join(OUT, 'assets.json'), 'w'), indent=1)
-for b in argv or ['m', 'f']:
+json.dump({'about': 'What people may look like (client/src/kit.js; the house checks players\' looks against it, server/src/look.rs).',
+           'v': 3, 'bases': ['m', 'f'], 'ages': AGES, 'tones': TONES, 'eyes': eyes, 'eyesMore': EYES_MORE,
+           'hair': {'m': HAIR, 'f': HAIR}, 'brows': BROWS, 'hairColors': HAIR_COLOURS, 'zones': ZONES,
+           # the sliders a player has (-1..1, the origins 0..1; 'range' where a slider ends sooner), besides height
+           'shape': {'body': ['weight', 'muscle'], 'face': list(FACE_KEYS), 'origin': ['african', 'asian'],
+                     'range': {'weight': [-0.8, 0.8], 'muscle': [-0.8, 1.0]}}},
+          open(os.path.join(OUT, 'kit.json'), 'w'), indent=1)
+for f in ('anim.glb', 'strafe.glb', 'stand.glb'):
+    shutil.copy(os.path.join(CORE, f), os.path.join(OUT, f))
+for b in [x for x in argv if x in ('m', 'f')] or ([] if 'cat' in argv else ['m', 'f']):   # 'cat': only textures and catalogue
     bake_base(b)
