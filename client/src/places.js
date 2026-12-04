@@ -451,8 +451,8 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
       }
     });
     for (const s of p.solids || []) fixed.push([s[0] + ox, s[1] + oz, s[2], s[3], s[4], s[5]]);
-    for (const n of p.npcs || []) npcs.push({ ...n, x: ox + n.pos[0], z: oz + n.pos[1] });
-    for (const n of p.guards || []) npcs.push({ ...n, role: n.role || 'guard', x: ox + n.pos[0], z: oz + n.pos[1] });
+    for (const n of p.npcs || []) npcs.push({ ...n, place: p.id, x: ox + n.pos[0], z: oz + n.pos[1] });
+    for (const n of p.guards || []) npcs.push({ ...n, place: p.id, role: n.role || 'guard', x: ox + n.pos[0], z: oz + n.pos[1] });
   }
   // nothing of a place moves (but doors and fires, which do so themselves): no matrix work each frame
   group.updateMatrixWorld(true);

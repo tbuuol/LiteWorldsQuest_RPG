@@ -816,7 +816,12 @@
      "do": "sit",
      "lift": 0.23
     }
-   ]
+   ],
+   "voice": {
+    "name": "norman",
+    "speed": 1.12,
+    "pitch": 0.94
+   }
   },
   {
    "id": "mara",
@@ -853,7 +858,12 @@
     "skin": "middleage_caucasian_female",
     "hair": "ponytail01"
    },
-   "role": "cook"
+   "role": "cook",
+   "voice": {
+    "name": "kristin",
+    "speed": 1.0,
+    "pitch": 1.0
+   }
   },
   {
    "id": "tobin",
@@ -891,7 +901,12 @@
     "hair": "short03",
     "beard": "moustache"
    },
-   "role": "woodcutter"
+   "role": "woodcutter",
+   "voice": {
+    "name": "john",
+    "speed": 1.0,
+    "pitch": 1.0
+   }
   },
   {
    "id": "pip",
@@ -945,7 +960,12 @@
      ],
      "speed": 3.0
     }
-   ]
+   ],
+   "voice": {
+    "name": "ljspeech",
+    "speed": 0.9,
+    "pitch": 1.22
+   }
   },
   {
    "id": "odo",
@@ -982,7 +1002,12 @@
     "hair": "short01",
     "beard": "moustache"
    },
-   "role": "smith"
+   "role": "smith",
+   "voice": {
+    "name": "bryce",
+    "speed": 1.05,
+    "pitch": 0.95
+   }
   }
  ],
  "paths": {

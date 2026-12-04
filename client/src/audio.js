@@ -8,6 +8,7 @@
 // Browsers only allow sound after the player has done something (a click, a key): it starts then. M mutes.
 
 const ctxClass = window.AudioContext || window.webkitAudioContext;
+const VOICE = 1.6;   // a voice against the weather's sounds
 
 export function createAudio() {
   let ctx = null, master = null, muted = false, nodes = null;
@@ -72,8 +73,26 @@ export function createAudio() {
     }
   }
 
+  // a villager's voice: a file spoken once (tools/bake/voices.py), kept after its first hearing. One voice at a time:
+  // who speaks next cuts off who spoke. Resolves to how long it speaks (seconds), 0 if there is no sound
+  const spoken = new Map();
+  let speaking = null;
+  async function say(url) {
+    start();
+    if (!ctx) return 0;
+    if (!spoken.has(url)) spoken.set(url, fetch(url).then(r => r.ok ? r.arrayBuffer() : Promise.reject(r.status)).then(b => ctx.decodeAudioData(b)).catch(() => null));
+    const buf = await spoken.get(url);
+    if (!buf) return 0;
+    if (speaking) { try { speaking.stop(); } catch (e) { /* it had ended */ } }
+    const src = ctx.createBufferSource(), g = gain(VOICE);
+    src.buffer = buf; src.connect(g).connect(master); src.start();
+    speaking = src;
+    return muted ? 0 : buf.duration;
+  }
+
   let lastFlash = 0;
   return {
+    say,
     get on() { return !!ctx && !muted; },
     /** weather (weather.js), gust: the wind's strength where the player is, covered: how sheltered (0 in the open,
      *  0.35 under a roof or a crown, 0.6 in a house with its door open, 1 in a shut house), flash: lightning (0..1) */

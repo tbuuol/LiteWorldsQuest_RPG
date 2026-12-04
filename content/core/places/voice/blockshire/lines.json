@@ -1,0 +1,122 @@
+{
+ "bram_0.mp3": {
+  "text": "Welcome to Blockshire, traveller. Warm yourself by the fire.",
+  "voice": {
+   "name": "norman",
+   "speed": 1.12,
+   "pitch": 0.94
+  }
+ },
+ "bram_1.mp3": {
+  "text": "We are few, but the world beyond the fence is wide. One day you will see it.",
+  "voice": {
+   "name": "norman",
+   "speed": 1.12,
+   "pitch": 0.94
+  }
+ },
+ "bram_2.mp3": {
+  "text": "Raiders come out of the forest every day now. Hilda and Gareth hold the gate, and Brother Anselm keeps them standing.",
+  "voice": {
+   "name": "norman",
+   "speed": 1.12,
+   "pitch": 0.94
+  }
+ },
+ "bram_3.mp3": {
+  "text": "They say a wish at the well is heard, if you give something for it.",
+  "voice": {
+   "name": "norman",
+   "speed": 1.12,
+   "pitch": 0.94
+  }
+ },
+ "mara_0.mp3": {
+  "text": "Stew is on in an hour. Bring me nothing but an appetite.",
+  "voice": {
+   "name": "kristin",
+   "speed": 1.0,
+   "pitch": 1.0
+  }
+ },
+ "mara_1.mp3": {
+  "text": "If you go out to the gate, take something sharp. And stay near the priest.",
+  "voice": {
+   "name": "kristin",
+   "speed": 1.0,
+   "pitch": 1.0
+  }
+ },
+ "mara_2.mp3": {
+  "text": "One sits on old Gorm's cart. You'll have to jump for it.",
+  "voice": {
+   "name": "kristin",
+   "speed": 1.0,
+   "pitch": 1.0
+  }
+ },
+ "tobin_0.mp3": {
+  "text": "Mind the axe. It bites wood and fingers alike.",
+  "voice": {
+   "name": "john",
+   "speed": 1.0,
+   "pitch": 1.0
+  }
+ },
+ "tobin_1.mp3": {
+  "text": "These logs won't split themselves. Well, not yet. Ask me again next season.",
+  "voice": {
+   "name": "john",
+   "speed": 1.0,
+   "pitch": 1.0
+  }
+ },
+ "tobin_2.mp3": {
+  "text": "Behind the Elder's hut, by the fence, something glitters. Not my business.",
+  "voice": {
+   "name": "john",
+   "speed": 1.0,
+   "pitch": 1.0
+  }
+ },
+ "pip_0.mp3": {
+  "text": "Tag! You're it! ...You're not very fast, are you?",
+  "voice": {
+   "name": "ljspeech",
+   "speed": 0.9,
+   "pitch": 1.22
+  }
+ },
+ "pip_1.mp3": {
+  "text": "Did you see the well glow? Mum says it grants wishes.",
+  "voice": {
+   "name": "ljspeech",
+   "speed": 0.9,
+   "pitch": 1.22
+  }
+ },
+ "pip_2.mp3": {
+  "text": "I'm the fastest in Blockshire. Also the only kid.",
+  "voice": {
+   "name": "ljspeech",
+   "speed": 0.9,
+   "pitch": 1.22
+  }
+ },
+ "odo_0.mp3": {
+  "text": "Steel wants a steady hand and a good plan. The plans I have; the hands are yours.",
+  "voice": {
+   "name": "bryce",
+   "speed": 1.05,
+   "pitch": 0.95
+  }
+ },
+ "odo_1.mp3": {
+  "text": "A blueprint gets better the more you work from it. Mine are worn smooth.",
+  "voice": {
+   "name": "bryce",
+   "speed": 1.05,
+   "pitch": 0.95
+  }
+ }
+}

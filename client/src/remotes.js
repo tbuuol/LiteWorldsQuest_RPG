@@ -80,6 +80,11 @@ export function createRemotes(scene, camera, hudEl, contentBase) {
     },
     /** the villagers' descriptions (places.npcs), to make each as it is written */
     people(list) { for (const n of list || []) npcDefs.set(n.id, n); },
+    /** the file in which the villager speaks this line of its (tools/bake/voices.py), or null: it has no voice */
+    voiceFile(id, text) {
+      const r = all.get(id), n = r && npcDefs.get(r.msg.figure), i = n && n.voice && n.lines ? n.lines.indexOf(text) : -1;
+      return i < 0 || !n.place ? null : `${contentBase}/core/places/voice/${n.place}/${n.id}_${i}.mp3`;
+    },
     /** a villager speaks: it gestures for a while */
     talking(id, ms = 5000) { const r = all.get(id); if (r) r.talkUntil = performance.now() + ms; },
     update(now, dt = 0.016) {

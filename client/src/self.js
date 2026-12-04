@@ -9,7 +9,8 @@ import * as THREE from 'three';
 import { personFor, createBody } from './figure.js';
 
 const EYES_UP = 0.075, EYES_FWD = 0.11;   // the eyes from the head bone's root: up, and forward along the look
-const BOB = 6;                            // how quickly the camera follows the head up and down (1/s): damps the bob
+const SWAY = 2.5;                         // how quickly the camera follows the head fore, aft and sideways (1/s)
+const BOB = 2;                            // how quickly the camera follows the head up and down (1/s): damps the bob
 const NEAR = 0.05;
 
 /** a share (0..1) per vertex of the head bone, and a material of its own that does not draw it (shadows still do) */
@@ -42,7 +43,7 @@ function headless(mesh) {
 
 export function createSelf(scene, contentBase, camera = null) {
   let body = null, want = null, loading = Promise.resolve();
-  let bones = null, eyeY = null;
+  let bones = null, offY = null, offF = null, offS = 0;
   const q = new THREE.Quaternion(), qp = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), side = new THREE.Vector3();
   const head = new THREE.Vector3();
 
@@ -95,9 +96,18 @@ export function createSelf(scene, contentBase, camera = null) {
       // the eyes: in front of the head bone along the look, a little up; following its bob only slowly
       if (camera && bones['Head']) {
         bones['Head'].getWorldPosition(head);
-        const y = head.y + EYES_UP;
-        eyeY = eyeY === null || Math.abs(y - eyeY) > 0.5 ? y : eyeY + (y - eyeY) * Math.min(1, dt * BOB);
-        camera.position.set(head.x - Math.sin(yaw) * EYES_FWD, eyeY, head.z - Math.cos(yaw) * EYES_FWD);
+        // up and down likewise, measured from the feet (the ground and a jump carry the eyes at once): the library's
+        // jog lifts and drops the hips 23 cm twice a second; the eyes take a few centimetres of that
+        const y = head.y + EYES_UP - pos.y;
+        offY = offY === null || Math.abs(y - offY) > 0.5 ? y : offY + (y - offY) * Math.min(1, dt * BOB);
+        const eyeY = pos.y + offY;
+        // sideways and along the way the eyes do not ride the head's every step: a jog throws the head a few
+        // centimetres fore and aft twice a second, and eyes that did the same would see the world come on in jolts.
+        // They keep where the head is on the whole (ahead of the chest when the body leans into a run), slowly
+        const sn = Math.sin(yaw), cs = Math.cos(yaw), dx = head.x - pos.x, dz = head.z - pos.z;
+        const f = -dx * sn - dz * cs, s = dx * cs - dz * sn, k = Math.min(1, dt * SWAY);
+        if (offF === null || Math.abs(f - offF) > 0.5) { offF = f; offS = s; } else { offF += (f - offF) * k; offS += (s - offS) * k; }
+        camera.position.set(pos.x - sn * (offF + EYES_FWD) + cs * offS, eyeY, pos.z - cs * (offF + EYES_FWD) - sn * offS);
       }
     },
   };

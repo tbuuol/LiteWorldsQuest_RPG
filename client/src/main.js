@@ -196,7 +196,14 @@ async function start() {
     look(m) { if (me && m.id === me.id) { myLook = m.look; own.set(me.id, m.look); } else remotes.setLook(m.id, m.look); },
     snap(tick, list) { remotes.snap(list); },
     fix(seq, x, y, z) { player.fix(x, y, z); },
-    say(m) { line(m.from, m.text, !!m.npc); if (m.npc) remotes.talking(m.npc); },
+    say(m) {
+      line(m.from, m.text, !!m.npc);
+      if (!m.npc) return;
+      remotes.talking(m.npc);
+      // its voice, if it has one; it gestures as long as it speaks
+      const file = remotes.voiceFile(m.npc, m.text);
+      if (file) audio.say(file).then(s => { if (s) remotes.talking(m.npc, s * 1000 + 300); });
+    },
     door(m) { places.setDoors({ [m.id]: m.open }); },
     switch(m) { places.setSwitches({ [m.id]: m.on }); },
     close(why) { closed = why; },
