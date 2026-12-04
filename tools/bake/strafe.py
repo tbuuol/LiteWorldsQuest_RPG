@@ -1,9 +1,14 @@
 """Sidestep clips for the standard people, made the way an animator would: the feet are placed (when they stand,
 when and how they swing), the legs follow by IK, the upper body is the library's idle; then baked into plain clips
-(content/core/people/std/strafe.glb). Two kinds, each to the right and to the left:
+(tools/core/people/std/strafe.glb; tools/bake/folk.py copies it into the kit). Two kinds, each to the right and to the left:
 
-  side_walk_r/l   a slow sidestep: the leading foot steps out, the other closes up; the feet never cross
-  side_run_r/l    a side shuffle (as a defender moves): both feet push off almost together, a short flight, land
+  side_walk_r/l   a cross step: going right, the left foot crosses in front of the right one, then the right one
+                  steps out into a stand again, and so on. The hips glide at one speed (no stop, hardly a bob), turn a
+                  little into the way as the leg crosses; the upper body keeps looking ahead
+  back_walk       walking backwards: shorter steps than ahead, the feet a little wider apart, the toes land first and
+                  the heel leaves last, the knees lift less, the arms swing half as far
+  back_run        the same, running: lower, quicker, a foot on the ground at every moment
+  side_run_r/l    the same step, fast: wider, lower, quicker; a foot is on the ground at every moment (no flight)
 
     blender -b --factory-startup -noaudio --python tools/bake/strafe.py
 
@@ -12,14 +17,20 @@ import bpy, os, math
 from mathutils import Vector, Matrix
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
-STD = os.path.join(ROOT, 'content', 'core', 'people', 'std')
+STD = os.path.join(ROOT, 'tools', 'core', 'people', 'std')
 FPS = 30
+FRONT = 0.15   # cross step: how far ahead of the other foot the crossing foot stands
 
 # (name, frames per cycle, metres the body moves per cycle, stance width, lift lead, lift trail, mode, hip bob)
 KINDS = [
-    ('side_walk', 30, 0.50, 0.30, 0.07, 0.07, 'step', 0.015),
-    ('side_run', 14, 0.90, 0.30, 0.13, 0.09, 'shuffle', 0.05),
+    ('side_walk', 24, 0.60, 0.42, 0.06, 0.06, 'cross', 0.008),
+    ('side_run', 18, 1.00, 0.62, 0.09, 0.09, 'cross', 0.012),
+    ('back_walk', 40, 1.05, 0.14, 0.07, 0.07, 'back', 0.012),
+    ('back_run', 22, 1.50, 0.16, 0.12, 0.12, 'back', 0.018),
 ]
+# backwards: the share of the cycle a foot swings, how far the knees stay bent (m the hips are lower), arm swing (deg)
+BACK = {'back_walk': (0.40, 0.03, 8.0), 'back_run': (0.50, 0.07, 14.0)}
+FOOT = 0.16   # ankle to toes (m): toes down lifts the ankle by that much times the sine
 
 
 def smooth(t):
@@ -30,26 +41,43 @@ def foot_offsets(kind, u, S):
     """where each foot is along the way (metres, + = the way it goes, relative to its own base) and how high it is
     lifted (0..1), at phase u of the cycle; the body stays put (the clip is in place), so a standing foot slides back"""
     name, frames, dist, width, lift_lead, lift_trail, mode, bob = kind
-    if mode == 'step':
-        # lead: swings 0..0.5, stands 0.5..1; trail: stands 0..0.5, swings 0.5..1 (each moves S/2 per swing)
-        def one(p):  # p: phase where 0..0.5 is its swing
-            if p < 0.5:
-                s = smooth(p / 0.5)
-                return -S / 4 + s * S / 2, math.sin(math.pi * p / 0.5)
-            s = (p - 0.5) / 0.5
-            return S / 4 - s * S / 2, 0.0
-        lead = one(u)
-        trail = one((u + 0.5) % 1)
-        return lead, trail
-    # shuffle: both feet in flight together for 40 % (the trail a little later), standing 60 %
-    def one(p, lag):
-        p = (p - lag) % 1
-        if p < 0.4:
-            s = smooth(p / 0.4)
-            return -S / 2 * 0.6 + s * S * 0.6, math.sin(math.pi * p / 0.4)
-        s = (p - 0.4) / 0.6
-        return S * 0.3 - s * S * 0.6, 0.0
-    return one(u, 0.0), one(u, 0.08)
+    if mode == 'cross':
+        # each foot swings 40 % of the cycle and stands 60 % (10 % on both, twice); a standing foot goes back at the
+        # body's speed, nothing else. The trail swings first and lands CROSS beyond the lead (which stands a little
+        # behind it), then the lead swings out to the stand's width. So the way per cycle is width + cross.
+        cross = S - width
+        sep = 0.5 * S - cross                    # how far apart the two feet are on average
+        def one(mid, s0, ahead, bulge):
+            p = (u - s0) % 1
+            if p < 0.4:
+                q = p / 0.4
+                return mid - 0.3 * S + smooth(q) * 0.6 * S, math.sin(math.pi * q), ahead + bulge * math.sin(math.pi * q)
+            return mid + 0.3 * S - (p - 0.4) * S, 0.0, ahead
+        return one(sep / 2, 0.55, -FRONT / 2, -0.02), one(-sep / 2, 0.05, FRONT / 2, 0.05)
+    if mode == 'back':
+        sw = BACK[name][0]
+        def one(s0):
+            p = (u - s0) % 1
+            if p < sw:
+                q = p / sw
+                return -(1 - sw) * S / 2 + smooth(q) * (1 - sw) * S, math.sin(math.pi * q), 0.0
+            return (1 - sw) * S / 2 - (p - sw) * S, 0.0, 0.0
+        return one(0.5), one(0.0)
+    raise ValueError(mode)
+
+
+def foot_pitch(name, u, s0):
+    """backwards, how the foot is turned (radians, + toes up) at phase u, its swing starting at s0: it lands toes
+    first, rolls flat, stands, the toes lift before the heel leaves, and in the air it turns toes down again"""
+    sw = BACK[name][0]
+    p = (u - s0) % 1
+    up_, down = math.radians(14), math.radians(-12)
+    if p < sw:
+        return up_ + (down - up_) * smooth(p / sw)
+    r = (p - sw) / (1 - sw)
+    if r < 0.2: return down * (1 - smooth(r / 0.2))
+    if r > 0.8: return up_ * smooth((r - 0.8) / 0.2)
+    return 0.0
 
 
 def bake_kind(rig, idle, kind, side):
@@ -62,12 +90,14 @@ def bake_kind(rig, idle, kind, side):
     fwd = up.cross(right).normalized()
     if (W @ bones['ball_l'].head_local - W @ bones['foot_l'].head_local).dot(fwd) < 0:
         fwd = -fwd
-    way = right if side == 'r' else -right
-    lead_side, trail_side = ('r', 'l') if side == 'r' else ('l', 'r')
+    way = -fwd if mode == 'back' else right if side == 'r' else -right
+    lead_side, trail_side = ('l', 'r') if side == 'l' else ('r', 'l')
+    from mathutils import Quaternion
+    holders = {}
     feet0 = {s: W @ bones[f'foot_{s}'].head_local for s in 'lr'}
     hips0 = W @ bones['pelvis'].head_local
     mid = (feet0['l'] + feet0['r']) / 2
-    base = {s: mid + (right if s == 'r' else -right) * width / 2 for s in 'lr'}
+    base = {s: mid + (right if s == 'r' else -right) * (0 if mode == 'cross' else width / 2) for s in 'lr'}
     for s in 'lr':
         base[s].z = feet0[s].z
     # targets: a foot target and a knee pole per leg
@@ -82,7 +112,7 @@ def bake_kind(rig, idle, kind, side):
         c = rig.pose.bones[f'calf_{s}'].constraints.new('IK')
         c.target = targets[s]; c.pole_target = poles[s]; c.chain_count = 2; c.pole_angle = 0.0
         holder = bpy.data.objects.new(f'foot_r_{s}', None); bpy.context.collection.objects.link(holder)
-        holder.rotation_mode = 'QUATERNION'; holder.rotation_quaternion = rest_rot[s]
+        holder.rotation_mode = 'QUATERNION'; holder.rotation_quaternion = rest_rot[s]; holders[s] = holder
         cr = rig.pose.bones[f'foot_{s}'].constraints.new('COPY_ROTATION'); cr.target = holder
     ad = rig.animation_data
     ad.action = idle
@@ -91,9 +121,14 @@ def bake_kind(rig, idle, kind, side):
     f0 = int(idle.frame_range[0]); idle_len = int(idle.frame_range[1] - idle.frame_range[0])
 
     def place(u):
-        (lx, ll), (tx, tl) = foot_offsets(kind, u, dist)
-        for s, (x, l, lift) in ((lead_side, (lx, ll, lift_lead)), (trail_side, (tx, tl, lift_trail))):
-            targets[s].location = base[s] + way * x + up * (l * lift)
+        (lx, ll, ly), (tx, tl, ty) = foot_offsets(kind, u, dist)
+        for s, (x, l, y, lift) in ((lead_side, (lx, ll, ly, lift_lead)), (trail_side, (tx, tl, ty, lift_trail))):
+            targets[s].location = base[s] + way * x + fwd * y + up * (l * lift)
+        if mode == 'back':
+            for s, s0 in ((lead_side, 0.5), (trail_side, 0.0)):
+                a = foot_pitch(name, u, s0)
+                holders[s].rotation_quaternion = Quaternion(right, a) @ rest_rot[s]
+                targets[s].location += up * (max(0.0, -a) * FOOT)
         return max(ll, tl)
 
     # the pole angle that bends the knees forward (rigs differ): try the four, keep the one with knees most ahead
@@ -109,7 +144,7 @@ def bake_kind(rig, idle, kind, side):
     for s in 'lr':
         rig.pose.bones[f'calf_{s}'].constraints['IK'].pole_angle = best[1]
     # the hips: down as the feet land, up in flight; a little lean into the way
-    out = bpy.data.actions.new(f'{name}_{side}')
+    out = bpy.data.actions.new(name if mode == 'back' else f'{name}_{side}')
     frames_list = []
     for i in range(frames + 1):
         u = (i % frames) / frames
@@ -117,10 +152,47 @@ def bake_kind(rig, idle, kind, side):
         bpy.context.scene.frame_set(f0 + (i % max(1, idle_len)))
         frames_list.append((i, airborne))
         pel = rig.pose.bones['pelvis']
-        drop = bob * (airborne - 0.5) * 2 if mode == 'shuffle' else -bob * abs(math.cos(2 * math.pi * u * 2))
+        drop = -bob * abs(math.cos(2 * math.pi * u * 2))
+        turn = Matrix.Identity(3)
+        if mode == 'cross':
+            # knees a little bent all the way (the legs reach crossed and wide without the hips going down and up);
+            # the hips turn into the way as the trail leg crosses in front (most as it lands), and back
+            drop -= 0.03 + max(0.0, width - 0.42) * 0.25
+            yaw = math.radians(3.0 + 6.0 * math.cos(2 * math.pi * (u - 0.45)))
+            sign = 1 if (Matrix.Rotation(0.1, 3, 'Z') @ fwd).dot(way) > 0 else -1
+            Wr = W.to_3x3()
+            turn = Wr.inverted() @ Matrix.Rotation(sign * yaw, 3, 'Z') @ Wr
+            chest = rig.pose.bones['spine_01'].matrix.to_3x3()
+        sway = 0.0
+        if mode == 'back':
+            sw, flex, arm = BACK[name]
+            # lowest as both feet stand, highest over the one that stands alone; the hips go a little to that side,
+            # and turn a little with the leg that reaches back
+            drop = -flex - bob * (0.5 + 0.5 * math.cos(4 * math.pi * (u - (sw + 0.5) / 2)))
+            sway = 0.015 * math.cos(2 * math.pi * (u - sw / 2))            # + to the lead's side: it stands then
+            yaw = math.radians(3.0) * math.cos(2 * math.pi * (u - sw))     # the trail has just landed behind
+            Wr = W.to_3x3()
+            turn = Wr.inverted() @ Matrix.Rotation(yaw, 3, 'Z') @ Wr
+            chest = rig.pose.bones['spine_01'].matrix.to_3x3()
         pel.location = pel.location  # keep the idle's
-        pel.matrix = Matrix.Translation((W.inverted() @ (hips0 + up * drop + way * 0.0))) @ pel.matrix.to_3x3().to_4x4()
+        lead_way = right if lead_side == 'r' else -right
+        pel.matrix = Matrix.Translation((W.inverted() @ (hips0 + up * drop + lead_way * sway))) @ (turn @ pel.matrix.to_3x3()).to_4x4()
         bpy.context.view_layer.update()
+        if mode == 'back':   # the arms: each goes ahead as its own leg reaches back
+            sp = rig.pose.bones['spine_01']
+            sp.matrix = Matrix.Translation(sp.matrix.to_translation()) @ chest.to_4x4()
+            bpy.context.view_layer.update()
+            for s, s0 in ((trail_side, 0.0), (lead_side, 0.5)):
+                ab = rig.pose.bones[f'upperarm_{s}']
+                ang = math.radians(arm) * math.cos(2 * math.pi * (u - s0 - sw))
+                h = W @ ab.matrix.to_translation()
+                Rw = Matrix.Translation(h) @ Matrix.Rotation(ang, 4, right) @ Matrix.Translation(-h)
+                ab.matrix = W.inverted() @ Rw @ W @ ab.matrix
+                bpy.context.view_layer.update()
+        if mode == 'cross':   # the upper body keeps the way it looked: only the hips turn under it
+            sp = rig.pose.bones['spine_01']
+            sp.matrix = Matrix.Translation(sp.matrix.to_translation()) @ chest.to_4x4()
+            bpy.context.view_layer.update()
         # bake this frame: every bone's visual pose as keys
         for pb in rig.pose.bones:
             m = pb.matrix.copy()
@@ -160,7 +232,7 @@ for t in list(ad.nla_tracks):
     ad.nla_tracks.remove(t)
 made = []
 for kind in KINDS:
-    for side in 'rl':
+    for side in ('b' if kind[6] == 'back' else 'rl'):
         made.append(bake_kind(rig, idle, kind, side))
 ad.action = None
 for a in made:

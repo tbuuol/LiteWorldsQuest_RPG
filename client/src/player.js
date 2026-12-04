@@ -4,8 +4,16 @@
 const WALK = 4.0, RUN = 6.8, JUMP = 5.0, GRAVITY = 14, EYE = 1.65, SEND_HZ = 15;
 // how far down one can look: not straight down into the own collar (self.js draws the body without its head)
 const LOOK_DOWN = 1.3;
-// how fast one goes sideways (A/D), of the speed ahead
-const SIDE = 0.6;
+// How fast by where one goes, of what the legs do there (figure.js): straight ahead WALK / RUN; ahead at a slant
+// (45 degrees) DIAG of that, the lower body turned into the way; straight sideways the cross step, SIDE_WALK /
+// SIDE_RUN; backwards BACK_WALK / BACK_RUN, and back at a slant between that and sideways.
+const DIAG = 0.6, SIDE_WALK = 0.75, SIDE_RUN = 1.7, BACK_WALK = 1.0, BACK_RUN = 2.2;
+function paceFor(fx, fz, run) {
+  const a = Math.atan2(Math.abs(fx), Math.abs(fz)) / (Math.PI / 4);   // 0 ahead or back, 1 at a slant, 2 sideways
+  const side = run ? SIDE_RUN : SIDE_WALK, back = fz > 0;
+  const ahead = back ? (run ? BACK_RUN : BACK_WALK) : (run ? RUN : WALK), slant = back ? (ahead + side) / 2 : ahead * DIAG;
+  return a <= 1 ? ahead + (slant - ahead) * a : slant + (side - slant) * (a - 1);
+}
 
 export function createPlayer(camera, dom, ground, net) {
   const pos = { x: 0, y: 0, z: 0 }, keys = {};
@@ -63,8 +71,7 @@ export function createPlayer(camera, dom, ground, net) {
     const len = Math.hypot(fx, fz), run = keys.ShiftLeft || keys.ShiftRight || len > 1.6;
     let moving = false;
     if (len > 0.05) {
-      const sp = (run ? RUN : WALK) * Math.min(1, len) / len;
-      fx *= SIDE;   // sideways slower than ahead: people sidestep, they do not sprint sideways
+      const sp = paceFor(fx, fz, run) * Math.min(1, len) / len;
       const s = Math.sin(yaw), c = Math.cos(yaw);
       const nx = pos.x + (fx * c + fz * s) * sp * dt, nz = pos.z + (-fx * s + fz * c) * sp * dt;
       if (ground.inside(nx, nz)) { pos.x = nx; pos.z = nz; moving = true; }
