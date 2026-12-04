@@ -145,6 +145,20 @@
    "weight",
    "muscle"
   ],
+  "build": [
+   "breast",
+   "belly",
+   "hips",
+   "bottom",
+   "shoulders",
+   "torso_long",
+   "neck_long",
+   "neck_thick",
+   "arms_long",
+   "legs_long",
+   "hands",
+   "feet"
+  ],
   "face": [
    "nose_wide",
    "nose_long",
@@ -154,7 +168,23 @@
    "cheekbones",
    "mouth_wide",
    "face_round",
-   "eyes_big"
+   "eyes_big",
+   "head_oval",
+   "head_square",
+   "forehead",
+   "ears_big",
+   "ears_out",
+   "eyes_apart",
+   "eyes_high",
+   "eyes_slant",
+   "nose_tip",
+   "nostrils",
+   "lip_upper",
+   "lip_lower",
+   "mouth_high",
+   "chin_forward",
+   "chin_long",
+   "cheeks"
   ],
   "origin": [
    "african",
@@ -168,7 +198,65 @@
    "muscle": [
     -0.8,
     1.0
+   ],
+   "head_oval": [
+    0,
+    0.6
+   ],
+   "head_square": [
+    0,
+    0.8
+   ],
+   "breast": [
+    -1,
+    0.6
+   ],
+   "belly": [
+    -0.3,
+    1
+   ],
+   "legs_long": [
+    -0.4,
+    0.4
+   ],
+   "arms_long": [
+    -0.5,
+    0.5
+   ],
+   "torso_long": [
+    -0.6,
+    0.6
+   ],
+   "neck_long": [
+    -0.7,
+    0.7
+   ],
+   "forehead": [
+    -0.6,
+    0.6
+   ],
+   "shoulders": [
+    -0.7,
+    0.7
    ]
+  },
+  "only": {
+   "breast": "f"
   }
+ },
+ "beards": {
+  "m": [
+   "stubble",
+   "short",
+   "moustache",
+   "goatee"
+  ],
+  "f": []
+ },
+ "beardTex": {
+  "stubble": "beard_stubble",
+  "short": "beard_full",
+  "moustache": "beard_full",
+  "goatee": "beard_full"
  }
 }

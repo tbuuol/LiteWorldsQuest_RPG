@@ -11,7 +11,14 @@ const EYE_COLOURS = { blue: '#4a78b0', bluegreen: '#3f8a8a', brown: '#5a3a22', b
   grey: '#7a8288', ice: '#a8c4d8', lightblue: '#7aa8d0' };
 const AGE_NAMES = { young: 'Young', middleage: 'Middle-aged', old: 'Old' };
 const SLIDER_NAMES = { height: 'Height', weight: 'Weight', muscle: 'Muscle', nose_wide: 'Nose width', nose_long: 'Nose length', nose_hump: 'Nose bridge',
-  jaw_wide: 'Jaw', chin: 'Chin', cheekbones: 'Cheekbones', mouth_wide: 'Mouth', face_round: 'Roundness', eyes_big: 'Eyes', african: 'Southerner', asian: 'Easterner' };
+  jaw_wide: 'Jaw', chin: 'Chin', cheekbones: 'Cheekbones', mouth_wide: 'Mouth', face_round: 'Roundness', eyes_big: 'Eyes', african: 'Southerner', asian: 'Easterner',
+  breast: 'Bust', belly: 'Belly', hips: 'Hips', bottom: 'Bottom', shoulders: 'Shoulders', torso_long: 'Torso length', neck_long: 'Neck length',
+  neck_thick: 'Neck width', arms_long: 'Arm length', legs_long: 'Leg length', hands: 'Hands', feet: 'Feet',
+  head_oval: 'Oval head', head_square: 'Square head', forehead: 'Forehead', ears_big: 'Ear size', ears_out: 'Ears standing out',
+  eyes_apart: 'Eyes apart', eyes_high: 'Eye height', eyes_slant: 'Eye slant', nose_tip: 'Nose tip', nostrils: 'Nostrils',
+  lip_upper: 'Upper lip', lip_lower: 'Lower lip', mouth_high: 'Mouth height', chin_forward: 'Chin forward', chin_long: 'Chin length',
+  cheeks: 'Cheeks' };
+const BEARD_NAMES = { stubble: 'Stubble', short: 'Short beard', moustache: 'Moustache', goatee: 'Goatee' };
 
 const CSS = `
 #creator { position:absolute; inset:0; z-index:70; display:flex; background:radial-gradient(ellipse at 30% 40%, #1b2420 0%, #070908 80%);
@@ -147,7 +154,8 @@ export async function openCreator({ contentBase, id, look = null, onDone, player
       <h2>Hair</h2><div data-g="hair">${chips([...cat.hair[rec.base].map(h => [h, HAIR_NAMES[h] || h]), ['', 'None']], rec.hair || '')}</div>
       <div data-g="hairColor" style="margin-top:8px">${swatches(cat.hairColors, rec.hairColor)}</div>
       <h2>Brows</h2><div data-g="brows">${chips(cat.brows.map((x, i) => [x, String(i + 1)]), rec.brows)}</div>
-      <h2>Build</h2>${slider('height', rec.height, [-1, 1])}${cat.shape.body.map(k => slider(k, rec.shape[k], rangeOf(k))).join('')}
+      ${(cat.beards?.[rec.base] || []).length ? `<h2>Beard</h2><div data-g="beard">${chips([...cat.beards[rec.base].map(x => [x, BEARD_NAMES[x] || x]), ['', 'None']], rec.beard || '')}</div>` : ''}
+      <h2>Build</h2>${slider('height', rec.height, [-1, 1])}${[...cat.shape.body, ...(cat.shape.build || [])].filter(k => !cat.shape.only?.[k] || cat.shape.only[k] === rec.base).map(k => slider(k, rec.shape[k], rangeOf(k))).join('')}
       <h2>Face</h2>${[...cat.shape.face, ...cat.shape.origin].map(k => slider(k, rec.shape[k], rangeOf(k))).join('')}`;
   }
   const rangeOf = k => cat.shape.range[k] || (cat.shape.origin.includes(k) ? [0, 1] : [-1, 1]);
@@ -169,6 +177,7 @@ export async function openCreator({ contentBase, id, look = null, onDone, player
     else if (g === 'hair') rec.hair = b.dataset.k || null;
     else if (g === 'hairColor') rec.hairColor = b.dataset.c;
     else if (g === 'brows') rec.brows = b.dataset.k;
+    else if (g === 'beard') rec.beard = b.dataset.k || null;
     else return;
     changed();
   });

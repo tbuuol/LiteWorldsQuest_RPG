@@ -91,10 +91,12 @@ export function checkLook(cat, l, { npc = false } = {}) {
   out.hair = cat.hair[b].includes(l.hair) ? l.hair : null;
   out.hairColor = cat.hairColors.includes(l.hairColor) ? l.hairColor : cat.hairColors[2];
   out.brows = cat.brows.includes(l.brows) ? l.brows : cat.brows[0];
+  out.beard = (cat.beards?.[b] || []).includes(l.beard) ? l.beard : null;
   // the sliders: each within its range (a villager's as its place says)
   const clamp = (v, lo, hi) => Math.round(Math.max(lo, Math.min(hi, Number(v) || 0)) * 100) / 100;
   out.shape = {};
-  for (const k of [...cat.shape.body, ...cat.shape.face, ...cat.shape.origin]) {
+  for (const k of [...cat.shape.body, ...(cat.shape.build || []), ...cat.shape.face, ...cat.shape.origin]) {
+    if (cat.shape.only?.[k] && cat.shape.only[k] !== b) continue;   // a slider one body alone has
     const r = npc ? [-1, 1] : cat.shape.range[k] || (cat.shape.origin.includes(k) ? [0, 1] : [-1, 1]);
     const v = clamp(l.shape?.[k], r[0], r[1]);
     if (v) out.shape[k] = v;
@@ -111,14 +113,28 @@ const natural = cat => cat.eyes.filter(e => !(cat.eyesMore && e in cat.eyesMore)
 export function diceLook(cat, seed, opts = {}) {
   const R = rng(seed);
   const base = opts.base || (R.chance(0.5) ? 'm' : 'f');
-  return checkLook(cat, { v: 3, base, age: R.chance(0.7) ? 'young' : 'middleage', tone: Math.floor(R.f() * cat.tones.length), eyes: R.pick(natural(cat)),
+  const l = checkLook(cat, { v: 3, base, age: R.chance(0.7) ? 'young' : 'middleage', tone: Math.floor(R.f() * cat.tones.length), eyes: R.pick(natural(cat)),
     hair: R.chance(0.94) ? R.pick(cat.hair[base]) : null, hairColor: R.pick(cat.hairColors.slice(0, 7)), brows: R.pick(cat.brows),
     // no two alike: a build and a face of its own, nothing extreme
-    shape: Object.fromEntries([...cat.shape.body.map(k => [k, (R.f() - 0.5) * 1.1]), ...cat.shape.face.map(k => [k, (R.f() - 0.5) * 1.3])]),
+    shape: Object.fromEntries([...cat.shape.body.map(k => [k, (R.f() - 0.5) * 1.1]), ...cat.shape.face.slice(0, 9).map(k => [k, (R.f() - 0.5) * 1.3])]),
     height: (R.f() - 0.5) * 1.5 });
+  return more(cat, l, R);
 }
 
-/** a villager as its place describes it (body: gender, age, muscle, weight, height 0..1, hair; look: skin and hair colour) */
+// what came later is rolled last, so that what a seed gave before stays as it was: the build's finer sliders, a beard
+function more(cat, l, R, { child = false, beard } = {}) {
+  for (const k of [...(cat.shape.build || []), ...cat.shape.face.slice(9)]) {
+    const r = cat.shape.range[k] || [-1, 1];
+    const v = Math.round(Math.max(r[0], Math.min(r[1], (R.f() - 0.5) * 0.9)) * 100) / 100;
+    if (v && !(cat.shape.only?.[k] && cat.shape.only[k] !== l.base)) l.shape[k] = v;
+  }
+  const beards = cat.beards?.[l.base] || [];
+  l.beard = beards.length && !child && R.chance(0.4) ? R.pick(beards) : null;
+  if (beard !== undefined) l.beard = beards.includes(beard) ? beard : null;   // as its place says
+  return l;
+}
+
+/** a villager as its place describes it (body: gender, age, muscle, weight, height 0..1, hair, beard; look: skin and hair colour) */
 export function lookForNpc(cat, n) {
   const b = n.body, look = n.look || {};
   if (!b) return diceLook(cat, n.seed ?? n.id ?? 'npc');
@@ -136,7 +152,7 @@ export function lookForNpc(cat, n) {
   l.shape = { ...l.shape, weight: two(b.weight), muscle: two(b.muscle), age: (b.age ?? 0.5) < 0.3 ? -1 + (b.age ?? 0.5) / 0.3 * 0.4 : two(b.age) * 0.7 };
   l.height = two(b.height);
   l.hairColor = /^#[0-9a-f]{6}$/i.test(look.hair || '') ? look.hair : l.hairColor;   // a villager's hair is as its place says
-  return l;
+  return more(cat, l, R, { child: (b.age ?? 0.5) < 0.3, beard: b.beard });
 }
 
 // ---------------------------------------------------------------- the shape: keys, joints, vertices
@@ -157,8 +173,9 @@ function keyWeights(shape = {}, age = 'young') {
   two(shape.weight, 'weight_hi', 'weight_lo');
   two(shape.muscle, 'muscle_hi', 'muscle_lo');
   two(shape.age, 'age_old', 'age_young');
+  two(shape.breast, 'breast_hi', 'breast_lo');
   for (const [k, v] of Object.entries(shape)) {
-    if (['weight', 'muscle', 'age'].includes(k)) continue;
+    if (['weight', 'muscle', 'age', 'breast'].includes(k)) continue;
     const x = Math.max(-1, Math.min(1, v || 0));
     if (x) w[k === 'african' ? 'race_african' : k === 'asian' ? 'race_asian' : k] = x;
   }
@@ -278,6 +295,7 @@ export async function buildPerson(contentBase, look, { share = true } = {}) {
   const wkey = Object.entries(weights).sort().map(([k, v]) => `${k}:${v.toFixed(3)}`).join(',');
   const want = [gltf(`${F}/${b}_body.glb`), gltf(`${F}/${b}_brows_${l.brows}.glb`)];
   if (l.hair) want.push(gltf(`${F}/${b}_hair_${l.hair}.glb`));
+  if (l.beard) want.push(gltf(`${F}/${b}_beard_${l.beard}.glb`));
   const [skin, body, ...rest] = await Promise.all([skinTexture(`${F}/skin/${l.age}_${b === 'm' ? 'male' : 'female'}.jpg`, cat.tones[l.tone]), ...want]);
   const root = cloneSkinned(body.scene);
   const { inv, hips } = fitJoints(root, info, weights);
@@ -306,6 +324,7 @@ export async function buildPerson(contentBase, look, { share = true } = {}) {
   // brows and hair: each one's mesh joins this skeleton (its own bones by name), shaped as the body is
   const kinds = [{ color: l.hairColor, tex: `${F}/hair/${l.brows}.png`, dark: true }];
   if (l.hair) kinds.push({ color: l.hairColor, tex: `${F}/hair/${l.hair}.png` });
+  if (l.beard) kinds.push({ color: l.hairColor, tex: `${F}/hair/${cat.beardTex[l.beard]}.png`, repeat: 1, dark: true });
   rest.forEach((g, i) => {
     const kind = kinds[i];
     const part = cloneSkinned(g.scene), meshes = [];
@@ -317,7 +336,7 @@ export async function buildPerson(contentBase, look, { share = true } = {}) {
       const solid = material(['hair', kind.tex, kind.color, kind.dark ? 'd' : ''].join('|'), () => {
         const c = new THREE.Color(kind.color);
         if (kind.dark) c.multiplyScalar(0.75);   // brows a little darker than the hair
-        return new THREE.MeshStandardMaterial({ map: texture(kind.tex), color: c, alphaTest: 0.62, side: THREE.DoubleSide, roughness: 0.75 });
+        return new THREE.MeshStandardMaterial({ map: texture(kind.tex, kind.repeat || 0), color: c, alphaTest: 0.62, side: THREE.DoubleSide, roughness: 0.75 });
       });
       m.material = solid;
       // the soft fringe over the solid middle: clean edges, not ragged ones
@@ -333,6 +352,8 @@ export async function buildPerson(contentBase, look, { share = true } = {}) {
   // height: the whole figure scaled (feet stay on the ground: the root is at the feet)
   const outer = new THREE.Group();
   outer.add(root);
+  // the soles on the ground, whatever the shape did to the legs
+  for (const [k, w] of Object.entries(weights)) root.position.y -= (info.ground?.[k] || 0) * w;
   outer.scale.setScalar(1 + 0.08 * Math.max(-1, Math.min(1, l.height || 0)));
   return { scene: outer, animations: await clips(contentBase, hips) };
 }

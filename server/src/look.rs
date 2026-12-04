@@ -49,11 +49,12 @@ impl Looks {
         out.insert("hair".into(), json!(hair));
         out.insert("hairColor".into(), json!(hair_colour));
         out.insert("brows".into(), json!(brows));
+        out.insert("beard".into(), json!(l["beard"].as_str().filter(|x| strs(&cat["beards"][base]).contains(x))));
         // the sliders: -1..1 (the origins 0..1), or the range the catalogue gives; two decimals; zero is left out
         let clamp = |v: &Value, lo: f64, hi: f64| (v.as_f64().unwrap_or(0.0).clamp(lo, hi) * 100.0).round() / 100.0;
         let mut shape = Map::new();
         let origin = strs(&cat["shape"]["origin"]);
-        for group in ["body", "face", "origin"] {
+        for group in ["body", "build", "face", "origin"] {
             for k in strs(&cat["shape"][group]) {
                 let r = &cat["shape"]["range"][k];
                 let (lo, hi) = match (r.get(0).and_then(|x| x.as_f64()), r.get(1).and_then(|x| x.as_f64())) {

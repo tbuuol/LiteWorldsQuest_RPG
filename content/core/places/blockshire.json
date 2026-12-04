@@ -798,7 +798,8 @@
     "weight": 0.45,
     "height": 0.45,
     "skin": "old_caucasian_male",
-    "hair": "short02"
+    "hair": "short02",
+    "beard": "short"
    },
    "role": "elder"
   },
@@ -872,7 +873,8 @@
     "weight": 0.55,
     "height": 0.65,
     "skin": "middleage_caucasian_male",
-    "hair": "short03"
+    "hair": "short03",
+    "beard": "moustache"
    },
    "role": "woodcutter"
   },
@@ -957,7 +959,8 @@
     "weight": 0.7,
     "height": 0.55,
     "skin": "middleage_caucasian_male",
-    "hair": "short01"
+    "hair": "short01",
+    "beard": "moustache"
    },
    "role": "smith"
   }

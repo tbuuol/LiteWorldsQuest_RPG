@@ -55,14 +55,37 @@ MACRO_KEYS = {
     'age_old': {'age': 0.92}, 'age_young': {'age': 0.1875},
     'race_african': {'race': {'african': 1.0, 'asian': 0.0, 'caucasian': 0.0}},
     'race_asian': {'race': {'african': 0.0, 'asian': 1.0, 'caucasian': 0.0}},
+    'breast_hi': {'cupsize': 0.9}, 'breast_lo': {'cupsize': 0.1},
 }
 FACE_KEYS = {
     'nose_wide': ['nose/nose-scale-horiz-incr'], 'nose_long': ['nose/nose-scale-vert-incr'], 'nose_hump': ['nose/nose-hump-incr'],
     'jaw_wide': ['chin/chin-width-incr'], 'chin': ['chin/chin-prominent-incr'],
     'cheekbones': ['cheek/l-cheek-bones-incr', 'cheek/r-cheek-bones-incr'], 'mouth_wide': ['mouth/mouth-scale-horiz-incr'],
     'face_round': ['head/head-fat-incr'], 'eyes_big': ['eyes/l-eye-scale-incr', 'eyes/r-eye-scale-incr'],
+    # more of the head and the face (the first nine keep their places: looks rolled from a seed stay as they were)
+    'head_oval': ['head/head-oval'], 'head_square': ['head/head-square'], 'forehead': ['forehead/forehead-scale-vert-incr'],
+    'ears_big': ['ears/l-ear-scale-incr', 'ears/r-ear-scale-incr'], 'ears_out': ['ears/l-ear-wing-incr', 'ears/r-ear-wing-incr'],
+    'eyes_apart': ['eyes/l-eye-trans-out', 'eyes/r-eye-trans-out'], 'eyes_high': ['eyes/l-eye-trans-up', 'eyes/r-eye-trans-up'],
+    'eyes_slant': ['eyes/l-eye-corner2-up', 'eyes/r-eye-corner2-up'], 'nose_tip': ['nose/nose-point-up'],
+    'nostrils': ['nose/nose-flaring-incr'], 'lip_upper': ['mouth/mouth-upperlip-volume-incr'],
+    'lip_lower': ['mouth/mouth-lowerlip-volume-incr'], 'mouth_high': ['mouth/mouth-trans-up'],
+    'chin_forward': ['chin/chin-prognathism-incr'], 'chin_long': ['chin/chin-height-incr'],
+    'cheeks': ['cheek/l-cheek-volume-incr', 'cheek/r-cheek-volume-incr'],
 }
-KEYS = list(MACRO_KEYS) + list(FACE_KEYS)
+# the build beyond weight and muscle: one MakeHuman target each (or a pair); a slider at -1 is the target taken away
+BUILD_KEYS = {
+    'belly': ['stomach/stomach-pregnant-incr'], 'hips': ['hip/hip-scale-horiz-incr'], 'bottom': ['buttocks/buttocks-volume-incr'],
+    'shoulders': ['torso/measure-shoulder-dist-incr'], 'torso_long': ['torso/torso-scale-vert-incr'],
+    'neck_long': ['neck/neck-scale-vert-incr'], 'neck_thick': ['neck/measure-neck-circ-incr'],
+    'arms_long': ['arms/measure-upperarm-length-incr', 'arms/measure-lowerarm-length-incr'],
+    'legs_long': ['legs/measure-upperleg-height-incr', 'legs/measure-lowerleg-height-incr'],
+    'hands': ['hands/l-hand-scale-incr', 'hands/r-hand-scale-incr'], 'feet': ['feet/l-foot-scale-incr', 'feet/r-foot-scale-incr'],
+}
+TARGET_KEYS = {**FACE_KEYS, **BUILD_KEYS}
+KEYS = list(MACRO_KEYS) + list(TARGET_KEYS)
+# beards: caps cut from the face's own skin (MakeHuman has none); name -> (the picture, how far over the skin)
+BEARDS = {'stubble': ('beard_stubble', 0.0008), 'short': ('beard_full', 0.0025), 'moustache': ('beard_full', 0.0025),
+          'goatee': ('beard_full', 0.0025)}
 UAL = os.environ.get('UAL', '/root/dl/ual/x/gltf-universal-animation-library-main/glTF/AnimationLibrary_Godot_Standard.gltf')
 # MakeHuman game-engine bone -> library bone (the same 53, one each)
 MH2UAL = {'Root': 'root', 'pelvis': 'DEF-hips', 'spine_01': 'DEF-spine.001', 'spine_02': 'DEF-spine.002', 'spine_03': 'DEF-spine.003',
@@ -134,8 +157,8 @@ def make_human(base, key):
         for k, v in MACRO_KEYS[key].items():
             macro[k] = dict(v) if isinstance(v, dict) else v
     human = HumanService.create_human(macro_detail_dict=macro, mask_helpers=False)
-    if key in FACE_KEYS:
-        for rel in FACE_KEYS[key]:
+    if key in TARGET_KEYS:
+        for rel in TARGET_KEYS[key]:
             TargetService.load_target(human, target_path(rel), weight=1.0)
     rig = HumanService.add_builtin_rig(human, 'game_engine')
     pose_to_ual(rig)
@@ -450,6 +473,71 @@ def keep_off(pts, body, body_world, d, o):
     return world_coords(o)
 
 
+def beards(body, bodykeyed, keys):
+    """beards as caps of the face's own skin, each cut along a shape (as the underwear), following the face through
+    every key, a little over the skin. A cap's v runs from 0 at its rim to 1 inside (the picture fades out at v 0),
+    its u across the face (the picture's fine grain). Returns {'beard:<name>': (object, {key: coordinates})}"""
+    bodyw = bodykeyed[None]
+    ztop = bodyw[:, 2].max()
+    head = bodyw[bodyw[:, 2] > ztop - 0.25]
+    mid = head[np.abs(head[:, 0]) < 0.012]
+    nose = mid[(mid[:, 2] > ztop - 0.20) & (mid[:, 2] < ztop - 0.08)]
+    yn, zn = nose[nose[:, 1].argmin()][1:]                          # the nose's tip (the face is at -y)
+    lip = mid[(mid[:, 2] > zn - 0.045) & (mid[:, 2] < zn - 0.014)]
+    zm = lip[lip[:, 1].argmin()][2] - 0.007                         # the mouth's line: just under the upper lip's front
+    ch = mid[(mid[:, 2] > zn - 0.095) & (mid[:, 2] < zm - 0.02)]
+    zch = ch[ch[:, 1].argmin()][2] - 0.02                           # under the chin
+    side = head[(head[:, 2] > zn - 0.03) & (head[:, 2] < zn + 0.04)]
+    ear = side[side[:, 0].argmax()]                                 # the ear: what stands out furthest
+    ye, zee = ear[1], min(ear[2], zn + 0.008)                       # its middle is about level with the nose
+    print('  beard marks: nose %.3f %.3f, mouth %.3f, under chin %.3f, ear %.3f %.3f' % (yn, zn, zm, zch, ye, zee))
+    clamp = lambda x: min(1.0, max(0.0, x))
+    back = lambda p: clamp((p[1] - yn) / (ye - yn))                 # 0 at the nose's tip, 1 at the ear
+    lower = lambda p: zch - 0.012 + (zee - 0.055 - (zch - 0.012)) * back(p)        # along the jaw, a little under it
+    def upper(p):                                                   # the cheek's line: from the mouth's corner up to the ear;
+        x = abs(p[0])                                               # at the middle up to under the nose (the moustache)
+        w = clamp(0.55 * clamp((x - 0.03) / 0.038) + 0.45 * back(p))
+        return max(zm + 0.012 + (zee - 0.004 - (zm + 0.012)) * w ** 1.2, zn - 0.014 - 1.2 * max(0.0, x - 0.022))
+    # > 0 outside the lips (an oval), counted threefold: the beard comes close to them before it thins out
+    lips = lambda p: (math.hypot(p[0] / 0.026, (p[2] - (zm - 0.001)) / 0.010) - 1) * 0.010 * 3
+    shapes = {
+        'full': lambda p: min(upper(p) - p[2], p[2] - lower(p), (ye - 0.014) - p[1], lips(p)),
+        'moustache': lambda p: min((zn - 0.014) - p[2], p[2] - (zm + 0.006) + 0.9 * max(0.0, abs(p[0]) - 0.022), 0.036 - abs(p[0]), (yn + 0.05) - p[1]),
+        'goatee': lambda p: min((zn - 0.014) - p[2], p[2] - lower(p), 0.034 - abs(p[0]), (yn + 0.06) - p[1], lips(p)),
+    }
+    out = {}
+    fade = {'moustache': 0.004, 'goatee': 0.006, 'short': 0.006}                    # how far in from its rim a beard is thin
+    for name, (_tex, off) in BEARDS.items():
+        f = shapes.get(name, shapes['full'])
+        set_coords(body, bodyw)
+        cap = cut_cloth(body, f)
+        cap.name = 'beard_' + name
+        idx, wts = follow(cap, body, bodyw)
+        keyed = {k: keep_off((bodykeyed[k][idx] * wts[:, :, None]).sum(axis=1), body, bodykeyed[k], off, cap) for k in keys}
+        set_coords(cap, keyed[None])
+        uvl = cap.data.uv_layers.active.data
+        for l in cap.data.loops:
+            q = bodyw[idx[l.vertex_index]] * wts[l.vertex_index][:, None]
+            q = q.sum(axis=0)
+            uvl[l.index].uv = (q[0] * 9.0 + q[2] * 5.0, 0.02 + 0.96 * clamp(f(q) / fade.get(name, 0.016)))
+        print(f'  beard {name}: {len(cap.data.vertices)} vertices')
+        out['beard:' + name] = (cap, keyed)
+    return out
+
+
+def beard_texture(path, strength, n=256):
+    """a beard's picture: fine grain across (u, repeating), from nothing at the rim (v 0) to `strength` inside"""
+    rng = np.random.default_rng(11)
+    grain = rng.random((n, n)) * 0.5 + np.repeat(rng.random((n // 4, n)), 4, axis=0) * 0.5      # short streaks along v
+    v = ((np.arange(n) + 0.5) / n)[:, None]
+    px = np.zeros((n, n, 4), np.float32)
+    px[..., :3] = (0.66 + 0.22 * grain)[..., None]
+    px[..., 3] = np.clip(strength * np.clip(v / 0.55, 0, 1) ** 1.2 * (0.82 + 0.36 * grain) , 0, 1)
+    im = bpy.data.images.new('beard', n, n, alpha=True)
+    im.pixels.foreach_set(px.ravel())
+    im.filepath_raw = path; im.file_format = 'PNG'; im.save(); bpy.data.images.remove(im)
+
+
 # ---------------------------------------------------------------- textures (once)
 def save_jpg(src, dst, size, gray=False, alpha_png=False):
     im = bpy.data.images.load(src)
@@ -545,6 +633,8 @@ def textures():
         save_jpg(os.path.join(d, png[0]), os.path.join(OUT, 'hair', b + '.png'), 256, gray=True, alpha_png=True)
     d = os.path.join(ASSETS, 'eyelashes', 'eyelashes01')
     save_jpg(os.path.join(d, 'eyelashes01.png'), os.path.join(OUT, 'hair', 'eyelashes01.png'), 256, alpha_png=True)
+    beard_texture(os.path.join(OUT, 'hair', 'beard_stubble.png'), 0.50)
+    beard_texture(os.path.join(OUT, 'hair', 'beard_full.png'), 1.0)
     cloth_texture(os.path.join(OUT, 'tex', 'linen.jpg'), seed=3)
     cloth_texture(os.path.join(OUT, 'tex', 'leather.jpg'), seed=5, leather=True)
     return skins, eyes
@@ -611,13 +701,19 @@ def bake_base(b):
 
     # the export skeleton; shape keys on everything; rigged to it; exported one file each
     rig = ual_rig(J)
+    if b == 'm':
+        objs.update(beards(objs['body'][0], objs['body'][1], [None] + KEYS))
     for name, (o, keyed) in objs.items():
         set_coords(o, keyed[None])
         o.shape_key_add(name='Basis', from_mix=False)
         Mi = o.matrix_world.inverted()
+        base_co = np.array([tuple(v.co) for v in o.data.vertices], np.float32)
         for key in KEYS:
             sk_ = o.shape_key_add(name=key, from_mix=False)
             d = np.array([tuple(Mi @ Vector(p)) for p in keyed[key]], np.float32)
+            # what a key moves by less than a third of a millimetre it does not move: the file keeps only what moves
+            still = np.abs(d - base_co).max(axis=1) < 0.0003
+            d[still] = base_co[still]
             sk_.data.foreach_set('co', d.ravel())
         for g in list(o.vertex_groups):
             if g.name in MH2UAL:
@@ -646,7 +742,7 @@ def bake_base(b):
     sizes = {}
     sizes['body'] = export(os.path.join(OUT, f'{b}_body.glb'), [objs['body'][0], objs['eyes'][0], objs['lashes'][0], objs['underwear'][0]])
     for n in objs:
-        if n.startswith(('hair:', 'brows:')):
+        if n.startswith(('hair:', 'brows:', 'beard:')):
             sizes[n] = export(os.path.join(OUT, f'{b}_{n.replace(":", "_")}.glb'), [objs[n][0]])
     print('  sizes kB', sizes)
 
@@ -660,12 +756,18 @@ def bake_base(b):
             if max(abs(x) for x in dd) > 1e-4:
                 d[OUTNAME(n)] = [round(x, 5) for x in dd]
         jkeys[key] = d
-    json.dump({'base': b, 'keys': KEYS, 'joints': jbase, 'jointKeys': jkeys, 'zones': ZONES,
+    # how far each key takes the soles off the ground (glTF's y): the game puts them back on it
+    low = lambda k: float(objs['body'][1][k][:, 2].min())
+    ground = {k: round(low(k) - low(None), 5) for k in KEYS if abs(low(k) - low(None)) > 1e-4}
+    print('  ground', ground)
+    json.dump({'base': b, 'keys': KEYS, 'joints': jbase, 'jointKeys': jkeys, 'ground': ground, 'zones': ZONES,
                'height': round(max(p[2] for p in bodyw) - min(p[2] for p in bodyw), 4)},
               open(os.path.join(OUT, f'{b}.json'), 'w'), indent=1)
 
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+if 'quick' in argv:        # a look at the base alone, without its shape keys (minutes saved; not for delivery)
+    KEYS[:] = []
 os.makedirs(OUT, exist_ok=True)
 read_ual()
 skins, eyes = textures()
@@ -674,8 +776,13 @@ json.dump({'about': 'What people may look like (client/src/kit.js; the house che
            'v': 3, 'bases': ['m', 'f'], 'ages': AGES, 'tones': TONES, 'eyes': eyes, 'eyesMore': EYES_MORE,
            'hair': {'m': HAIR, 'f': HAIR}, 'brows': BROWS, 'hairColors': HAIR_COLOURS, 'zones': ZONES,
            # the sliders a player has (-1..1, the origins 0..1; 'range' where a slider ends sooner), besides height
-           'shape': {'body': ['weight', 'muscle'], 'face': list(FACE_KEYS), 'origin': ['african', 'asian'],
-                     'range': {'weight': [-0.8, 0.8], 'muscle': [-0.8, 1.0]}}},
+           'shape': {'body': ['weight', 'muscle'], 'build': ['breast'] + list(BUILD_KEYS), 'face': list(FACE_KEYS), 'origin': ['african', 'asian'],
+                     'range': {'weight': [-0.8, 0.8], 'muscle': [-0.8, 1.0], 'head_oval': [0, 0.6], 'head_square': [0, 0.8],
+                               # MakeHuman's targets for lengths and volumes go far: a slider's end is a person still
+                               'breast': [-1, 0.6], 'belly': [-0.3, 1], 'legs_long': [-0.4, 0.4], 'arms_long': [-0.5, 0.5],
+                               'torso_long': [-0.6, 0.6], 'neck_long': [-0.7, 0.7], 'forehead': [-0.6, 0.6], 'shoulders': [-0.7, 0.7]},
+                     'only': {'breast': 'f'}},
+           'beards': {'m': list(BEARDS), 'f': []}, 'beardTex': {k: v[0] for k, v in BEARDS.items()}},
           open(os.path.join(OUT, 'kit.json'), 'w'), indent=1)
 for f in ('anim.glb', 'strafe.glb', 'stand.glb'):
     shutil.copy(os.path.join(CORE, f), os.path.join(OUT, f))
