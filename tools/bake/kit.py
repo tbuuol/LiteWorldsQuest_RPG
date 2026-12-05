@@ -877,7 +877,7 @@ json.dump({'about': 'What people may look like (client/src/kit.js; the house che
            'wear': list(WEAR_ALL), 'wearColors': WEAR_COLOURS, 'wearDefault': {k: v[3] for k, v in WEAR_ALL.items()},
            'beards': {'m': list(BEARDS), 'f': []}, 'beardTex': {k: v[0] for k, v in BEARDS.items()}},
           open(os.path.join(OUT, 'kit.json'), 'w'), indent=1)
-for f in ('anim.glb', 'strafe.glb', 'stand.glb', 'sit.glb'):
+for f in ('anim.glb', 'strafe.glb', 'stand.glb', 'sit.glb', 'work.glb'):
     shutil.copy(os.path.join(CORE, f), os.path.join(OUT, f))
 for b in [x for x in argv if x in ('m', 'f')] or ([] if 'cat' in argv else ['m', 'f']):   # 'cat': only textures and catalogue
     bake_base(b)

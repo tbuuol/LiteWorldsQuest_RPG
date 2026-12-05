@@ -67,7 +67,8 @@ def layout(h):
     iw, idp = hw - 0.3, hd - 0.3                                 # the inside: x within +-iw, z within +-idp
     hearth = lambda: add('hearth', hw - 1.2, hd - 0.82, 180)
     if h['id'] == 'kitchen':
-        hearth(); add('pot', hw - 1.2, hd - 0.77); add('firewood', hw - 2.48, idp - 0.45, 90)
+        hearth(); add('pot', hw - 1.2, hd - 1.10);   # at the hearth's front, where the cook reaches it
+        add('firewood', hw - 2.48, idp - 0.45, 90)
         add('table', 0, 0); add('stool', -0.45, -0.62); add('stool', 0.45, -0.62); add('stool', 0, 0.62); add('rug', 0, 0.2)
         add('counter', iw - 0.33, -0.6, -90); add('barrel', iw - 0.37, -idp + 0.37)
         add('shelf', -iw + 0.2, -idp + 0.62, 90); add('barrel', -iw + 0.37, 1.0); add('sacks', -iw + 0.51, idp - 0.36)

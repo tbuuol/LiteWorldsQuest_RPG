@@ -295,10 +295,10 @@ function rebind(mesh, bones, inv) {
 function clips(base, hips) {
   const key = hips.toArray().map(x => x.toFixed(3)).join(',');
   if (!clipsFor.has(key)) {
-    clipsFor.set(key, Promise.all([gltf(`${K(base)}/anim.glb`), gltf(`${K(base)}/strafe.glb`), gltf(`${K(base)}/stand.glb`), gltf(`${K(base)}/sit.glb`)]).then(([anim, side, stand, sit]) => {
+    clipsFor.set(key, Promise.all([gltf(`${K(base)}/anim.glb`), gltf(`${K(base)}/strafe.glb`), gltf(`${K(base)}/stand.glb`), gltf(`${K(base)}/sit.glb`), gltf(`${K(base)}/work.glb`)]).then(([anim, side, stand, sit, work]) => {
       const ual = anim.scene.getObjectByName('pelvis')?.position || hips;
       const k = hips.length() / Math.max(1e-6, ual.length());
-      return [...anim.animations, ...side.animations, ...stand.animations, ...sit.animations].map(closed).map(c => new THREE.AnimationClip(c.name, c.duration, c.tracks
+      return [...anim.animations, ...side.animations, ...stand.animations, ...sit.animations, ...work.animations].map(closed).map(c => new THREE.AnimationClip(c.name, c.duration, c.tracks
         .filter(t => !t.name.endsWith('.scale') && (!t.name.endsWith('.position') || t.name.startsWith('pelvis.')))
         .map(t => {
           if (!t.name.endsWith('.position')) return t;

@@ -11,6 +11,7 @@ import { buildPerson, kitCatalogue, diceLook, lookForNpc, checkLook } from './ki
 
 /** speed (m/s) at which each clip's feet keep pace with the ground */
 const NATURAL = { walk: 1.45, run: 3.1, sprint: 5.6, side_walk: 0.75, side_run: 1.67, back_walk: 0.79, back_run: 2.05 };
+const TOOL_IN = 0.03;   // the helve's middle from the knuckles' line into the palm (metres, along the palm's normal)
 const UP = new THREE.Vector3(0, 1, 0), _q = new THREE.Quaternion(), _ax = new THREE.Vector3(), _tw = new THREE.Quaternion();
 
 /**
@@ -31,6 +32,33 @@ export async function personFor(base, m, npc = null) {
     console.warn('person', m.id, e);
     return null;
   }
+}
+
+// work a villager does where it stays (state.act, from the house): its clip (tools/bake/work.py), the tool in its hand
+const WORK = { 3: ['chop', 'axe'], 4: ['forge', 'hammer'], 5: ['cook', 'ladle'] };
+const TILT = { axe: 30, hammer: 30, ladle: -25 };   // how far the helve lies aslant in the fist, its head toward the fingers (degrees; tools/bake/work.py counts on it)
+const TOOL_MAT = {};
+/** a tool, made here: its grip at the origin, standing along +y out of the fist's thumb side (the ladle hangs down) */
+function makeTool(kind) {
+  const wood = TOOL_MAT.wood ||= new THREE.MeshStandardMaterial({ color: 0x6b4a2c, roughness: 0.85 });
+  const iron = TOOL_MAT.iron ||= new THREE.MeshStandardMaterial({ color: 0x4a4d52, roughness: 0.45, metalness: 0.7 });
+  const g = new THREE.Group();
+  const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
+  if (kind === 'axe') {
+    add(new THREE.CylinderGeometry(0.017, 0.02, 0.8, 8), wood, 0, 0.2, 0);
+    // the head: the eye round the helve, the cheeks drawn out to a broad thin bit
+    add(new THREE.BoxGeometry(0.06, 0.07, 0.045), iron, 0, 0.55, 0);
+    const bit = new THREE.Shape([[0.02, -0.03], [0.1, -0.075], [0.135, -0.085], [0.135, 0.085], [0.1, 0.06], [0.02, 0.03]].map(([x, y]) => new THREE.Vector2(x, y)));
+    const cheeks = add(new THREE.ExtrudeGeometry(bit, { depth: 0.022, bevelEnabled: false }), iron, 0, 0.55, -0.011);
+  } else if (kind === 'hammer') {
+    add(new THREE.CylinderGeometry(0.014, 0.016, 0.34, 8), wood, 0, 0.09, 0);
+    add(new THREE.BoxGeometry(0.13, 0.055, 0.055), iron, 0, 0.26, 0);
+  } else {
+    add(new THREE.CylinderGeometry(0.008, 0.008, 0.64, 6), wood, 0, -0.28, 0);
+    const bowl = add(new THREE.SphereGeometry(0.045, 10, 6, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), iron, 0.03, -0.6, 0);
+    bowl.material = TOOL_MAT.bowl ||= Object.assign(iron.clone(), { side: THREE.DoubleSide });
+  }
+  return g;
 }
 
 /** wrap an angle to -PI..PI */
@@ -56,6 +84,26 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
   const v = new THREE.Vector3();   // the measured velocity, smoothed (positions come in steps)
   const bones = {};
   body.traverse(o => { if (o.isBone) bones[o.name] = o; });
+
+  // the tool it works with: in the right fist, along the line from the little finger's root to the forefinger's
+  let tool = null, toolKind = null;
+  function hold(kind) {
+    if (kind === toolKind) return;
+    if (tool) tool.removeFromParent();
+    tool = null; toolKind = kind;
+    const hand = bones.hand_r, mid = bones.middle_01_r, idx = bones.index_01_r, pinky = bones.pinky_01_r;
+    if (!kind || !hand || !mid || !idx || !pinky) return;
+    const F = mid.position.clone().normalize();
+    const A = idx.position.clone().sub(pinky.position); A.addScaledVector(F, -A.dot(F)).normalize();
+    const N = new THREE.Vector3().crossVectors(F, A);
+    tool = makeTool(kind);
+    const t = THREE.MathUtils.degToRad(TILT[kind] || 0);
+    const Y = A.clone().multiplyScalar(Math.cos(t)).addScaledVector(F, Math.sin(t)), X = F.clone().multiplyScalar(Math.cos(t)).addScaledVector(A, -Math.sin(t));
+    tool.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, N));
+    tool.position.copy(mid.position).multiplyScalar(0.8).addScaledVector(N, TOOL_IN);
+    const s = new THREE.Vector3(); hand.getWorldScale(s); tool.scale.setScalar(1 / (s.x || 1));
+    hand.add(tool);
+  }
 
   function play(name, scale) {
     if (fp && acts['fp_' + name]) name = 'fp_' + name;   // the own body: its first-person variant
@@ -90,6 +138,9 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
       let want = face, scale = 1, lower = 0;
       let clip = state.act === 2 && acts.sit ? (state.talk && acts.sit_talk ? 'sit_talk' : 'sit')
         : state.talk ? 'talk' : state.act === 1 || !acts.stand ? 'idle' : 'stand';
+      const work = WORK[state.act];
+      if (work && acts[work[0]] && !state.talk) clip = work[0];
+      hold(work ? work[1] : null);
       if (state.air) {
         clip = 'jump';
       } else if (speed > 0.35 && state.mode !== 0) {

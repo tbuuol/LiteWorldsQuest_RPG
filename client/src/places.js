@@ -259,7 +259,7 @@ function smithy(M, lights, R) {
   k.box(0.26, 0.1, 0.2, M.iron, 0.6, 0.55, -0.9); k.box(0.15, 0.13, 0.12, M.iron, 0.6, 0.66, -0.9);
   k.box(0.46, 0.14, 0.2, M.iron, 0.6, 0.79, -0.9);
   k.put(new THREE.ConeGeometry(0.075, 0.3, 8), M.iron, 0.98, 0.8, -0.9, 0, 0, -Math.PI / 2);
-  k.box(0.04, 0.04, 0.3, M.timber, 0.55, 0.9, -0.95, 0, 0.5, 0); k.box(0.1, 0.06, 0.06, M.iron, 0.5, 0.9, -1.07, 0, 0.5, 0);   // hammer
+  // (the hammer is in the smith's hand)
   // quench tub, bellows, tongs and bars on the wall
   barrelG(k, M, -1.1, 0, -0.6, 0.55, 0.3, true);
   k.box(0.68, 0.16, 0.42, M.sack, -1.12, 0.98, 0.45, 0, 0, 0.12);

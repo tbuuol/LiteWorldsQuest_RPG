@@ -45,9 +45,12 @@ pub struct Npc {
 pub const ACT_STAND: u8 = 0;
 pub const ACT_GUARD: u8 = 1;
 pub const ACT_SIT: u8 = 2;
+pub const ACT_CHOP: u8 = 3;
+pub const ACT_FORGE: u8 = 4;
+pub const ACT_COOK: u8 = 5;
 
 /// a part of a villager's day (content: "day": [{"from": hour, "at": [x, z], "via": [[x, z] ...], "face": [x, z],
-/// "do": "stand" | "guard" | "sit", "lift": metres, "round": [[x, z] ...], "speed": m/s}])
+/// "do": "stand" | "guard" | "sit" | "chop" | "forge" | "cook", "lift": metres, "round": [[x, z] ...], "speed": m/s}])
 pub struct Stage {
     pub from: f32,
     /// where it stays (after going there by `via`)
@@ -232,6 +235,9 @@ impl Places {
                             act: match d.act.as_str() {
                                 "guard" => ACT_GUARD,
                                 "sit" => ACT_SIT,
+                                "chop" => ACT_CHOP,
+                                "forge" => ACT_FORGE,
+                                "cook" => ACT_COOK,
                                 _ => ACT_STAND,
                             },
                             lift: d.lift,
