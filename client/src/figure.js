@@ -35,10 +35,23 @@ export async function personFor(base, m, npc = null) {
 }
 
 // work a villager does where it stays (state.act, from the house): its clip (tools/bake/work.py), the tool in its hand
-// (also: 6 asleep, 7 eating a loaf, 8 holding the basket out, 9 on its way with the basket over its arm)
-const WORK = { 3: ['chop', 'axe'], 4: ['forge', 'hammer'], 5: ['cook', 'ladle'], 6: ['sleep', null], 7: ['eat', 'bread'], 8: ['give', 'basket'], 9: [null, 'basket'] };
-const HANGS = { basket: true };   // hangs from the fist by its handle: upright however the hand is turned
-const CARRY_BONE = /^(clavicle|upperarm|lowerarm|hand|thumb|index|middle|ring|pinky)(_\d+)?_r$/;
+// (also: 6 asleep, 7 eating a loaf, 8 holding the basket out, 9 on its way with the basket over its arm, 11 with a
+// bucket, 12 with an armful of logs, 13 at the well's crank; 14 it sets down what it carried, 15 it takes up a
+// bucket or logs: clips played once, see update())
+const WORK = { 3: ['chop', 'axe'], 4: ['forge', 'hammer'], 5: ['cook', 'ladle'], 6: ['sleep', null], 7: ['eat', 'bread'], 8: ['give', 'basket'], 9: [null, 'basket'],
+  11: [null, 'bucket'], 12: [null, 'wood'], 13: ['draw', null] };
+const HANGS = { basket: true, bucket: true };   // hangs from the fist by its handle: upright however the hand is turned
+// one who carries: the pose (a clip of tools/bake/work.py) whose arm is laid over the walk, and which bones of it
+const ARM_R = /^(clavicle|upperarm|lowerarm|hand|thumb|index|middle|ring|pinky)(_\d+)?_r$/, ARMS = /^(clavicle|upperarm|lowerarm|hand|thumb|index|middle|ring|pinky)(_\d+)?_[lr]$/;
+const CARRY = { 9: ['carry', ARM_R], 11: ['carry_low', ARM_R], 12: ['carry_wood', ARMS] };
+// when in its clip the thing leaves the hands (put_*) or is in them (lift_*), seconds; how high a bucket's bail is
+const PUT_AT = { bucket: 1.25, wood: 1.5 }, LIFT_AT = { bucket: 1.2, wood: 1.4 }, BAIL = 0.37, LOG_R = 0.045;
+/** the angle of the well's crank at the time t of the 'draw' clip (crank() in tools/bake/work.py) */
+function crankAt(t) {
+  const w = Math.min(Math.max(t, 0) / 4.2, 1), a = 0.12, v = 1 / (1 - a);
+  const b = w < a ? v * w * w / (2 * a) : w > 1 - a ? 1 - v * (1 - w) ** 2 / (2 * a) : v * (w - a / 2);
+  return Math.PI + 2 * Math.PI * (2 * b - 0.05 * Math.sin(4 * Math.PI * b));
+}
 const TILT = { axe: 30, hammer: 30, ladle: -25 };   // how far the helve lies aslant in the fist, its head toward the fingers (degrees; tools/bake/work.py counts on it)
 const TOOL_MAT = {};
 /** a tool, made here: its grip at the origin, standing along +y out of the fist's thumb side (the ladle hangs down) */
@@ -59,6 +72,23 @@ function makeTool(kind) {
   } else if (kind === 'bread') {
     const crust = TOOL_MAT.crust ||= new THREE.MeshStandardMaterial({ color: 0xa8713a, roughness: 0.9 });
     add(new THREE.SphereGeometry(0.06, 10, 7), crust, 0, 0.035, 0).scale.set(0.8, 1.25, 0.75);
+  } else if (kind === 'bucket') {
+    // a pail of staves with two hoops: the bail's top at the origin, the pail hanging under it, water in it
+    const stave = TOOL_MAT.stave ||= new THREE.MeshStandardMaterial({ color: 0x7a5a38, roughness: 0.9, side: THREE.DoubleSide });
+    const water = TOOL_MAT.water ||= new THREE.MeshStandardMaterial({ color: 0x1a2a30, roughness: 0.08, metalness: 0.2 });
+    add(new THREE.TorusGeometry(0.13, 0.007, 5, 14, Math.PI), iron, 0, -0.13, 0);
+    add(new THREE.CylinderGeometry(0.135, 0.11, 0.24, 14, 1, true), stave, 0, -0.25, 0);
+    add(new THREE.CylinderGeometry(0.11, 0.11, 0.012, 14), stave, 0, -0.364, 0);
+    add(new THREE.CylinderGeometry(0.125, 0.125, 0.006, 14), water, 0, -0.17, 0);
+    for (const [y, r] of [[-0.18, 0.131], [-0.32, 0.118]]) add(new THREE.TorusGeometry(r, 0.006, 4, 16), iron, 0, y, 0).rotation.x = Math.PI / 2;
+  } else if (kind === 'wood') {
+    // an armful of split logs across the body: three side by side, one on top; the origin is the middle one's middle
+    const bark = TOOL_MAT.bark ||= new THREE.MeshStandardMaterial({ color: 0x5a4532, roughness: 1 });
+    const cut = TOOL_MAT.cut ||= new THREE.MeshStandardMaterial({ color: 0xc9a777, roughness: 0.9 });
+    for (const [y, z, len, r, sh, tw] of [[0, -0.095, 0.54, 0.044, 0.02, 0.05], [0, 0, 0.5, 0.045, -0.02, -0.04], [0, 0.095, 0.56, 0.043, 0.01, 0.03], [0.078, -0.047, 0.48, 0.042, -0.01, -0.06]]) {
+      const log = add(new THREE.CylinderGeometry(r, r * 0.94, len, 7), [bark, cut, cut], sh, y, z);
+      log.rotation.set(0, tw, Math.PI / 2);
+    }
   } else if (kind === 'basket') {
     // the handle's top at the origin (there the fist holds it), the handle across x, the basket hanging under it
     const wicker = TOOL_MAT.wicker ||= new THREE.MeshStandardMaterial({ color: 0x9a7a45, roughness: 0.95, side: THREE.DoubleSide });
@@ -99,6 +129,9 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
   mixer.setTime(Math.random() * 3);
   let cur = null, bodyYaw = null, twist = 0, turned = false;
   let prevAct = null, shot = null, clock = 0;   // shot: a clip played once (lying down, getting up) until `end` on the clock
+  let carried = null;                           // what it carried last ('bucket' | 'wood'): what it sets down
+  let logs = null, lying = null;                // the armful in its arms; what it has set down ({mesh, kind, y, fall})
+  const _a = new THREE.Vector3(), _b = new THREE.Vector3();
   const hipsAsPlayed = new THREE.Quaternion(), spineAsPlayed = new THREE.Quaternion();
   const last = new THREE.Vector3(), vel = new THREE.Vector3();
   let have = false;
@@ -126,18 +159,28 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
     hand.add(tool);
   }
 
-  // the arm of one who carries: the 'carry' pose's right arm, laid over whatever clip plays
-  let carryPose = null;
-  function carry() {
-    if (!carryPose) {
-      carryPose = [];
-      for (const t of acts.carry ? acts.carry.getClip().tracks : []) {
+  // the arm (or both) of one who carries: the pose's, laid over whatever clip plays
+  const carryPose = {};
+  function carry(act) {
+    const [clip, which] = CARRY[act];
+    if (!carryPose[clip]) {
+      carryPose[clip] = [];
+      for (const t of acts[clip] ? acts[clip].getClip().tracks : []) {
         const [name, what] = t.name.split('.');
-        if (what === 'quaternion' && CARRY_BONE.test(name) && bones[name]) carryPose.push([bones[name], new THREE.Quaternion().fromArray(t.values)]);
+        if (what === 'quaternion' && which.test(name) && bones[name]) carryPose[clip].push([bones[name], new THREE.Quaternion().fromArray(t.values)]);
       }
     }
-    for (const [b, q] of carryPose) b.quaternion.copy(q);
+    for (const [b, q] of carryPose[clip]) b.quaternion.copy(q);
   }
+  // what lies where it was set down, until it is taken up or carried again
+  function lay(kind, x, y, z) {
+    unlay();
+    const mesh = makeTool(kind), ground = obj.position.y + (kind === 'bucket' ? BAIL : LOG_R);
+    mesh.position.set(x, Math.max(y, ground), z); mesh.rotation.y = bodyYaw || 0;
+    (obj.parent || obj).add(mesh);
+    lying = { mesh, kind, ground };
+  }
+  function unlay() { if (lying) { lying.mesh.removeFromParent(); lying = null; } }
 
   function play(name, scale, once = false) {
     if (fp && acts['fp_' + name]) name = 'fp_' + name;   // the own body: its first-person variant
@@ -155,6 +198,8 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
 
   return {
     obj, body, mixer, bones,
+    /** where the handle of the well's crank is while it draws water (else null) */
+    crank() { return cur === 'draw' && acts.draw ? crankAt(acts.draw.time) : null; },
     /**
      * pos: where it stands; look: its owner's yaw (as sent); state: {mode: 0 stand / 1 walk / 2 run, air, talk, act};
      * speed and direction are measured from the positions it is given.
@@ -176,16 +221,25 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
         : state.talk ? 'talk' : state.act === 1 || !acts.stand ? 'idle' : 'stand';
       const work = WORK[state.act];
       if (work && work[0] && acts[work[0]] && !state.talk) clip = work[0];
-      hold(work ? work[1] : null);
       // into the bed and out of it: one who was seen awake lies down (sitting on the bed, then back); one who gets
       // up (act 10, a moment before the house lets it go) sits up
       clock += dt;
       const act = state.act || 0;
       if (prevAct !== null && act !== prevAct) {
-        const name = act === 6 ? 'lie_down' : act === 10 && prevAct === 6 ? 'get_up' : null;
-        shot = name && acts[name] ? { name, end: act === 10 ? Infinity : clock + acts[name].getClip().duration - 0.1 } : null;
+        // (setting down and taking up: once, then it stands as the clip ends)
+        const lift = state.bucket ? 'bucket' : 'wood';
+        const name = act === 6 ? 'lie_down' : act === 10 && prevAct === 6 ? 'get_up' : act === 14 && carried ? 'put_' + carried : act === 15 ? 'lift_' + lift : null;
+        shot = name && acts[name] ? { name, at: clock, end: act === 10 || act === 14 || act === 15 ? Infinity : clock + acts[name].getClip().duration - 0.1 } : null;
+        if (act === 15) carried = lift;
       }
       prevAct = act;
+      if (act === 11 || act === 12) carried = work[1];
+      // what is in its hands now: the tool of its work; while it sets down or takes up, until or from the moment of the clip
+      let inHand = work ? work[1] : null;
+      if (act === 14 && shot && carried && clock - shot.at < PUT_AT[carried]) inHand = carried;
+      if (act === 15 && carried && (!shot || clock - shot.at >= LIFT_AT[carried])) inHand = carried;
+      const had = toolKind || (logs && logs.visible ? 'wood' : null);
+      if (lying && inHand === lying.kind) unlay();                 // taken up (or carried again from elsewhere)
       const once = !!shot && clock < shot.end;
       if (once) clip = shot.name;
       if (state.air) {
@@ -219,10 +273,26 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
       if (turned) { bones.pelvis.quaternion.copy(hipsAsPlayed); bones.spine_01.quaternion.copy(spineAsPlayed); turned = false; }
       play(clip, scale, once && clip === shot.name);
       mixer.update(dt);
-      if (state.act === 9) carry();
+      if (CARRY[act]) carry(act);
+      obj.updateMatrixWorld(true);
+      // set down this moment: it stays where the hands had it (the logs fall the last of the way)
+      if (act === 14 && had && !inHand && had === carried) {
+        if (had === 'bucket' && tool) { tool.getWorldPosition(_a); lay('bucket', _a.x, 0, _a.z); }
+        else if (logs) { logs.getWorldPosition(_a); lay('wood', _a.x, _a.y, _a.z); }
+      }
+      if (lying && lying.mesh.position.y > lying.ground) lying.mesh.position.y = Math.max(lying.ground, lying.mesh.position.y - dt * 1.6);
+      hold(inHand === 'wood' ? null : inHand);
+      if (inHand === 'wood' && bones.hand_l && bones.hand_r) {
+        // the armful: on the forearms, a little above and behind the wrists' middle, across the body
+        if (!logs) { logs = makeTool('wood'); obj.add(logs); }
+        logs.visible = true;
+        bones.hand_l.getWorldPosition(_a); bones.hand_r.getWorldPosition(_b);
+        _a.add(_b).multiplyScalar(0.5); _a.y += 0.065; _a.x -= Math.sin(bodyYaw) * 0.055; _a.z -= Math.cos(bodyYaw) * 0.055;
+        logs.position.copy(obj.worldToLocal(_a));
+      } else if (logs) logs.visible = false;
       if (tool && HANGS[toolKind]) {
         // upright, its handle across the body
-        obj.updateMatrixWorld(true);
+        tool.updateWorldMatrix(true, false);
         tool.parent.getWorldQuaternion(_q);
         tool.quaternion.copy(_q.invert()).multiply(_tw.setFromAxisAngle(UP, bodyYaw));
       }

@@ -223,12 +223,17 @@ function well(M, R) {
     for (let i = 0; i < 5; i++) k.box(2.6, 0.04, 0.21, M.planks, 0, 2.5 - i * 0.19 * Math.sin(0.62), s * (0.1 + i * 0.19 * Math.cos(0.62)), s * 0.62, 0, 0);
   }
   k.log(0.08, M.timber, -1.35, 2.58, 0, 1.35, 2.58, 0, 8, M.ends);
-  k.log(0.09, M.timber, -1.0, 1.6, 0, 1.0, 1.6, 0, 10, M.ends);
-  k.box(0.04, 0.32, 0.04, M.iron, 1.12, 1.48, 0); k.log(0.025, M.iron, 1.12, 1.33, 0, 1.12, 1.33, 0.2, 5);
-  k.cyl(0.012, 0.012, 0.45, M.sack, 4, 0, 1.33, 0.09);
-  barrelG(k, M, 0, 0.94, 0.09, 0.26, 0.15, true);
-  k.put(new THREE.TorusGeometry(0.16, 0.008, 4, 12), M.iron, 0, 1.2, 0.09, 0, Math.PI / 2, 0);
+  // (the winch at the height of one's chest; its crank is a thing of its own: it turns when someone draws water)
+  k.log(0.09, M.timber, -1.0, 1.25, 0, 1.0, 1.25, 0, 10, M.ends);
+  k.log(0.02, M.iron, 1.0, 1.25, 0, 1.18, 1.25, 0, 5);
+  k.cyl(0.012, 0.012, 0.45, M.sack, 4, 0, 1.03, 0.09);
+  barrelG(k, M, 0, 0.64, 0.09, 0.26, 0.15, true);
+  k.put(new THREE.TorusGeometry(0.16, 0.008, 4, 12), M.iron, 0, 0.9, 0.09, 0, Math.PI / 2, 0);
   const g = k.build();
+  const c = kit();
+  c.box(0.04, 0.22, 0.04, M.iron, 0, 0.09, 0); c.log(0.022, M.timber, 0.02, 0.18, 0, 0.24, 0.18, 0, 6);
+  const crank = c.build(); crank.position.set(1.16, 1.25, 0); crank.rotation.x = Math.PI;
+  g.add(crank); g.userData.crank = crank;
   const water = new THREE.Mesh(new THREE.CircleGeometry(0.72, 18), new THREE.MeshStandardMaterial({ color: 0x0a161c, roughness: 0.05, metalness: 0.1 }));
   water.rotation.x = -Math.PI / 2; water.position.y = 0.25; g.add(water);
   return g;
@@ -388,6 +393,7 @@ function mergeFixed(group, doors) {
 
 export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
   say('Raising Blockshire…');
+  let wellCrank = null;
   const list = ['blockshire'];
   const B = `${contentBase}/core/assets/building`;
   const [timber, planks, thatch, stone, bark, plaster] = await Promise.all([
@@ -430,7 +436,7 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
     if (p.well) {
       const [x, z] = [ox + p.well.pos[0], oz + p.well.pos[1]];
       bare.push([x, z, 1.3]);
-      const o = well(M, rng(7)); o.position.set(x, ground.height(x, z) - 0.03, z); o.rotation.y = THREE.MathUtils.degToRad(p.well.rot || 30); group.add(o);
+      const o = well(M, rng(7)); wellCrank = o.userData.crank; o.position.set(x, ground.height(x, z) - 0.03, z); o.rotation.y = THREE.MathUtils.degToRad(p.well.rot || 30); group.add(o);
     }
     if (p.forge) {
       const [x, z] = [ox + p.forge.pos[0], oz + p.forge.pos[1]];
@@ -483,6 +489,8 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
   refit();
   return {
     solids, npcs, doors, mask: grassMask(bare),
+    /** the well's crank: where its handle is (the angle from the top, as the one who turns it has it) */
+    crank(a) { if (wellCrank) wellCrank.rotation.x = a; },
     /** the doors as the house says they are (welcome: {id: open}; a door message: one) */
     setDoors(map, instant = false) {
       for (const d of doors) if (map && d.id in map) {

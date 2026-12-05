@@ -128,6 +128,7 @@ async function start() {
   clutter.setMask(places.mask); herbs.setMask(places.mask);   // no ferns or dead wood inside houses
   const remotes = createRemotes(scene, camera, $('#hud'), CONTENT);
   remotes.people(places.npcs);   // the villagers as their places describe them
+  remotes.onCrank(a => places.crank(a));
   const own = createSelf(scene, CONTENT, camera);   // the own body; the camera rides its eyes
 
   const quality = createQuality((L, lvl) => {

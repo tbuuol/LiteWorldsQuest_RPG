@@ -441,7 +441,7 @@ impl World {
                         n.moving = false;
                         n.yaw = s.yaw;
                         n.home_yaw = s.yaw;
-                        n.anim = s.act << 4;
+                        n.anim = s.act << 4 | if s.talk { places::TALKS } else { 0 };
                         n.pos[1] = self.ground.height(n.pos[0], n.pos[2]) + s.lift;
                     }
                     Some([tx, tz]) => {
@@ -458,7 +458,7 @@ impl World {
                             n.yaw = places::yaw_toward(n.pos, tx, tz);
                         }
                         n.pos = [x, self.ground.height(x, z), z];
-                        n.anim = if s.speed >= 2.5 { 2 } else { 1 } | if s.carry { places::ACT_CARRY << 4 } else { 0 };
+                        n.anim = if s.speed >= 2.5 { 2 } else { 1 } | s.carry << 4;
                     }
                 }
             }

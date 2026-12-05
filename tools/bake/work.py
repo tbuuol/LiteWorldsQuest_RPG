@@ -14,6 +14,11 @@ is put into the right hand by the client (figure.js).
   carry     one pose, the right forearm held forward for a basket (laid over the arm of one who walks)
   sleep     lying on the back, breathing; lie_down, get_up: from sitting on the bed and back (once)
             (their place is the middle of the bed, facing from its head to its foot; the ground is what one lies on)
+  draw      at the well's crank, both fists on its handle: two turns with the whole body, a breath   (5 s)
+            (the handle goes round 0.44 m ahead, 1.22 m up, 0.18 m out; crank() here is crank() in figure.js)
+  put_bucket, lift_bucket: down beside the right foot with a bent back and knees, and up again (once, 2.4 / 2.5 s)
+  put_wood, lift_wood: a deep squat, the armful let down off the forearms, the hands dusted; and up with it (once)
+  carry_low, carry_wood: one pose each, the arm that holds a bucket, both arms round an armful of logs
 Runs after standard.py (it reads anim.glb for the skeleton)."""
 import bpy, os, math
 from mathutils import Vector, Matrix, Quaternion
@@ -485,6 +490,97 @@ film('lie_down', 2.4, lambda t: lying(tr(t, [(0, 1), (0.35, 1), (1.9, 0, 's'), (
 film('get_up', 2.0, lambda t: lying(tr(t, [(0, 0), (0.25, 0), (1.7, 1, 's'), (2.0, 1)]), 0), loop=False)
 lying(0); print('sleep', {n: [round(x, 2) for x in head_of(n)] for n in ('pelvis', 'Head', 'hand_r', 'hand_l', 'foot_r', 'foot_l')})
 lying(1); print('sat up', {n: [round(x, 2) for x in head_of(n)] for n in ('pelvis', 'Head', 'hand_r', 'hand_l', 'foot_r', 'foot_l')})
+
+
+# ---------------------------------------------------------------- water and wood
+# ---- draw: the well's crank. Its handle lies across the body and goes round in the plane ahead: over the top
+# towards the body, down, away, up. Two turns, never at one speed (slower where the full bucket is heaviest), then a
+# breath with the handle held low and a look over to the rope.
+CRANK = (-0.44, 1.22, 0.18)     # the axle ahead (y) and up (z), the handle's way out from it
+DRAW_S, DRAW_TURN = 5.0, 4.2
+
+
+def crank(t):
+    """the handle's angle at t (0: on top; it comes towards the body first); figure.js has the same"""
+    w, a = min(max(t, 0.0) / DRAW_TURN, 1.0), 0.12
+    v = 1 / (1 - a)
+    b = v * w * w / (2 * a) if w < a else 1 - v * (1 - w) ** 2 / (2 * a) if w > 1 - a else v * (w - a / 2)
+    return math.pi + math.tau * (2 * b - 0.05 * math.sin(math.tau * 2 * b))
+
+
+def draw(t):
+    ph, lag = crank(t), crank(t - 0.12)
+    s, c = math.sin(lag), math.cos(lag)
+    H = Vector((0, CRANK[0] + CRANK[2] * math.sin(ph), CRANK[1] + CRANK[2] * math.cos(ph)))
+    ease_off = tr(t, [(0, 0), (4.15, 0), (4.5, 1, 's'), (4.75, 1), (5.0, 0, 's')])
+    d = Vector((0, -0.9, -0.5 - 0.2 * math.sin(ph))).normalized()        # the fingers over the bar
+    hand = {}
+    for sd, sg in (('l', 1.0), ('r', -1.0)):
+        hand[sd] = {'pos': tuple(H + Vector((sg * 0.05, 0, 0)) - d * 0.07), 'dir': tuple(d), 'thumb': (-sg, 0, 0), 'grip': 72, 'pole': (sg * 0.8, 0.45, -0.55)}
+    at_bar = Vector((0, H.y, H.z - 0.12))
+    solve(hip=(0.012 * c, -0.03 + 0.05 * s + 0.015 * ease_off, -0.045 + 0.03 * c + 0.012 * ease_off), hipr=(2.5 * c, 4 - 3 * s - 2 * c, 0),
+          spine=(3 * c, 11 - 10 * s - 7 * c - 5 * ease_off, 1.5 * s), foot={'l': (0.03, -0.14, 0, 8), 'r': (-0.06, 0.12, 0, 22)},
+          look=tuple(at_bar.lerp(Vector((1.0, -0.5, 0.75)), ease_off)), hand=hand)
+
+
+# ---- the bucket: its bail in the right fist. down: 0 upright .. 1 the bucket stands on the ground beside the right
+# foot; held: 1 its weight hangs on the arm (the body leans a little away from it), 0 the hand is empty
+B_UP, B_DOWN = Vector((-0.27, -0.02, 0.86)), Vector((-0.31, -0.17, 0.39))
+
+
+def bucket(down=0.0, held=1.0, grip=70):
+    g = B_UP.lerp(B_DOWN, down) + Vector((0, -0.07 * math.sin(down * math.pi), 0))
+    l_hang, l_thigh = Vector((0.31, 0.0, 0.90)), Vector((0.19, -0.19, 0.63))
+    solve(hip=(-0.04 * down + 0.012 * held * (1 - down), 0.10 * down, -0.03 - 0.30 * down), hipr=(-4 * down, 18 * down, -3 * down),
+          spine=(-9 * down, 30 * down, -10 * down + 3.5 * held * (1 - down)), foot={'l': (0.04, -0.06, 0, 10), 'r': (-0.05, 0.05, 0, 16)},
+          look=tuple(Vector((-0.1, -1.2, 1.35)).lerp(B_DOWN, ease(down * 1.6))),
+          hand={'r': {'pos': tuple(g + Vector((0, 0.01, 0.07))), 'dir': (0, -0.15, -1), 'thumb': (0, -1, 0), 'grip': grip, 'pole': (-0.8, 0.6, -0.2)},
+                'l': {'pos': tuple(l_hang.lerp(l_thigh, ease(down))), 'dir': (-0.1 * down, -0.25 - 0.5 * down, -1), 'thumb': (-0.5 * down, -1, 0), 'grip': 16 + 14 * down, 'pole': (0.8, 0.6, -0.3)}})
+
+
+def put_bucket(t):
+    bucket(tr(t, [(0, 0), (0.25, 0), (1.15, 1, 's'), (1.5, 1), (2.25, 0, 's'), (2.4, 0)]), tr(t, [(0, 1), (1.15, 1), (1.3, 0), (2.4, 0)]),
+           tr(t, [(0, 70), (1.2, 70), (1.42, 14, 'o'), (2.4, 16)]))
+
+
+def lift_bucket(t):
+    bucket(tr(t, [(0, 0), (0.2, 0), (1.0, 1, 's'), (1.35, 1), (2.3, 0, 's'), (2.5, 0)]), tr(t, [(0, 0), (1.25, 0), (1.5, 1), (2.5, 1)]),
+           tr(t, [(0, 16), (0.95, 14), (1.2, 70, 'i'), (2.5, 70)]))
+
+
+# ---- the armful of logs: across both forearms before the belly, the fingers round the outermost log. down: 0
+# upright .. 1 a deep squat with the arms just above the ground; held: 1 the arms carry, 0 they hang; dust: the
+# hands knocked against each other
+def wood(down=0.0, held=1.0, dust=0.0, clap=0.0):
+    hand = {}
+    for sd, sg in (('l', 1.0), ('r', -1.0)):
+        cradle = Vector((sg * 0.15, -0.31, 1.065)).lerp(Vector((sg * 0.15, -0.50, 0.22)), down)
+        hang = Vector((sg * 0.30, 0.0, 0.90)).lerp(Vector((sg * 0.33, -0.33, 0.36)), down)
+        pos = hang.lerp(cradle, ease(held)).lerp(Vector((sg * 0.05, -0.29, 1.03 + sg * 0.03 * clap)), ease(dust))
+        way = Vector((0, -0.25, -1)).lerp(Vector((0, -1, 0.25)), ease(held)).lerp(Vector((-sg * 0.45, -0.8, 0.35)), ease(dust))
+        thumb = Vector((0, -1, 0)).lerp(Vector((sg, 0, 0)), ease(held)).lerp(Vector((0, 0, 1)), ease(dust))
+        hand[sd] = {'pos': tuple(pos), 'dir': tuple(way), 'thumb': tuple(thumb), 'grip': 16 + 30 * held, 'pole': (sg * 0.7, 0.55, -0.45)}
+    solve(hip=(0, 0.12 * down + 0.015 * held * (1 - down), -0.03 - 0.50 * down), hipr=(0, 22 * down - 2 * held * (1 - down), 0),
+          spine=(0, 40 * down - 3 * held * (1 - down), 0), foot={'l': (0.06, -0.04, 0, 16), 'r': (-0.06, 0.04, 0, 16)},
+          look=tuple(Vector((0, -1.3, 1.4)).lerp(Vector((0, -0.6, 0.15)), ease(max(down * 1.5, 0.7 * dust)))), hand=hand)
+
+
+def put_wood(t):
+    wood(tr(t, [(0, 0), (0.3, 0), (1.35, 1, 's'), (1.75, 1), (2.6, 0, 's'), (3.6, 0)]), tr(t, [(0, 1), (1.4, 1), (1.75, 0, 's'), (3.6, 0)]),
+         tr(t, [(0, 0), (2.45, 0), (2.8, 1, 's'), (3.2, 1), (3.6, 0, 's')]), math.sin((t - 2.8) * math.tau * 2.5) if 2.8 < t < 3.2 else 0)
+
+
+def lift_wood(t):
+    wood(tr(t, [(0, 0), (0.25, 0), (1.2, 1, 's'), (1.65, 1), (2.9, 0, 's'), (3.2, 0)]), tr(t, [(0, 0), (0.9, 0), (1.4, 1, 's'), (3.2, 1)]))
+
+
+film('draw', DRAW_S, draw)
+for name, secs, fn in (('put_bucket', 2.4, put_bucket), ('lift_bucket', 2.5, lift_bucket), ('put_wood', 3.6, put_wood), ('lift_wood', 3.2, lift_wood)):
+    film(name, secs, fn, loop=False)
+film('carry_low', 0.2, lambda t: bucket(0, 1))
+film('carry_wood', 0.2, lambda t: wood(0, 1))
+for nm, fn in (('draw top', lambda: draw(0.9)), ('draw far', lambda: draw(1.9)), ('bucket down', lambda: bucket(1, 1)), ('wood down', lambda: wood(1, 1)), ('wood up', lambda: wood(0, 1))):
+    fn(); print(nm, {n: [round(x, 2) for x in head_of(n)] for n in ('pelvis', 'hand_r', 'hand_l', 'upperarm_r', 'foot_r', 'Head')}, 'grip', [round(x, 2) for x in helve()[0]])
 
 for act in made:
     tr = ad.nla_tracks.new(); tr.name = act.name

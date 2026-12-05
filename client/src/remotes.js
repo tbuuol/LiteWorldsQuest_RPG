@@ -27,6 +27,7 @@ export function createRemotes(scene, camera, hudEl, contentBase) {
   let loaded = 0;
   const npcDefs = new Map();   // villager id -> its description in the places (body, look, role, seed)
   const v = new THREE.Vector3(), p = new THREE.Vector3();
+  let onCrank = null;
 
   /** put the person of r together (again, after a new look), in place of what stood there */
   function dress(m, r) {
@@ -85,6 +86,8 @@ export function createRemotes(scene, camera, hudEl, contentBase) {
       const r = all.get(id), n = r && npcDefs.get(r.msg.figure), i = n && n.voice && n.lines ? n.lines.indexOf(text) : -1;
       return i < 0 || !n.place ? null : `${contentBase}/core/places/voice/${n.place}/${n.id}_${i}.mp3`;
     },
+    /** who turns the well's crank says where its handle is */
+    onCrank(fn) { onCrank = fn; },
     /** a villager speaks: it gestures for a while */
     talking(id, ms = 5000) { const r = all.get(id); if (r) r.talkUntil = performance.now() + ms; },
     update(now, dt = 0.016) {
@@ -100,7 +103,11 @@ export function createRemotes(scene, camera, hudEl, contentBase) {
         if (r.body) {
           const near = camera.position.distanceTo(p) < FIGURE_NEAR;
           r.obj.visible = near;
-          if (near) r.body.update(p, yaw, { mode: b.anim & 7, air: (b.anim & 8) !== 0, talk: now < r.talkUntil, act: r.npc ? b.anim >> 4 : 0 }, dt);
+          // a villager's anim: bits 0-1 how it moves, bit 2 it talks (with act 15: it takes up a bucket, not logs), bits 4-7 what it does
+          const act = r.npc ? b.anim >> 4 : 0, flag = r.npc && (b.anim & 4) !== 0;
+          if (near) r.body.update(p, yaw, r.npc ? { mode: b.anim & 3, air: false, talk: now < r.talkUntil || (flag && act !== 15), act, bucket: flag }
+            : { mode: b.anim & 7, air: (b.anim & 8) !== 0, talk: false, act: 0 }, dt);
+          if (near && act === 13 && onCrank) { const a = r.body.crank(); if (a !== null) onCrank(a); }
           else r.obj.position.copy(p);
         } else {
           r.obj.position.copy(p);

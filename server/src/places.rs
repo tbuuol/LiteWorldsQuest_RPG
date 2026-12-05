@@ -37,7 +37,8 @@ pub struct Npc {
     pub moving: bool,
     /// it stands still until this tick (someone speaks to it)
     pub pause_until: u32,
-    /// what the snapshot says of it: bits 0-2 how it moves (0 stands, 1 walks, 2 runs), bits 4-7 what it does (ACT_*)
+    /// what the snapshot says of it: bits 0-1 how it moves (0 stands, 1 walks, 2 runs), bit 2 it talks (TALKS),
+    /// bits 4-7 what it does (ACT_*)
     pub anim: u8,
     /// the doors it opened on its way and shuts behind it (indices into Places::doors)
     pub opened: Vec<usize>,
@@ -57,14 +58,25 @@ pub const ACT_COOK: u8 = 5;
 pub const ACT_SLEEP: u8 = 6;
 pub const ACT_EAT: u8 = 7;
 pub const ACT_GIVE: u8 = 8;
-/// not for staying: what the snapshot says of one who carries something on its way
+/// not for staying: what the snapshot says of one who carries something on its way (the basket)
 pub const ACT_CARRY: u8 = 9;
 /// not for staying: one who gets up from its bed (a moment before it leaves it)
 pub const ACT_RISE: u8 = 10;
+/// not for staying: on its way with a bucket, with an armful of logs
+pub const ACT_BUCKET: u8 = 11;
+pub const ACT_WOOD: u8 = 12;
+/// at the well's crank; setting down what it carried; taking up what it will carry
+pub const ACT_DRAW: u8 = 13;
+pub const ACT_PUT: u8 = 14;
+pub const ACT_LIFT: u8 = 15;
+/// the bit of the snapshot's anim that says: it talks (to whoever is with it); with ACT_LIFT: what it takes up is
+/// a bucket, not logs ("do": "lift_bucket")
+pub const TALKS: u8 = 4;
 
 /// a part of a villager's day (content: "day": [{"from": hour, "at": [x, z], "via": [[x, z] ...], "face": [x, z],
-/// "do": "stand" | "guard" | "sit" | "chop" | "forge" | "cook" | "sleep" | "eat" | "give", "lift": metres,
-/// "round": [[x, z] ...], "speed": m/s, "carry": true}]). Without "via" it finds its own way (Places::way).
+/// "do": "stand" | "guard" | "sit" | "chop" | "forge" | "cook" | "sleep" | "eat" | "give" | "draw" | "put" | "lift" | "lift_bucket",
+/// "lift": metres, "round": [[x, z] ...], "speed": m/s, "carry": true | "basket" | "bucket" | "wood",
+/// "talk": true}]). Without "via" it finds its own way (Places::way).
 pub struct Stage {
     pub from: f32,
     /// where it stays (after going there by `via`)
@@ -78,8 +90,18 @@ pub struct Stage {
     /// a round it goes again and again instead of staying anywhere
     pub round: Vec<[f32; 2]>,
     pub speed: f32,
-    /// it carries something on the way there
-    pub carry: bool,
+    /// what it carries on the way there (0: nothing, else ACT_CARRY, ACT_BUCKET or ACT_WOOD)
+    pub carry: u8,
+    /// it talks while it is there
+    pub talk: bool,
+}
+
+/// "carry" in a day: true (the basket) or what is carried
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum CarryFile {
+    Flag(bool),
+    Kind(String),
 }
 
 #[derive(Deserialize)]
@@ -101,7 +123,9 @@ struct StageFile {
     #[serde(default)]
     speed: Option<f32>,
     #[serde(default)]
-    carry: bool,
+    carry: Option<CarryFile>,
+    #[serde(default)]
+    talk: bool,
 }
 
 #[derive(Deserialize)]
@@ -281,17 +305,27 @@ impl Places {
                                 "sleep" => ACT_SLEEP,
                                 "eat" => ACT_EAT,
                                 "give" => ACT_GIVE,
+                                "draw" => ACT_DRAW,
+                                "put" => ACT_PUT,
+                                "lift" | "lift_bucket" => ACT_LIFT,
                                 _ => ACT_STAND,
                             },
                             lift: d.lift,
                             round: d.round.iter().map(|[ax, az]| [ax + ox, az + oz]).collect(),
                             speed: d.speed.unwrap_or(1.4).clamp(0.3, 6.0),
-                            carry: d.carry,
+                            carry: match &d.carry {
+                                Some(CarryFile::Flag(true)) => ACT_CARRY,
+                                Some(CarryFile::Kind(k)) if k == "basket" => ACT_CARRY,
+                                Some(CarryFile::Kind(k)) if k == "bucket" => ACT_BUCKET,
+                                Some(CarryFile::Kind(k)) if k == "wood" => ACT_WOOD,
+                                _ => 0,
+                            },
+                            talk: d.talk || d.act == "lift_bucket",
                         }
                     })
                     .collect();
                 if day.is_empty() {
-                    day.push(Stage { from: 0.0, at: [x, z], via: Vec::new(), yaw, act: ACT_STAND, lift: 0.0, round: Vec::new(), speed: 1.4, carry: false });
+                    day.push(Stage { from: 0.0, at: [x, z], via: Vec::new(), yaw, act: ACT_STAND, lift: 0.0, round: Vec::new(), speed: 1.4, carry: 0, talk: false });
                 }
                 day.sort_by(|a, b| a.from.total_cmp(&b.from));
                 out.npcs.push(Npc {
