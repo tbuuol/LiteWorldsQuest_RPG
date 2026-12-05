@@ -55,6 +55,8 @@ export function connect(url, on) {
     look(look) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'look', look })); },
     // only a house in dev mode answers this (local tests, screenshots)
     tp(x, z) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'tp', x, z })); },
+    /** (dev house only) set the hour of the game day */
+    hour(h) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'hour', h })); },
     close() { ws.close(); },
   };
 }

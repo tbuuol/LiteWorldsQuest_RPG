@@ -202,6 +202,7 @@ const unhidden = new Map();
  * the pieces over it (attribute _hide, a bit per piece); a triangle all of whose corners are under a worn piece is
  * left out of the index. The vertices are shared with the full geometry.
  */
+const HIDE_MIN = 40;   // triangles: a hidden patch smaller than this stays (see withoutHidden)
 function withoutHidden(geom, mask, own) {
   const at = geom.attributes._hide;
   if (!mask || !at || !geom.index) return geom;
@@ -209,7 +210,21 @@ function withoutHidden(geom, mask, own) {
   if (!own && unhidden.has(key)) return unhidden.get(key);
   const src = geom.index.array, keep = [];
   const under = i => (at.getX(i) & mask) !== 0;
-  for (let i = 0; i < src.length; i += 3) if (!(under(src[i]) && under(src[i + 1]) && under(src[i + 2]))) keep.push(src[i], src[i + 1], src[i + 2]);
+  // the hidden triangles in patches (joined by shared corners): only a large patch is skin under cloth. A few lone
+  // triangles are skin that merely hung near the cloth when the bake measured (a hand beside the tunic's skirt):
+  // left out, they were holes in the hand
+  const root = new Map(), find = v => { let r = v; while (root.get(r) !== r) r = root.get(r); root.set(v, r); return r; };
+  const hid = [];
+  for (let i = 0; i < src.length; i += 3) {
+    if (!(under(src[i]) && under(src[i + 1]) && under(src[i + 2]))) { keep.push(src[i], src[i + 1], src[i + 2]); continue; }
+    hid.push(i);
+    for (let k = 0; k < 3; k++) if (!root.has(src[i + k])) root.set(src[i + k], src[i + k]);
+    const r = find(src[i]);
+    root.set(find(src[i + 1]), r); root.set(find(src[i + 2]), r);
+  }
+  const size = new Map();
+  for (const i of hid) { const r = find(src[i]); size.set(r, (size.get(r) || 0) + 1); }
+  for (const i of hid) if (size.get(find(src[i])) < HIDE_MIN) keep.push(src[i], src[i + 1], src[i + 2]);
   const out = new THREE.BufferGeometry();
   for (const [n, a] of Object.entries(geom.attributes)) out.setAttribute(n, a);
   out.setIndex(keep);

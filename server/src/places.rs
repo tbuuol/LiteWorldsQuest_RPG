@@ -39,6 +39,12 @@ pub struct Npc {
     pub pause_until: u32,
     /// what the snapshot says of it: bits 0-2 how it moves (0 stands, 1 walks, 2 runs), bits 4-7 what it does (ACT_*)
     pub anim: u8,
+    /// the doors it opened on its way and shuts behind it (indices into Places::doors)
+    pub opened: Vec<usize>,
+    /// the end of its route lies inside something (a bed, a seat): from the last free spot it is there in one step
+    pub hop: Option<[f32; 2]>,
+    /// it is getting up until this tick (0: it is not)
+    pub rise: u32,
 }
 
 /// what a villager does where it stays
@@ -48,9 +54,17 @@ pub const ACT_SIT: u8 = 2;
 pub const ACT_CHOP: u8 = 3;
 pub const ACT_FORGE: u8 = 4;
 pub const ACT_COOK: u8 = 5;
+pub const ACT_SLEEP: u8 = 6;
+pub const ACT_EAT: u8 = 7;
+pub const ACT_GIVE: u8 = 8;
+/// not for staying: what the snapshot says of one who carries something on its way
+pub const ACT_CARRY: u8 = 9;
+/// not for staying: one who gets up from its bed (a moment before it leaves it)
+pub const ACT_RISE: u8 = 10;
 
 /// a part of a villager's day (content: "day": [{"from": hour, "at": [x, z], "via": [[x, z] ...], "face": [x, z],
-/// "do": "stand" | "guard" | "sit" | "chop" | "forge" | "cook", "lift": metres, "round": [[x, z] ...], "speed": m/s}])
+/// "do": "stand" | "guard" | "sit" | "chop" | "forge" | "cook" | "sleep" | "eat" | "give", "lift": metres,
+/// "round": [[x, z] ...], "speed": m/s, "carry": true}]). Without "via" it finds its own way (Places::way).
 pub struct Stage {
     pub from: f32,
     /// where it stays (after going there by `via`)
@@ -64,6 +78,8 @@ pub struct Stage {
     /// a round it goes again and again instead of staying anywhere
     pub round: Vec<[f32; 2]>,
     pub speed: f32,
+    /// it carries something on the way there
+    pub carry: bool,
 }
 
 #[derive(Deserialize)]
@@ -84,6 +100,8 @@ struct StageFile {
     round: Vec<[f32; 2]>,
     #[serde(default)]
     speed: Option<f32>,
+    #[serde(default)]
+    carry: bool,
 }
 
 #[derive(Deserialize)]
@@ -163,6 +181,12 @@ pub fn yaw_toward(from: [f32; 3], to_x: f32, to_z: f32) -> u16 {
 
 pub struct Places {
     solids: Vec<Solid>,
+    /// where a villager can walk, for finding ways: cells of WAY_CELL from (x0, z0), `w` in a row; true = free
+    /// (doors count as free: a villager opens them)
+    free: Vec<bool>,
+    x0: f32,
+    z0: f32,
+    w: usize,
     pub doors: Vec<Door>,
     pub switches: Vec<Switch>,
     /// where a new traveller first stands: x, z, yaw (radians); the first place that names one
@@ -170,8 +194,24 @@ pub struct Places {
     pub npcs: Vec<Npc>,
 }
 
+/// the grid villagers find their ways on (metres), how far round the solids it reaches, a villager's radius on it
+const WAY_CELL: f32 = 0.25;
+const WAY_RIM: f32 = 12.0;
+const WAY_BODY: f32 = 0.3;
+
 /// how near one must stand to a door to open or shut it (metres)
 pub const DOOR_REACH: f32 = 2.6;
+
+impl Solid {
+    /// does a body of radius `r` at (x, z) touch the box?
+    fn hit(&self, x: f32, z: f32, r: f32) -> bool {
+        let (dx, dz) = (x - self.cx, z - self.cz);
+        let (lx, lz) = (dx * self.c - dz * self.s, dx * self.s + dz * self.c); // into the box's frame
+        let (ex, ez) = (lx.abs() - self.hx, lz.abs() - self.hz);
+        let (ox, oz) = (ex.max(0.0), ez.max(0.0));
+        ox * ox + oz * oz < r * r
+    }
+}
 
 fn solid_of([cx, cz, hx, hz, deg, _h]: [f32; 6], ox: f32, oz: f32) -> Solid {
     let a = deg.to_radians();
@@ -191,7 +231,7 @@ impl Places {
             .filter(|p| p.extension().is_some_and(|e| e == "json"))
             .collect();
         files.sort();
-        let mut out = Places { solids: Vec::new(), doors: Vec::new(), switches: Vec::new(), spawn: None, npcs: Vec::new() };
+        let mut out = Places { solids: Vec::new(), free: Vec::new(), x0: 0.0, z0: 0.0, w: 0, doors: Vec::new(), switches: Vec::new(), spawn: None, npcs: Vec::new() };
         for f in files {
             let p: PlaceFile = match std::fs::read(&f).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string())) {
                 Ok(p) => p,
@@ -238,16 +278,20 @@ impl Places {
                                 "chop" => ACT_CHOP,
                                 "forge" => ACT_FORGE,
                                 "cook" => ACT_COOK,
+                                "sleep" => ACT_SLEEP,
+                                "eat" => ACT_EAT,
+                                "give" => ACT_GIVE,
                                 _ => ACT_STAND,
                             },
                             lift: d.lift,
                             round: d.round.iter().map(|[ax, az]| [ax + ox, az + oz]).collect(),
                             speed: d.speed.unwrap_or(1.4).clamp(0.3, 6.0),
+                            carry: d.carry,
                         }
                     })
                     .collect();
                 if day.is_empty() {
-                    day.push(Stage { from: 0.0, at: [x, z], via: Vec::new(), yaw, act: ACT_STAND, lift: 0.0, round: Vec::new(), speed: 1.4 });
+                    day.push(Stage { from: 0.0, at: [x, z], via: Vec::new(), yaw, act: ACT_STAND, lift: 0.0, round: Vec::new(), speed: 1.4, carry: false });
                 }
                 day.sort_by(|a, b| a.from.total_cmp(&b.from));
                 out.npcs.push(Npc {
@@ -265,23 +309,198 @@ impl Places {
                     moving: false,
                     pause_until: 0,
                     anim: 0,
+                    opened: Vec::new(),
+                    hop: None,
+                    rise: 0,
                 });
             }
         }
+        out.grid();
         eprintln!("places: {} solids, {} doors, {} villagers", out.solids.len(), out.doors.len(), out.npcs.len());
         out
     }
 
     /// is a body at (x, z) inside something solid (a shut door too)?
     fn blocked(&self, x: f32, z: f32) -> bool {
-        let hit = |b: &Solid| {
-            let (dx, dz) = (x - b.cx, z - b.cz);
-            let (lx, lz) = (dx * b.c - dz * b.s, dx * b.s + dz * b.c); // into the box's frame
-            let (ex, ez) = (lx.abs() - b.hx, lz.abs() - b.hz);
-            let (ox, oz) = (ex.max(0.0), ez.max(0.0));
-            ox * ox + oz * oz < BODY * BODY
+        self.solids.iter().any(|b| b.hit(x, z, BODY)) || self.doors.iter().any(|d| !d.open && d.solid.hit(x, z, BODY))
+    }
+
+    /// does (x, z) lie inside something solid for a villager (a bed, a seat)?
+    pub fn is_inside(&self, x: f32, z: f32) -> bool {
+        self.solids.iter().any(|s| s.hit(x, z, WAY_BODY - 0.02))
+    }
+
+    /// the grid of free cells, once the solids are known
+    fn grid(&mut self) {
+        if self.solids.is_empty() {
+            return;
+        }
+        let (mut ax, mut az, mut bx, mut bz) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for s in &self.solids {
+            let r = s.hx.hypot(s.hz);
+            (ax, az, bx, bz) = (ax.min(s.cx - r), az.min(s.cz - r), bx.max(s.cx + r), bz.max(s.cz + r));
+        }
+        (self.x0, self.z0) = (ax - WAY_RIM, az - WAY_RIM);
+        self.w = ((bx - ax + 2.0 * WAY_RIM) / WAY_CELL).ceil() as usize;
+        let h = ((bz - az + 2.0 * WAY_RIM) / WAY_CELL).ceil() as usize;
+        self.free = (0..self.w * h)
+            .map(|i| {
+                let [x, z] = self.spot(i);
+                !self.solids.iter().any(|b| b.hit(x, z, WAY_BODY))
+            })
+            .collect();
+    }
+
+    fn spot(&self, i: usize) -> [f32; 2] {
+        [self.x0 + ((i % self.w) as f32 + 0.5) * WAY_CELL, self.z0 + ((i / self.w) as f32 + 0.5) * WAY_CELL]
+    }
+
+    /// the free cell nearest to (x, z)
+    fn cell_near(&self, x: f32, z: f32) -> Option<usize> {
+        let h = self.free.len() / self.w.max(1);
+        let (cx, cz) = (((x - self.x0) / WAY_CELL).floor() as i32, ((z - self.z0) / WAY_CELL).floor() as i32);
+        let mut best: Option<(f32, usize)> = None;
+        for r in 0..24i32 {
+            for dz in -r..=r {
+                for dx in -r..=r {
+                    if dx.abs().max(dz.abs()) != r {
+                        continue;
+                    }
+                    let (gx, gz) = (cx + dx, cz + dz);
+                    if gx < 0 || gz < 0 || gx as usize >= self.w || gz as usize >= h {
+                        continue;
+                    }
+                    let i = gz as usize * self.w + gx as usize;
+                    if self.free[i] {
+                        let [sx, sz] = self.spot(i);
+                        let d = (sx - x).hypot(sz - z);
+                        if best.is_none_or(|(b, _)| d < b) {
+                            best = Some((d, i));
+                        }
+                    }
+                }
+            }
+            // a ring further out may still hold a nearer cell (corners), one more ring settles it
+            if let Some((d, i)) = best {
+                if d <= r as f32 * WAY_CELL {
+                    return Some(i);
+                }
+            }
+        }
+        best.map(|(_, i)| i)
+    }
+
+    /// may a villager go straight from a to b? (walls and things only; doors it opens)
+    fn clear(&self, a: [f32; 2], b: [f32; 2]) -> bool {
+        let n = ((b[0] - a[0]).hypot(b[1] - a[1]) / 0.1).ceil().max(1.0) as usize;
+        (0..=n).all(|i| {
+            let t = i as f32 / n as f32;
+            let (x, z) = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t);
+            !self.solids.iter().any(|s| s.hit(x, z, WAY_BODY - 0.02))
+        })
+    }
+
+    /// A villager's way from a to b round everything solid (doors count as open): the corners to go to, in order.
+    /// The second value says the way's last step leads into something solid (a bed, a seat): no walking there.
+    /// Where a or b lie inside something the way starts or ends at the nearest free spot.
+    pub fn way(&self, a: [f32; 2], b: [f32; 2]) -> (Vec<[f32; 2]>, bool) {
+        let inside = |p: [f32; 2]| self.solids.iter().any(|s| s.hit(p[0], p[1], WAY_BODY - 0.02));
+        let (Some(from), Some(to)) = (self.cell_near(a[0], a[1]), self.cell_near(b[0], b[1])) else { return (vec![b], false) };
+        if self.free.is_empty() || (!inside(a) && !inside(b) && self.clear(a, b)) {
+            return (vec![b], false);
+        }
+        // A* over the grid, eight ways, never across a blocked corner
+        let (w, h) = (self.w as i32, (self.free.len() / self.w) as i32);
+        let far = |i: usize| {
+            let (dx, dz) = (((i as i32 % w) - (to as i32 % w)).abs() as f32, ((i as i32 / w) - (to as i32 / w)).abs() as f32);
+            (dx.max(dz) + 0.4142 * dx.min(dz)) * 10.0
         };
-        self.solids.iter().any(hit) || self.doors.iter().any(|d| !d.open && hit(&d.solid))
+        let mut cost = vec![u32::MAX; self.free.len()];
+        let mut prev = vec![u32::MAX; self.free.len()];
+        let mut open = std::collections::BinaryHeap::new();
+        cost[from] = 0;
+        open.push(std::cmp::Reverse((far(from) as u32, from)));
+        while let Some(std::cmp::Reverse((_, i))) = open.pop() {
+            if i == to {
+                break;
+            }
+            let (x, z) = (i as i32 % w, i as i32 / w);
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+                let (nx, nz) = (x + dx, z + dz);
+                if nx < 0 || nz < 0 || nx >= w || nz >= h {
+                    continue;
+                }
+                let j = (nz * w + nx) as usize;
+                if !self.free[j] || (dx != 0 && dz != 0 && (!self.free[(z * w + nx) as usize] || !self.free[(nz * w + x) as usize])) {
+                    continue;
+                }
+                let c = cost[i] + if dx != 0 && dz != 0 { 14 } else { 10 };
+                if c < cost[j] {
+                    cost[j] = c;
+                    prev[j] = i as u32;
+                    open.push(std::cmp::Reverse((c + far(j) as u32, j)));
+                }
+            }
+        }
+        if cost[to] == u32::MAX {
+            return (vec![b], false); // no way round: straight, as before there were ways
+        }
+        let mut cells = vec![self.spot(to)];
+        let mut i = to;
+        while prev[i] != u32::MAX {
+            i = prev[i] as usize;
+            cells.push(self.spot(i));
+        }
+        cells.reverse();
+        if !inside(b) {
+            cells.push(b);
+        }
+        // only the corners: from each point straight to the farthest one in sight
+        let mut out = Vec::new();
+        let mut at = if inside(a) { cells[0] } else { a };
+        if inside(a) {
+            out.push(at);
+        }
+        let mut k = 0;
+        loop {
+            let mut far = k;
+            for j in (k..cells.len()).rev() {
+                if self.clear(at, cells[j]) {
+                    far = j;
+                    break;
+                }
+            }
+            at = cells[far];
+            out.push(at);
+            if far == cells.len() - 1 {
+                break;
+            }
+            k = far + 1;
+        }
+        if inside(b) {
+            out.push(b);
+        }
+        (out, inside(b))
+    }
+
+    /// shut again the doors of `list` (indices) that lie more than `far` behind (x, z) with nobody of `people` in
+    /// them; their ids. What stays in the list is still to shut.
+    pub fn shut_behind(&mut self, list: &mut Vec<usize>, x: f32, z: f32, people: &[[f32; 2]]) -> Vec<String> {
+        let mut ids = Vec::new();
+        list.retain(|&i| {
+            let d = &mut self.doors[i];
+            if !d.open {
+                return false; // someone else shut it
+            }
+            let (cx, cz) = (d.solid.cx, d.solid.cz);
+            if (cx - x).hypot(cz - z) < 1.5 || people.iter().any(|p| (cx - p[0]).hypot(cz - p[1]) < 1.3) {
+                return true;
+            }
+            d.open = false;
+            ids.push(d.id.clone());
+            false
+        });
+        ids
     }
 
     /// open or shut the door `id` for someone standing at (x, z); the door's new state, or None (no such door, too far)
@@ -294,12 +513,14 @@ impl Places {
         Some(d.open)
     }
 
-    /// a villager at (x, z) finds its way shut: the shut doors within its reach open; their ids
-    pub fn open_doors_near(&mut self, x: f32, z: f32) -> Vec<String> {
+    /// a villager at (x, z) finds its way shut: the shut doors within its reach open; their ids, and into `mine`
+    /// their indices
+    pub fn open_doors_near(&mut self, x: f32, z: f32, mine: &mut Vec<usize>) -> Vec<String> {
         let mut ids = Vec::new();
-        for d in self.doors.iter_mut().filter(|d| !d.open && (d.at[0] - x).hypot(d.at[1] - z) <= DOOR_REACH) {
+        for (i, d) in self.doors.iter_mut().enumerate().filter(|(_, d)| !d.open && (d.at[0] - x).hypot(d.at[1] - z) <= DOOR_REACH) {
             d.open = true;
             ids.push(d.id.clone());
+            mine.push(i);
         }
         ids
     }

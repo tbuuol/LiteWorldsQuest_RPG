@@ -424,6 +424,8 @@ async function start() {
   window.LWQ = { far, mirror, water, budget, quality, startTimes: () => startLog.slice(0, -1).map(([t, at], i) => `${((startLog[i + 1][1] - at) / 1000).toFixed(1)} s  ${t}`).join('\n') + `\n${renderer.info.programs.length} shader programs · first frames (ms): ${warmDts.join(' ')}`, scene, camera, renderer, ground, flora, herbs, quality, player, remotes, grade, sky, rain, audio,
     /** (dev) hold the hour of the day (null: run), or run the clock faster */
     time(hour, speed) { setClock({ hour, speed }); },
+    /** (dev house only) the hour of the game day for everyone: the villagers' day follows it; the own sky too */
+    hour(h) { net.hour(h); setClock({ hour: h }); },
     tp(x, z, yaw, pitch) { net.tp(x, z); player.place(x, ground.height(x, z), z, yaw, pitch); },
     /** one film frame at film time t (s): camera at (x, ground + above, z) looking at (tx, ground + tabove, tz) */
     filmFrame(t, x, z, above, tx, tz, tabove, q = 0.9, gdx = 0, world = null) {

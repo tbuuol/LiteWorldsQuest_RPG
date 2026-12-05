@@ -112,6 +112,7 @@ async fn connection(stream: TcpStream, conn: u64, cfg: Arc<Cfg>, events: mpsc::U
     let mut writer = tokio::spawn(async move {
         while let Some(o) = out_rx.recv().await {
             if out_rx.len() > OUT_MAX {
+                eprintln!("conn {conn}: ended by the house, {} messages waiting (too slow)", out_rx.len());
                 let _ = sink.send(Message::Close(Some(CloseFrame { code: CloseCode::Policy, reason: "too slow".into() }))).await;
                 break;
             }
@@ -125,16 +126,37 @@ async fn connection(stream: TcpStream, conn: u64, cfg: Arc<Cfg>, events: mpsc::U
             };
             match tokio::time::timeout(WRITE_TIME, sink.send(msg)).await {
                 Ok(Ok(())) => {}
-                _ => break,
+                Ok(Err(e)) => {
+                    eprintln!("conn {conn}: writing failed: {e}");
+                    break;
+                }
+                Err(_) => {
+                    eprintln!("conn {conn}: a write stuck for {} s", WRITE_TIME.as_secs());
+                    break;
+                }
             }
         }
     });
     let reader = async {
-        while let Some(Ok(msg)) = source.next().await {
+        loop {
+            let msg = match source.next().await {
+                Some(Ok(m)) => m,
+                Some(Err(e)) => {
+                    eprintln!("conn {conn}: reading failed: {e}");
+                    break;
+                }
+                None => {
+                    eprintln!("conn {conn}: the other side is gone (no close)");
+                    break;
+                }
+            };
             let ev = match msg {
                 Message::Binary(data) => Event::Bin { conn, data },
                 Message::Text(data) => Event::Text { conn, data },
-                Message::Close(_) => break,
+                Message::Close(c) => {
+                    eprintln!("conn {conn}: closed by the client ({})", c.map(|c| format!("{} {}", u16::from(c.code), c.reason)).unwrap_or_default());
+                    break;
+                }
                 _ => continue,
             };
             if events.send(ev).is_err() {

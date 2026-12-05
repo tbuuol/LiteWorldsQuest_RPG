@@ -71,7 +71,9 @@ def layout(h):
         add('firewood', hw - 2.48, idp - 0.45, 90)
         add('table', 0, 0); add('stool', -0.45, -0.62); add('stool', 0.45, -0.62); add('stool', 0, 0.62); add('rug', 0, 0.2)
         add('counter', iw - 0.33, -0.6, -90); add('barrel', iw - 0.37, -idp + 0.37)
-        add('shelf', -iw + 0.2, -idp + 0.62, 90); add('barrel', -iw + 0.37, 1.0); add('sacks', -iw + 0.51, idp - 0.36)
+        add('shelf', -iw + 0.2, -idp + 0.62, 90); add('sacks', 1.7, -idp + 0.36)
+        # the cook's bed along the back wall, the boy's along the side wall
+        add('bed', -iw + 1.04, idp - 0.53); add('bed', -iw + 0.53, -0.15, 90)
         add('herbs', 0, hd - 0.4, 180)
     elif h['id'] == 'woodcutter':
         add('bed', -iw + 1.04, idp - 0.53); add('candlestand', 0.31, idp - 0.3)
@@ -80,6 +82,10 @@ def layout(h):
     elif h['id'] == 'guest':
         add('bed', -iw + 1.04, idp - 0.53); hearth(); add('firewood', iw - 0.37, 0.46, 90)
         add('chest', -iw + 1.04, idp - 1.4, 180); add('stool', 0.6, 0.6); add('rug', -0.3, 0.2)
+    elif h['id'] == 'guard':
+        # the guardhouse: two beds for the two who rest, their weapons on the wall
+        add('bed', -iw + 1.04, idp - 0.53); add('bed', iw - 1.04, idp - 0.53)
+        add('rack', -iw + 0.13, -1.3, 90); add('chest', iw - 0.31, -0.5, 90); add('barrel', iw - 0.37, -idp + 0.42)
     elif h['id'] == 'store':
         add('shelf', -1.3, idp - 0.2, 180); add('shelf', 0.0, idp - 0.2, 180)
         add('crate', iw - 0.42, idp - 0.42); add('crate', -iw + 0.52, -idp + 0.62, 15)

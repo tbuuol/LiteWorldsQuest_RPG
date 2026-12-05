@@ -343,7 +343,8 @@ impl World {
     fn talk(&mut self, conn: u64, id: u32) {
         let Some(p) = self.players.get_mut(&conn) else { return };
         let Some(n) = id.checked_sub(places::NPC_ID0).and_then(|i| self.places.npcs.get_mut(i as usize)) else { return };
-        if (n.pos[0] - p.pos[0]).hypot(n.pos[2] - p.pos[2]) > TALK || n.lines.is_empty() {
+        // (one who sleeps does not answer)
+        if (n.pos[0] - p.pos[0]).hypot(n.pos[2] - p.pos[2]) > TALK || n.lines.is_empty() || n.anim >> 4 == places::ACT_SLEEP {
             return;
         }
         let k = p.talked.entry(id).or_insert(0);
@@ -372,25 +373,58 @@ impl World {
         let dt = 1.0 / HZ as f32;
         let mut npcs = std::mem::take(&mut self.places.npcs);
         let mut opened: Vec<String> = Vec::new();
+        let mut shut: Vec<String> = Vec::new();
+        let people: Vec<[f32; 2]> = self.players.values().map(|p| [p.pos[0], p.pos[2]]).collect();
         for n in npcs.iter_mut() {
             let now = n.day.iter().rposition(|s| s.from <= hour).unwrap_or(n.day.len() - 1);
+            // already where the next part of its day has it (asleep over midnight, a guard who eats at its post)?
+            let there = n.stage != usize::MAX && now != n.stage && {
+                let s = &n.day[now];
+                s.round.is_empty() && !n.moving && (s.at[0] - n.pos[0]).hypot(s.at[1] - n.pos[2]) < 0.05
+            };
+            if now != n.stage && n.stage != usize::MAX && !there && !n.moving && n.anim >> 4 == places::ACT_SLEEP || n.rise != 0 {
+                // out of bed: it sits up first, then it goes
+                if n.rise == 0 {
+                    n.rise = self.tick.wrapping_add(HZ * 21 / 10).max(1);
+                    n.anim = places::ACT_RISE << 4;
+                    self.npc_changed.insert(n.id);
+                }
+                if self.tick < n.rise {
+                    continue;
+                }
+                n.rise = 0;
+            }
             if now != n.stage {
                 let first = n.stage == usize::MAX;
                 n.stage = now;
                 let s = &n.day[now];
                 n.route.clear();
-                if s.round.is_empty() {
-                    n.route.extend(s.via.iter().copied());
-                    n.route.push_back(s.at);
-                } else {
-                    n.route.extend(s.round.iter().copied());
-                }
-                n.moving = true;
+                n.hop = None;
                 if first && s.round.is_empty() {
                     // the house starts: everyone is where the hour has them
                     n.pos = [s.at[0], self.ground.height(s.at[0], s.at[1]), s.at[1]];
-                    n.route.clear();
+                } else if there {
+                    // nothing to walk
+                } else if !s.via.is_empty() {
+                    n.route.extend(s.via.iter().copied());
+                    n.route.push_back(s.at);
+                } else {
+                    // its own way to where it stays, or to where its round begins
+                    let to = s.round.first().copied().unwrap_or(s.at);
+                    let (way, into) = self.places.way([n.pos[0], n.pos[2]], to);
+                    if self.places.is_inside(n.pos[0], n.pos[2]) {
+                        // out of the bed, off the seat: one step to the free spot beside it
+                        if let Some(&[x, z]) = way.first() {
+                            n.pos = [x, self.ground.height(x, z), z];
+                        }
+                    }
+                    n.route.extend(way);
+                    if into {
+                        n.hop = n.route.pop_back();
+                    }
+                    n.route.extend(s.round.iter().skip(1).copied());
                 }
+                n.moving = true;
             }
             let s = &n.day[n.stage];
             let before = (n.pos, n.yaw, n.anim);
@@ -401,6 +435,9 @@ impl World {
                     None if !s.round.is_empty() => n.route.extend(s.round.iter().copied()),
                     None => {
                         // there: it does what this part of its day says
+                        if let Some([x, z]) = n.hop.take() {
+                            n.pos = [x, 0.0, z];
+                        }
                         n.moving = false;
                         n.yaw = s.yaw;
                         n.home_yaw = s.yaw;
@@ -415,25 +452,28 @@ impl World {
                             n.route.pop_front();
                         }
                         if !self.places.path_free(n.pos[0], n.pos[2], x, z) {
-                            opened.extend(self.places.open_doors_near(n.pos[0], n.pos[2]));
+                            opened.extend(self.places.open_doors_near(n.pos[0], n.pos[2], &mut n.opened));
                         }
                         if d > 0.001 {
                             n.yaw = places::yaw_toward(n.pos, tx, tz);
                         }
                         n.pos = [x, self.ground.height(x, z), z];
-                        n.anim = if s.speed >= 2.5 { 2 } else { 1 };
+                        n.anim = if s.speed >= 2.5 { 2 } else { 1 } | if s.carry { places::ACT_CARRY << 4 } else { 0 };
                     }
                 }
+            }
+            if !n.opened.is_empty() {
+                shut.extend(self.places.shut_behind(&mut n.opened, n.pos[0], n.pos[2], &people));
             }
             if before != (n.pos, n.yaw, n.anim) {
                 self.npc_changed.insert(n.id);
             }
         }
         self.places.npcs = npcs;
-        if !opened.is_empty() {
+        if !opened.is_empty() || !shut.is_empty() {
             self.store.save_doors(&self.places.kept_states());
-            for id in opened {
-                let msg = json!({"t": "door", "id": id, "open": true});
+            for (id, open) in opened.into_iter().map(|i| (i, true)).chain(shut.into_iter().map(|i| (i, false))) {
+                let msg = json!({"t": "door", "id": id, "open": open});
                 for q in self.players.values() {
                     q.send_text(msg.clone());
                 }

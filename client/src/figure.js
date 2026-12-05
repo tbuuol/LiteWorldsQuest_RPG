@@ -35,7 +35,10 @@ export async function personFor(base, m, npc = null) {
 }
 
 // work a villager does where it stays (state.act, from the house): its clip (tools/bake/work.py), the tool in its hand
-const WORK = { 3: ['chop', 'axe'], 4: ['forge', 'hammer'], 5: ['cook', 'ladle'] };
+// (also: 6 asleep, 7 eating a loaf, 8 holding the basket out, 9 on its way with the basket over its arm)
+const WORK = { 3: ['chop', 'axe'], 4: ['forge', 'hammer'], 5: ['cook', 'ladle'], 6: ['sleep', null], 7: ['eat', 'bread'], 8: ['give', 'basket'], 9: [null, 'basket'] };
+const HANGS = { basket: true };   // hangs from the fist by its handle: upright however the hand is turned
+const CARRY_BONE = /^(clavicle|upperarm|lowerarm|hand|thumb|index|middle|ring|pinky)(_\d+)?_r$/;
 const TILT = { axe: 30, hammer: 30, ladle: -25 };   // how far the helve lies aslant in the fist, its head toward the fingers (degrees; tools/bake/work.py counts on it)
 const TOOL_MAT = {};
 /** a tool, made here: its grip at the origin, standing along +y out of the fist's thumb side (the ladle hangs down) */
@@ -53,6 +56,23 @@ function makeTool(kind) {
   } else if (kind === 'hammer') {
     add(new THREE.CylinderGeometry(0.014, 0.016, 0.34, 8), wood, 0, 0.09, 0);
     add(new THREE.BoxGeometry(0.13, 0.055, 0.055), iron, 0, 0.26, 0);
+  } else if (kind === 'bread') {
+    const crust = TOOL_MAT.crust ||= new THREE.MeshStandardMaterial({ color: 0xa8713a, roughness: 0.9 });
+    add(new THREE.SphereGeometry(0.06, 10, 7), crust, 0, 0.035, 0).scale.set(0.8, 1.25, 0.75);
+  } else if (kind === 'basket') {
+    // the handle's top at the origin (there the fist holds it), the handle across x, the basket hanging under it
+    const wicker = TOOL_MAT.wicker ||= new THREE.MeshStandardMaterial({ color: 0x9a7a45, roughness: 0.95, side: THREE.DoubleSide });
+    const crust = TOOL_MAT.crust ||= new THREE.MeshStandardMaterial({ color: 0xa8713a, roughness: 0.9 });
+    const cloth = TOOL_MAT.cloth ||= new THREE.MeshStandardMaterial({ color: 0xd8d2c0, roughness: 1 });
+    add(new THREE.TorusGeometry(0.15, 0.011, 6, 16, Math.PI), wicker, 0, -0.15, 0);
+    add(new THREE.CylinderGeometry(0.16, 0.12, 0.15, 14, 1, true), wicker, 0, -0.225, 0);
+    add(new THREE.CylinderGeometry(0.12, 0.12, 0.012, 14), wicker, 0, -0.3, 0);
+    add(new THREE.TorusGeometry(0.16, 0.012, 6, 18), wicker, 0, -0.15, 0).rotation.x = Math.PI / 2;
+    add(new THREE.CylinderGeometry(0.145, 0.135, 0.02, 14), cloth, 0, -0.19, 0);
+    for (const [x, z, r] of [[-0.05, 0.03, 0.4], [0.06, -0.03, -0.9], [0.0, 0.07, 1.6]]) {
+      const loaf = add(new THREE.SphereGeometry(0.05, 8, 6), crust, x, -0.165, z);
+      loaf.scale.set(1.3, 0.7, 0.8); loaf.rotation.y = r;
+    }
   } else {
     add(new THREE.CylinderGeometry(0.008, 0.008, 0.64, 6), wood, 0, -0.28, 0);
     const bowl = add(new THREE.SphereGeometry(0.045, 10, 6, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), iron, 0.03, -0.6, 0);
@@ -78,6 +98,7 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
   for (const clip of gltf.animations) acts[clip.name] = mixer.clipAction(clip);
   mixer.setTime(Math.random() * 3);
   let cur = null, bodyYaw = null, twist = 0, turned = false;
+  let prevAct = null, shot = null, clock = 0;   // shot: a clip played once (lying down, getting up) until `end` on the clock
   const hipsAsPlayed = new THREE.Quaternion(), spineAsPlayed = new THREE.Quaternion();
   const last = new THREE.Vector3(), vel = new THREE.Vector3();
   let have = false;
@@ -105,11 +126,26 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
     hand.add(tool);
   }
 
-  function play(name, scale) {
+  // the arm of one who carries: the 'carry' pose's right arm, laid over whatever clip plays
+  let carryPose = null;
+  function carry() {
+    if (!carryPose) {
+      carryPose = [];
+      for (const t of acts.carry ? acts.carry.getClip().tracks : []) {
+        const [name, what] = t.name.split('.');
+        if (what === 'quaternion' && CARRY_BONE.test(name) && bones[name]) carryPose.push([bones[name], new THREE.Quaternion().fromArray(t.values)]);
+      }
+    }
+    for (const [b, q] of carryPose) b.quaternion.copy(q);
+  }
+
+  function play(name, scale, once = false) {
     if (fp && acts['fp_' + name]) name = 'fp_' + name;   // the own body: its first-person variant
     const a = acts[name] || acts.idle;
     if (!a) return;
     if (name !== cur) {
+      a.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity);
+      a.clampWhenFinished = once;
       a.reset().play();
       if (cur && acts[cur]) acts[cur].crossFadeTo(a, 0.22, false);
       cur = name;
@@ -139,8 +175,19 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
       let clip = state.act === 2 && acts.sit ? (state.talk && acts.sit_talk ? 'sit_talk' : 'sit')
         : state.talk ? 'talk' : state.act === 1 || !acts.stand ? 'idle' : 'stand';
       const work = WORK[state.act];
-      if (work && acts[work[0]] && !state.talk) clip = work[0];
+      if (work && work[0] && acts[work[0]] && !state.talk) clip = work[0];
       hold(work ? work[1] : null);
+      // into the bed and out of it: one who was seen awake lies down (sitting on the bed, then back); one who gets
+      // up (act 10, a moment before the house lets it go) sits up
+      clock += dt;
+      const act = state.act || 0;
+      if (prevAct !== null && act !== prevAct) {
+        const name = act === 6 ? 'lie_down' : act === 10 && prevAct === 6 ? 'get_up' : null;
+        shot = name && acts[name] ? { name, end: act === 10 ? Infinity : clock + acts[name].getClip().duration - 0.1 } : null;
+      }
+      prevAct = act;
+      const once = !!shot && clock < shot.end;
+      if (once) clip = shot.name;
       if (state.air) {
         clip = 'jump';
       } else if (speed > 0.35 && state.mode !== 0) {
@@ -170,8 +217,15 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
       // the mixer writes a bone only when its clip moved it: what was turned last time goes back first, else the
       // turn would add up frame by frame (a spine that the clip holds still would spin)
       if (turned) { bones.pelvis.quaternion.copy(hipsAsPlayed); bones.spine_01.quaternion.copy(spineAsPlayed); turned = false; }
-      play(clip, scale);
+      play(clip, scale, once && clip === shot.name);
       mixer.update(dt);
+      if (state.act === 9) carry();
+      if (tool && HANGS[toolKind]) {
+        // upright, its handle across the body
+        obj.updateMatrixWorld(true);
+        tool.parent.getWorldQuaternion(_q);
+        tool.quaternion.copy(_q.invert()).multiply(_tw.setFromAxisAngle(UP, bodyYaw));
+      }
       twist += (lower - twist) * Math.min(1, dt * 10);
       if (Math.abs(twist) > 0.005 && bones.pelvis && bones.spine_01) {
         hipsAsPlayed.copy(bones.pelvis.quaternion); spineAsPlayed.copy(bones.spine_01.quaternion); turned = true;
