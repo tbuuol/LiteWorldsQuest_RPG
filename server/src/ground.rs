@@ -51,6 +51,12 @@ impl Ground {
         })
     }
 
+    /// (tests) level ground at height `y` from (-size, -size) to (size, size)
+    #[cfg(test)]
+    pub fn flat(size: f32, y: f32) -> Ground {
+        Ground { x0: -size, z0: -size, x1: size, z1: size, step: size, nx: 3, nz: 3, base: y, sea: 0.0, h: vec![0; 9] }
+    }
+
     fn at(&self, ix: usize, iz: usize) -> f32 {
         self.base + self.h[iz.min(self.nz - 1) * self.nx + ix.min(self.nx - 1)] as f32 / 100.0
     }

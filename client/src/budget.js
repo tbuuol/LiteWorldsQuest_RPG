@@ -5,7 +5,7 @@
 // The game's size is checked before every deploy (tools/beta_deploy.sh reads SIZE_MB from this file).
 
 /** all that is delivered (client and content), megabytes: a mark to notice growth by, not a limit to cut detail for */
-export const SIZE_MB = 80;
+export const SIZE_MB = 100;
 
 // per level (quality.js): triangles and draw calls of one picture
 // Set 2026-12-03 from what the game draws today, plus about a fifth of room. Measured at 1280 x 720 in three places

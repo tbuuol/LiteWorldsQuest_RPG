@@ -21,10 +21,16 @@ function figure(hue) {
   return g;
 }
 
-export function createRemotes(scene, camera, hudEl, contentBase) {
+// what a player's anim byte says it does: bits 4-7, only seated (2) and standing up from the seat (10)
+const actOf = (npc, anim) => { const a = anim >> 4; return npc || a === 2 || a === 10 ? a : 0; };
+
+/** ground: the land (height(x, z)); places: its seats and stores (places.js), both only to show sitting and setting down right */
+export function createRemotes(scene, camera, hudEl, contentBase, ground = null, places = null) {
+  const seats = (places && places.seats) || [], stores = (places && places.stores) || [];
+  const nearest = (list, x, z, d) => { let best = null; for (const s of list) { const e = Math.hypot(s.x - x, s.z - z); if (e < d) { d = e; best = s; } } return best; };
   const all = new Map();   // id -> {obj, tag, samples, label, body}
   const loading = new Set();   // figures still coming (the curtain waits for them)
-  let loaded = 0;
+  let loaded = 0, lastNow = 0;
   const npcDefs = new Map();   // villager id -> its description in the places (body, look, role, seed)
   const v = new THREE.Vector3(), p = new THREE.Vector3();
   let onCrank = null;
@@ -57,7 +63,9 @@ export function createRemotes(scene, camera, hudEl, contentBase) {
       const label = document.createElement('div'); label.className = 'nametag'; label.textContent = m.name || (m.tag ? '@' + m.tag : 'guest');
       hudEl.appendChild(label);
       const npc = m.kind === 'npc';
-      const r = { obj, tag: m.tag, name: m.name, npc, samples: [], label, body: null, talkUntil: 0, msg: m };
+      // actAt: when it began what it does now (the house says how long ago: since), null if not known
+      const r = { obj, tag: m.tag, name: m.name, npc, samples: [], label, body: null, talkUntil: 0, msg: m,
+        act: null, actAt: m.since >= 0 ? performance.now() - m.since * 1000 : null };
       all.set(m.id, r);
       if (contentBase) dress(m, r);
     },
@@ -76,6 +84,9 @@ export function createRemotes(scene, camera, hudEl, contentBase) {
       for (const e of list) {
         const r = all.get(e.id); if (!r) continue;
         r.samples.push({ t, x: e.x, y: e.y, z: e.z, yaw: e.yaw, anim: e.anim || 0 });
+        const act = actOf(r.npc, e.anim || 0);
+        if (r.act !== null && act !== r.act) r.actAt = t;
+        r.act = act;
         if (r.samples.length > 30) r.samples.splice(0, r.samples.length - 30);
       }
     },
@@ -86,29 +97,61 @@ export function createRemotes(scene, camera, hudEl, contentBase) {
       const r = all.get(id), n = r && npcDefs.get(r.msg.figure), i = n && n.voice && n.lines ? n.lines.indexOf(text) : -1;
       return i < 0 || !n.place ? null : `${contentBase}/core/places/voice/${n.place}/${n.id}_${i}.mp3`;
     },
+    /**
+     * The house's word that a thing lies at (x, z) now (put) or is gone from there: whoever is setting it down (or
+     * taking it up) there lets go (has it) now. Returns where its hands had it ({x, y, z, yaw}), or null.
+     */
+    handover(kind, x, z, put) {
+      for (const r of all.values()) {
+        if (!r.body || !r.obj.visible || Math.hypot(r.obj.position.x - x, r.obj.position.z - z) > 1.6) continue;
+        const h = r.body.handover(put, kind);
+        if (h) return h === true ? null : h;
+      }
+      return null;
+    },
+    /** (dev) the one whose name or tag holds this text: {obj, body, samples, ...} */
+    peek(text) { for (const r of all.values()) if ((r.name || r.tag || '').includes(text)) return r; return null; },
+    /** is someone (a villager, another player) at (x, z), within d metres? */
+    anyAt(x, z, d) {
+      for (const r of all.values()) if (r.samples.length && Math.hypot(r.obj.position.x - x, r.obj.position.z - z) < d) return true;
+      return false;
+    },
     /** who turns the well's crank says where its handle is */
     onCrank(fn) { onCrank = fn; },
     /** a villager speaks: it gestures for a while */
     talking(id, ms = 5000) { const r = all.get(id); if (r) r.talkUntil = performance.now() + ms; },
     update(now, dt = 0.016) {
       const t = now - DELAY;
+      // the places below move by the clock: so does the speed the bodies measure (dt is capped)
+      const span = Math.min(1, (now - (lastNow || now)) / 1000); lastNow = now;
       for (const r of all.values()) {
         const s = r.samples; if (!s.length) continue;
         let a = s[0], b = s[s.length - 1];
         for (let i = 0; i < s.length - 1; i++) if (s[i].t <= t && s[i + 1].t >= t) { a = s[i]; b = s[i + 1]; break; }
-        const k = b.t > a.t ? Math.min(1, Math.max(0, (t - a.t) / (b.t - a.t))) : 1;
+        let k = b.t > a.t ? Math.min(1, Math.max(0, (t - a.t) / (b.t - a.t))) : 1;
+        // onto a seat and off it the house moves one at once (the clips bridge the step): no sliding there
+        const act = actOf(r.npc, b.anim), actA = actOf(r.npc, a.anim);
+        if (act !== actA && (act === 2 || act === 10 || actA === 2 || actA === 10)) k = 1;
         p.set(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k);
         let dy = b.yaw - a.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-        const yaw = a.yaw + dy * k;
+        let yaw = a.yaw + dy * k;
         if (r.body) {
           const near = camera.position.distanceTo(p) < FIGURE_NEAR;
           r.obj.visible = near;
           // a villager's anim: bits 0-1 how it moves, bit 2 it talks (with act 15: it takes up a bucket, not logs), bits 4-7 what it does
-          const act = r.npc ? b.anim >> 4 : 0, flag = r.npc && (b.anim & 4) !== 0;
-          if (near) r.body.update(p, yaw, r.npc ? { mode: b.anim & 3, air: false, talk: now < r.talkUntil || (flag && act !== 15), act, bucket: flag }
-            : { mode: b.anim & 7, air: (b.anim & 8) !== 0, talk: false, act: 0 }, dt);
-          if (near && act === 13 && onCrank) { const a = r.body.crank(); if (a !== null) onCrank(a); }
+          // a player's: bits 0-2 how it moves, bit 3 in the air, bits 4-7 seated (2) or standing up (10)
+          const flag = r.npc && (b.anim & 4) !== 0, sits = act === 2 || act === 10;
+          const seat = sits && (!r.npc || act === 10) ? nearest(seats, p.x, p.z, 0.45) : null;
+          // a seated player turns its head (the yaw sent), not its body: that faces as the seat does
+          if (seat && !r.npc) yaw = seat.yaw + Math.PI;
+          // the seat's height over the clips' seat (the house has the seated there); how long it has been at its act
+          const lift = sits && ground ? p.y - ground.height(p.x, p.z) : 0;
+          const since = r.actAt !== null ? Math.max(0, (t - r.actAt) / 1000) : undefined;
+          if (near) r.body.update(p, yaw, r.npc ? { mode: b.anim & 3, air: false, talk: now < r.talkUntil || (flag && act !== 15), act, bucket: flag,
+              since, lift, seated: !!seat, kind: act === 14 ? nearest(stores, p.x, p.z, 1.6)?.kind : undefined }
+            : { mode: sits ? 0 : b.anim & 7, air: !sits && (b.anim & 8) !== 0, talk: false, act, since, lift }, dt, span);
           else r.obj.position.copy(p);
+          if (near && act === 13 && onCrank) { const a = r.body.crank(); if (a !== null) onCrank(a); }
         } else {
           r.obj.position.copy(p);
           r.obj.rotation.y = yaw;

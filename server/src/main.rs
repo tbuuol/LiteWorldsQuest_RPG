@@ -14,9 +14,11 @@
 
 mod ground;
 mod look;
+mod pace;
 mod places;
 mod proto;
 mod store;
+mod things;
 mod world;
 
 use futures_util::{SinkExt, StreamExt};
@@ -197,7 +199,8 @@ async fn main() {
         }
     };
     let (tx, rx) = mpsc::unbounded_channel();
-    let places = places::Places::load(&content, &ground);
+    let heights = pace::Heights::load(&content);
+    let places = places::Places::load(&content, &ground, &heights);
     let looks = match look::Looks::load(&content) {
         Ok(l) => l,
         Err(e) => {
@@ -207,7 +210,7 @@ async fn main() {
     };
     // where a new traveller first stands: the place's baked spawn (the elder's hall), else the middle of the world
     let spawn = places.spawn.unwrap_or([0.0, 0.0, 0.0]);
-    let mut world = world::World::new(ground, places, store, looks, spawn);
+    let mut world = world::World::new(ground, places, store, looks, heights, spawn);
     world.dev = cfg.dev;
     let sim = tokio::spawn(world.run(rx));
     let listener = match TcpListener::bind(&bind).await {

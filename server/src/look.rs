@@ -59,8 +59,15 @@ impl Looks {
                 wear = d.clone();
             }
         } else {
+            // two pieces that share a place (wearPlaces) are not worn together: the first in the kit's list stays
+            let mut taken: Vec<&str> = Vec::new();
             for k in strs(&cat["wear"]) {
                 if let Some(c) = l["wear"][k].as_str().filter(|c| dyes.contains(c)) {
+                    let places = if cat["wearPlaces"][k].is_array() { strs(&cat["wearPlaces"][k]) } else { vec![k] };
+                    if places.iter().any(|p| taken.contains(p)) {
+                        continue;
+                    }
+                    taken.extend(places);
                     wear.insert(k.to_string(), json!(c));
                 }
             }

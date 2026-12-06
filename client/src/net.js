@@ -50,6 +50,9 @@ export function connect(url, on) {
     door(id) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'door', id })); },
     /** use the thing one stands by and looks at (a door, candles) */
     use(id) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'use', id })); },
+    /** sit down on the seat one looks at (the house answers 'seat' if it may be) / stand up again ('stood') */
+    sit(id) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'sit', id })); },
+    stand() { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'stand' })); },
     say(text) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'say', text })); },
     /** how this player chose to look (creator.js); the house checks it, keeps it and shows it to everyone */
     look(look) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'look', look })); },

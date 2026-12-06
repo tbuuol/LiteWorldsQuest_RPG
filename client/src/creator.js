@@ -3,7 +3,7 @@
 // "Roll" rolls a whole new start; "Enter" sends it to the house, which keeps it and shows it to everyone.
 
 import * as THREE from 'three';
-import { buildPerson, kitCatalogue, diceLook, checkLook } from './kit.js';
+import { buildPerson, kitCatalogue, diceLook, checkLook, wearPlaces } from './kit.js';
 
 const HAIR_NAMES = { short01: 'Short', short02: 'Cropped', short03: 'Side', short04: 'Tousled', bob01: 'Bob', bob02: 'Long bob',
   long01: 'Long', ponytail01: 'Ponytail', braid01: 'Braid', afro01: 'Curls' };
@@ -18,7 +18,8 @@ const SLIDER_NAMES = { height: 'Height', weight: 'Weight', muscle: 'Muscle', nos
   eyes_apart: 'Eyes apart', eyes_high: 'Eye height', eyes_slant: 'Eye slant', nose_tip: 'Nose tip', nostrils: 'Nostrils',
   lip_upper: 'Upper lip', lip_lower: 'Lower lip', mouth_high: 'Mouth height', chin_forward: 'Chin forward', chin_long: 'Chin length',
   cheeks: 'Cheeks' };
-const WEAR_NAMES = { tunic: 'Tunic', pants: 'Trousers', boots: 'Boots' };
+const WEAR_NAMES = { tunic: 'Tunic', pants: 'Trousers', boots: 'Boots', robe: 'Robe', hood: 'Hood', woolpants: 'Wool trousers', skirt: 'Long skirt',
+  shoes: 'Ankle boots', gloves: 'Gloves', shirt: 'Knitted shirt' };
 const BEARD_NAMES = { stubble: 'Stubble', short: 'Short beard', moustache: 'Moustache', goatee: 'Goatee' };
 
 const CSS = `
@@ -180,7 +181,15 @@ export async function openCreator({ contentBase, id, look = null, onDone, player
     else if (g === 'hairColor') rec.hairColor = b.dataset.c;
     else if (g === 'brows') rec.brows = b.dataset.k;
     else if (g === 'beard') rec.beard = b.dataset.k || null;
-    else if (g === 'wear') { const w = b.closest('[data-w]').dataset.w; rec.wear = { ...rec.wear }; if (b.dataset.c) rec.wear[w] = b.dataset.c; else delete rec.wear[w]; }
+    else if (g === 'wear') {
+      const w = b.closest('[data-w]').dataset.w; rec.wear = { ...rec.wear };
+      if (!b.dataset.c) delete rec.wear[w];
+      else {   // put on: what shares a place with it comes off (a robe instead of tunic and trousers)
+        const places = wearPlaces(cat, w);
+        for (const k of Object.keys(rec.wear)) if (k !== w && wearPlaces(cat, k).some(x => places.includes(x))) delete rec.wear[k];
+        rec.wear[w] = b.dataset.c;
+      }
+    }
     else return;
     changed();
   });

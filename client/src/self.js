@@ -12,6 +12,8 @@ const EYES_UP = 0.075, EYES_FWD = 0.11;   // the eyes from the head bone's root:
 const SWAY = 2.5;                         // how quickly the camera follows the head fore, aft and sideways (1/s)
 const BOB = 2;                            // how quickly the camera follows the head up and down (1/s): damps the bob
 const NEAR = 0.05;
+const SEATED = 10;                        // seated (sitting down, standing up) the camera keeps to the head closely (1/s)
+const GLIDE = 0.35;                       // seconds the camera takes to the seat one sits down on
 
 /** a share (0..1) per vertex of the head bone, and a material of its own that does not draw it (shadows still do) */
 function headless(mesh) {
@@ -46,6 +48,8 @@ export function createSelf(scene, contentBase, camera = null) {
   let bones = null, offY = null, offF = null, offS = 0;
   const q = new THREE.Quaternion(), qp = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), side = new THREE.Vector3();
   const head = new THREE.Vector3();
+  const camWas = new THREE.Vector3(), glideFrom = new THREE.Vector3();
+  let actWas = 0, glide = 1, pace = 1;
 
   /** turn a bone by a world-space rotation (about its own head) */
   function turn(bone, axis, angle) {
@@ -67,6 +71,7 @@ export function createSelf(scene, contentBase, camera = null) {
         if (!g || want !== key) return;
         if (body) scene.remove(body.obj);
         body = createBody(g, { yawBase: Math.PI, own: true, fp: true, faceLook: true });
+        pace = body.pace;
         const meshes = [];
         body.body.traverse(o => { if (o.isSkinnedMesh) meshes.push(o); });
         for (const m of meshes) headless(m);
@@ -78,6 +83,8 @@ export function createSelf(scene, contentBase, camera = null) {
     },
     /** resolves when the own body is in the scene */
     ready() { return loading; },
+    /** how fast the own body goes for its height (figure.js paceOf; 1 until it is there) */
+    get pace() { return pace; },
     /**
      * pos: the player's feet; yaw, pitch: where it looks; state: {mode, air} (player.js).
      * Puts the camera at the body's eyes (once it has a body).
@@ -86,7 +93,9 @@ export function createSelf(scene, contentBase, camera = null) {
       if (!body) return;
       body.obj.visible = visible;
       if (!visible) return;
-      body.update(pos, yaw, state, dt);
+      // seated the body faces as the seat does, whatever the head turns to
+      const act = state.act || 0;
+      body.update(pos, act ? state.face : yaw, state, dt);
       body.obj.updateMatrixWorld(true);
       // looking down (or up) bends the upper back and neck a little
       side.set(-Math.cos(yaw), 0, Math.sin(yaw));   // the left of where it looks: turning about it bends forward
@@ -99,15 +108,24 @@ export function createSelf(scene, contentBase, camera = null) {
         // up and down likewise, measured from the feet (the ground and a jump carry the eyes at once): the library's
         // jog lifts and drops the hips 23 cm twice a second; the eyes take a few centimetres of that
         const y = head.y + EYES_UP - pos.y;
-        offY = offY === null || Math.abs(y - offY) > 0.5 ? y : offY + (y - offY) * Math.min(1, dt * BOB);
+        offY = offY === null || Math.abs(y - offY) > 0.5 ? y : offY + (y - offY) * Math.min(1, dt * (act ? SEATED : BOB));
         const eyeY = pos.y + offY;
         // sideways and along the way the eyes do not ride the head's every step: a jog throws the head a few
         // centimetres fore and aft twice a second, and eyes that did the same would see the world come on in jolts.
         // They keep where the head is on the whole (ahead of the chest when the body leans into a run), slowly
         const sn = Math.sin(yaw), cs = Math.cos(yaw), dx = head.x - pos.x, dz = head.z - pos.z;
-        const f = -dx * sn - dz * cs, s = dx * cs - dz * sn, k = Math.min(1, dt * SWAY);
+        const f = -dx * sn - dz * cs, s = dx * cs - dz * sn, k = Math.min(1, dt * (act ? SEATED : SWAY));
         if (offF === null || Math.abs(f - offF) > 0.5) { offF = f; offS = s; } else { offF += (f - offF) * k; offS += (s - offS) * k; }
         camera.position.set(pos.x - sn * (offF + EYES_FWD) + cs * offS, eyeY, pos.z - cs * (offF + EYES_FWD) - sn * offS);
+        // the house puts one on the seat at once: the eyes go there in a moment, not in a jump
+        if (act === 2 && actWas !== 2) { glideFrom.copy(camWas); glide = 0; }
+        if (glide < 1) {
+          glide = act ? Math.min(1, glide + dt / GLIDE) : 1;
+          camera.position.lerpVectors(glideFrom, camera.position, glide * glide * (3 - 2 * glide));
+          // (on the way the eyes are outside the body, which has no head to show: it is not drawn until they are in it)
+          if (glide < 1) body.obj.visible = false;
+        }
+        camWas.copy(camera.position); actWas = act;
       }
     },
   };

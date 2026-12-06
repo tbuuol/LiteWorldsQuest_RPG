@@ -19,6 +19,8 @@ import { loadPlaces, collide } from './places.js';
 import { createSky } from './sky.js';
 import { createPlayer } from './player.js';
 import { createRemotes } from './remotes.js';
+import { createThings } from './things.js';
+import { houseKeepsThings } from './figure.js';
 import { createSelf } from './self.js';
 import { openCreator } from './creator.js';
 import { createBoot } from './boot.js';
@@ -126,7 +128,9 @@ async function start() {
   places.setRenderer(renderer);   // the fire's sparks and smoke: how big a point is on this screen
   grass.setMask(places.mask);
   clutter.setMask(places.mask); herbs.setMask(places.mask);   // no ferns or dead wood inside houses
-  const remotes = createRemotes(scene, camera, $('#hud'), CONTENT);
+  const remotes = createRemotes(scene, camera, $('#hud'), CONTENT, ground, places);
+  const things = createThings(scene);   // what lies where someone set it down (the house says)
+  things.onHand((kind, x, z, put) => remotes.handover(kind, x, z, put));
   remotes.people(places.npcs);   // the villagers as their places describe them
   remotes.onCrank(a => places.crank(a));
   const own = createSelf(scene, CONTENT, camera);   // the own body; the camera rides its eyes
@@ -186,6 +190,9 @@ async function start() {
       player.place(m.pos[0], m.pos[1], m.pos[2], m.yaw);
       places.setDoors(m.doors || {}, true);   // the doors as they stand now
       places.setSwitches(m.switches || {});    // the candles too
+      // what lies about; a house that knows of no things leaves the laying down to the figures (as before)
+      houseKeepsThings(Array.isArray(m.things));
+      things.set(m.things || []);
       myLook = m.look || null;
       own.set(m.id, myLook);
       $('#who').textContent = m.tag ? '@' + m.tag : 'guest';
@@ -207,10 +214,15 @@ async function start() {
     },
     door(m) { places.setDoors({ [m.id]: m.open }); },
     switch(m) { places.setSwitches({ [m.id]: m.on }); },
+    thing(m) { things.thing(m); },
+    unthing(m) { things.unthing(m); },
+    // the house seated the player (it asked: sit) / let it go again (it asked: stand)
+    seat(m) { player.sit(m, places.clips.sit_down, places.clips.stand_up, places.clips.sit_ahead); },
+    stood(m) { player.stood(m); },
     close(why) { closed = why; },
   });
   player = createPlayer(camera, renderer.domElement, ground, net);
-  player.setSolids(places.solids, collide);
+  player.setSolids(places.solids, (solids, x, z) => things.collide(...collide(solids, x, z)));
   const touch = createTouch(renderer.domElement, $('#hud'));   // phones and tablets (touch.js)
 
   // chat
@@ -231,7 +243,7 @@ async function start() {
     } else if (e.code === 'KeyC' && chat.style.display !== 'block' && me && !menu.open && !document.getElementById('creator')) {
       creator();
     } else if (e.code === 'KeyE' && chat.style.display !== 'block' && near) {
-      if (near.door) net.use(near.door.id); else if (near.candles) net.use(near.candles.id); else net.talk(near.id);
+      if (near.door) net.use(near.door.id); else if (near.candles) net.use(near.candles.id); else if (near.seat) net.sit(near.seat.id); else net.talk(near.id);
     } else if (e.code === 'Escape' && chat.style.display === 'block') {
       chat.value = ''; chat.style.display = 'none'; player.setTyping(false);
     } else if (e.code === 'KeyG' && chat.style.display !== 'block' && !document.getElementById('creator')) {
@@ -329,16 +341,20 @@ async function start() {
     }
     wind.update(film ? now / 1000 : Date.now() / 1000);   // the world clock: every player sees the same gust
     flora.update(camera, dt, now, !!film);   // after the camera is where it draws from
+    things.update(dt);   // before the people: whose hands let go this moment hides its piece in this same picture
     remotes.update(now, dt);
+    player.setPace(myLook ? own.pace : 1);   // (the house: one who has not chosen a look goes at pace 1)
     own.update(player.pos, player.yaw, player.state, dt, !film, player.pitch);
     warmed(dt);
     // what E does here: speak to the villager near, else open or shut the door near
-    // only what the crosshair is on: a villager first, else a door
+    // only what the crosshair is on: a villager first, else a door, candles, a free seat (not while seated)
     const npc = remotes.aimedNpc(camera, 3.5), dr = npc ? null : places.doorAimed(camera), cd = npc || dr ? null : places.candlesAimed(camera);
-    const n = npc || (dr ? { id: 'door:' + dr.id + ':' + dr.open, door: dr } : cd ? { id: 'candles:' + cd.id + ':' + cd.on, candles: cd } : null);
+    let st = npc || dr || cd || player.seated ? null : places.seatAimed(camera);
+    if (st && remotes.anyAt(st.x, st.z, 0.4)) st = null;
+    const n = npc || (dr ? { id: 'door:' + dr.id + ':' + dr.open, door: dr } : cd ? { id: 'candles:' + cd.id + ':' + cd.on, candles: cd } : st ? { id: 'seat:' + st.id, seat: st } : null);
     if ((n && n.id) !== (near && near.id)) {
       near = n; hint.style.display = n ? 'block' : 'none'; if (touch) touch.near(n);
-      const what = n && (n.door ? `${n.door.open ? 'Close' : 'Open'} ${n.door.label}` : n.candles ? (n.candles.on ? 'Blow out the candles' : 'Light the candles') : `Talk to ${n.name}`);
+      const what = n && (n.door ? `${n.door.open ? 'Close' : 'Open'} ${n.door.label}` : n.candles ? (n.candles.on ? 'Blow out the candles' : 'Light the candles') : n.seat ? 'sit' : `Talk to ${n.name}`);
       if (n) { hint.innerHTML = TOUCH ? '' : '<b>E</b>'; hint.append(TOUCH ? `${what} (Talk)` : what); }
     }
     if (film && film.w !== undefined) setWeather(film.w);
@@ -422,7 +438,10 @@ async function start() {
     c.shadowBlur = 0;
     return filmCv.toDataURL('image/jpeg', q);
   }
-  window.LWQ = { far, mirror, water, budget, quality, startTimes: () => startLog.slice(0, -1).map(([t, at], i) => `${((startLog[i + 1][1] - at) / 1000).toFixed(1)} s  ${t}`).join('\n') + `\n${renderer.info.programs.length} shader programs · first frames (ms): ${warmDts.join(' ')}`, scene, camera, renderer, ground, flora, herbs, quality, player, remotes, grade, sky, rain, audio,
+  window.LWQ = { far, mirror, water, budget, quality, startTimes: () => startLog.slice(0, -1).map(([t, at], i) => `${((startLog[i + 1][1] - at) / 1000).toFixed(1)} s  ${t}`).join('\n') + `\n${renderer.info.programs.length} shader programs · first frames (ms): ${warmDts.join(' ')}`, scene, camera, renderer, ground, flora, herbs, player, remotes, things, places, grade, sky, rain, audio,
+    /** (dev) sit down on the seat of that id, wherever one looks (the house still checks the rest) / stand up again */
+    sit(id) { net.sit(id); },
+    stand() { player.stand(); },
     /** (dev) hold the hour of the day (null: run), or run the clock faster */
     time(hour, speed) { setClock({ hour, speed }); },
     /** (dev house only) the hour of the game day for everyone: the villagers' day follows it; the own sky too */

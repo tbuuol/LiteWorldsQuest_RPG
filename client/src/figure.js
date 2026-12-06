@@ -9,8 +9,12 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { buildPerson, kitCatalogue, diceLook, lookForNpc, checkLook } from './kit.js';
 
-/** speed (m/s) at which each clip's feet keep pace with the ground */
-const NATURAL = { walk: 1.45, run: 3.1, sprint: 5.6, side_walk: 0.75, side_run: 1.67, back_walk: 0.79, back_run: 2.05 };
+/**
+ * speed (m/s) at which each clip's feet keep pace with the ground, for a body 1.75 m tall (a taller one strides
+ * longer: createBody's size). walk: measured on the kit's bodies (the foot that stands, against the ground, three
+ * villagers of 1.60 to 1.81 m: 0.9 to 1.1); it was 1.45, and the feet slid a quarter of the way.
+ */
+const NATURAL = { walk: 1.0, run: 3.1, sprint: 5.6, side_walk: 0.75, side_run: 1.67, back_walk: 0.79, back_run: 2.05 };
 const TOOL_IN = 0.03;   // the helve's middle from the knuckles' line into the palm (metres, along the palm's normal)
 const UP = new THREE.Vector3(0, 1, 0), _q = new THREE.Quaternion(), _ax = new THREE.Vector3(), _tw = new THREE.Quaternion();
 
@@ -27,12 +31,27 @@ export async function recipeFor(base, m, npc = null) {
 /** a person ready for createBody(), or null if it could not be made */
 export async function personFor(base, m, npc = null) {
   try {
-    return await buildPerson(base, await recipeFor(base, m, npc));
+    const look = await recipeFor(base, m, npc);
+    return { ...await buildPerson(base, look), tall: await tallFor(base, look) };
   } catch (e) {
     console.warn('person', m.id, e);
     return null;
   }
 }
+
+const TALL = new Map(), TALL_STD = 1.75;
+/** how tall a look's person stands (metres): its base body's height by the look's own */
+export async function tallFor(base, look) {
+  const url = `${base}/core/people/kit/${look.base}.json`;
+  if (!TALL.has(url)) TALL.set(url, fetch(url).then(r => r.json()).then(j => Number(j.height) || TALL_STD).catch(() => TALL_STD));
+  return (await TALL.get(url)) * (1 + 0.08 * Math.max(-1, Math.min(1, look.height || 0)));
+}
+/** how fast one of this height goes, of what the standard body does (the house reckons the same) */
+export const paceOf = tall => Math.min(1.08, Math.max(0.88, Math.sqrt(tall / TALL_STD)));
+
+// the house keeps what is set down (welcome.things): then nothing is laid down here, the hands only let go and take
+let housed = false;
+export function houseKeepsThings(on) { housed = !!on; }
 
 // work a villager does where it stays (state.act, from the house): its clip (tools/bake/work.py), the tool in its hand
 // (also: 6 asleep, 7 eating a loaf, 8 holding the basket out, 9 on its way with the basket over its arm, 11 with a
@@ -45,7 +64,11 @@ const HANGS = { basket: true, bucket: true };   // hangs from the fist by its ha
 const ARM_R = /^(clavicle|upperarm|lowerarm|hand|thumb|index|middle|ring|pinky)(_\d+)?_r$/, ARMS = /^(clavicle|upperarm|lowerarm|hand|thumb|index|middle|ring|pinky)(_\d+)?_[lr]$/;
 const CARRY = { 9: ['carry', ARM_R], 11: ['carry_low', ARM_R], 12: ['carry_wood', ARMS] };
 // when in its clip the thing leaves the hands (put_*) or is in them (lift_*), seconds; how high a bucket's bail is
-const PUT_AT = { bucket: 1.25, wood: 1.5 }, LIFT_AT = { bucket: 1.2, wood: 1.4 }, BAIL = 0.37, LOG_R = 0.045;
+const PUT_AT = { bucket: 1.25, wood: 1.5 }, LIFT_AT = { bucket: 1.2, wood: 1.4 };
+export const BAIL = 0.37, LOG_R = 0.045;
+// with a house that keeps the things: how long before its word the hands may let go (or have it) already, and how
+// long after the clip's moment they wait for that word (the clip here and the house's clock differ by a tick or two)
+const HAND_EARLY = 0.5, HAND_WAIT = 0.4;
 /** the angle of the well's crank at the time t of the 'draw' clip (crank() in tools/bake/work.py) */
 function crankAt(t) {
   const w = Math.min(Math.max(t, 0) / 4.2, 1), a = 0.12, v = 1 / (1 - a);
@@ -55,7 +78,7 @@ function crankAt(t) {
 const TILT = { axe: 30, hammer: 30, ladle: -25 };   // how far the helve lies aslant in the fist, its head toward the fingers (degrees; tools/bake/work.py counts on it)
 const TOOL_MAT = {};
 /** a tool, made here: its grip at the origin, standing along +y out of the fist's thumb side (the ladle hangs down) */
-function makeTool(kind) {
+export function makeTool(kind) {
   const wood = TOOL_MAT.wood ||= new THREE.MeshStandardMaterial({ color: 0x6b4a2c, roughness: 0.85 });
   const iron = TOOL_MAT.iron ||= new THREE.MeshStandardMaterial({ color: 0x4a4d52, roughness: 0.45, metalness: 0.7 });
   const g = new THREE.Group();
@@ -111,6 +134,27 @@ function makeTool(kind) {
   return g;
 }
 
+// Clips played once. kit.js closes every clip that does not end as it begins with one more key, the first pose
+// again (right for what loops); played once, such a clip would snap back to its beginning as it ends (one who sat
+// down stood for a moment): these are played without that key.
+const ONCE = new Set(['sit_down', 'stand_up', 'lie_down', 'get_up', 'put_bucket', 'put_wood', 'lift_bucket', 'lift_wood']);
+const UNCLOSED = new WeakMap();
+function unclosed(clip) {
+  if (UNCLOSED.has(clip)) return UNCLOSED.get(clip);
+  let out = clip, end = 0;
+  const added = clip.tracks.every(t => {
+    const n = t.getValueSize(), v = t.values, last = v.length - n, k = t.times.length;
+    if (k < 2 || Math.abs(t.times[k - 1] - clip.duration) > 1e-4) return false;
+    for (let i = 0; i < n; i++) if (v[i] !== v[last + i]) return false;
+    end = Math.max(end, t.times[k - 2]);
+    return true;
+  });
+  if (added && clip.tracks.length) out = new THREE.AnimationClip(clip.name, end, clip.tracks.map(t =>
+    new t.constructor(t.name, t.times.slice(0, -1), t.values.slice(0, -t.getValueSize()))));
+  UNCLOSED.set(clip, out);
+  return out;
+}
+
 /** wrap an angle to -PI..PI */
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -125,12 +169,26 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
   obj.add(body);
   const mixer = new THREE.AnimationMixer(body);
   const acts = {};
-  for (const clip of gltf.animations) acts[clip.name] = mixer.clipAction(clip);
+  for (const clip of gltf.animations) acts[clip.name] = mixer.clipAction(ONCE.has(clip.name) ? unclosed(clip) : clip);
   mixer.setTime(Math.random() * 3);
   let cur = null, bodyYaw = null, twist = 0, turned = false;
   let prevAct = null, shot = null, clock = 0;   // shot: a clip played once (lying down, getting up) until `end` on the clock
   let carried = null;                           // what it carried last ('bucket' | 'wood'): what it sets down
   let logs = null, lying = null;                // the armful in its arms; what it has set down ({mesh, kind, y, fall})
+  let released = false, grasped = false;        // the house said: it lies there now / it is gone from there (handover())
+  const size = (gltf.tall || TALL_STD) / TALL_STD;   // its stride by its height: the clips' pace over the ground
+  const hipsOf = {};                            // sit_down, stand_up: the hips' height standing and seated ([y, y])
+  /** how far down on the seat the hips are now (0 standing .. 1 seated), in the clip `name` that sits down or stands up */
+  function seated(name) {
+    if (!(name in hipsOf)) {
+      const t = acts[name].getClip().tracks.find(t => t.name === 'pelvis.position'), v = t && t.values;
+      hipsOf[name] = v && Math.abs(v[1] - v[v.length - 2]) > 0.05 ? (name === 'sit_down' ? [v[1], v[v.length - 2]] : [v[v.length - 2], v[1]]) : null;
+    }
+    const h = hipsOf[name];
+    if (h && bones.pelvis) return Math.min(1, Math.max(0, (h[0] - bones.pelvis.position.y) / (h[0] - h[1])));
+    const k = Math.min(1, Math.max(0, acts[name].time / acts[name].getClip().duration)), e = k * k * (3 - 2 * k);
+    return name === 'sit_down' ? e : 1 - e;
+  }
   const _a = new THREE.Vector3(), _b = new THREE.Vector3();
   const hipsAsPlayed = new THREE.Quaternion(), spineAsPlayed = new THREE.Quaternion();
   const last = new THREE.Vector3(), vel = new THREE.Vector3();
@@ -182,7 +240,7 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
   }
   function unlay() { if (lying) { lying.mesh.removeFromParent(); lying = null; } }
 
-  function play(name, scale, once = false) {
+  function play(name, scale, once = false, from = 0) {
     if (fp && acts['fp_' + name]) name = 'fp_' + name;   // the own body: its first-person variant
     const a = acts[name] || acts.idle;
     if (!a) return;
@@ -190,6 +248,7 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
       a.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity);
       a.clampWhenFinished = once;
       a.reset().play();
+      if (once && from > 0) a.time = Math.min(from, a.getClip().duration);   // begun a while ago (seen late): where it is by now
       if (cur && acts[cur]) acts[cur].crossFadeTo(a, 0.22, false);
       cur = name;
     }
@@ -198,17 +257,46 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
 
   return {
     obj, body, mixer, bones,
+    /** (dev) the clip it plays and where in it, what its hands hold */
+    playing() { return { clip: cur, time: cur && acts[cur] ? acts[cur].time : 0, scale: cur && acts[cur] ? acts[cur].timeScale : 0, hand: toolKind || (logs && logs.visible ? 'wood' : null) }; },
+    /** how tall it stands (metres), and how fast it goes for that (1: the standard body) */
+    tall: gltf.tall || TALL_STD, pace: paceOf(gltf.tall || TALL_STD),
+    /**
+     * The house's word that what this one sets down lies there now (put), or that what it takes up is gone from
+     * there: the hands let go, or have it, at that moment. Returns where the hands' piece is ({x, y, z, yaw}; true
+     * if it has none to show), or null: this one is not at it.
+     */
+    handover(put, kind) {
+      if (prevAct !== (put ? 14 : 15) || carried !== kind || !shot) return null;
+      const t = clock - shot.at;
+      if (put) {
+        if (released || t < PUT_AT[kind] - HAND_EARLY) return null;
+        released = true;
+        const piece = kind === 'bucket' ? (toolKind === 'bucket' ? tool : null) : logs && logs.visible ? logs : null;
+        if (!piece) return true;
+        piece.getWorldPosition(_a);
+        return { x: _a.x, y: _a.y, z: _a.z, yaw: bodyYaw || 0 };
+      }
+      if (grasped || t < LIFT_AT[kind] - HAND_EARLY) return null;
+      return (grasped = true);
+    },
     /** where the handle of the well's crank is while it draws water (else null) */
     crank() { return cur === 'draw' && acts.draw ? crankAt(acts.draw.time) : null; },
     /**
      * pos: where it stands; look: its owner's yaw (as sent); state: {mode: 0 stand / 1 walk / 2 run, air, talk, act};
      * speed and direction are measured from the positions it is given.
+     * More of the state, all optional: since (seconds it has been at its act when first seen: what is played once is
+     * played from there), seated (first seen rising: from a seat, not a bed), kind (first seen setting down: what),
+     * lift (a seat's height over the clip's: the body is carried up to it as the hips go down, and back).
      * faceLook (players): the chest faces where it looks, always; going sideways it does the cross step (slow or
      * fast) to that side (tools/bake/strafe.py); at a slant it walks ahead with the lower body turned into the way;
      * backwards it walks or runs backwards (clips of their own). Else (villagers): the body turns into the way it goes.
      */
-    update(pos, look, state, dt) {
-      if (have && dt > 0) vel.set((pos.x - last.x) / dt, 0, (pos.z - last.z) / dt);
+    update(pos, look, state, dt, span = 0) {
+      // by the time that really went by (span, where the caller knows it), not by dt: dt is capped for slow
+      // pictures, and a walk measured by it would turn into a run
+      const real = Math.max(dt, span);
+      if (have && real > 0) vel.set((pos.x - last.x) / real, 0, (pos.z - last.z) / real);
       v.lerp(vel, Math.min(1, dt * 8));
       last.copy(pos); have = true;
       obj.position.copy(pos);
@@ -225,21 +313,29 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
       // up (act 10, a moment before the house lets it go) sits up
       clock += dt;
       const act = state.act || 0;
-      if (prevAct !== null && act !== prevAct) {
-        // (setting down and taking up: once, then it stands as the clip ends)
-        const lift = state.bucket ? 'bucket' : 'wood';
-        const name = act === 6 ? 'lie_down' : act === 10 && prevAct === 6 ? 'get_up' : act === 14 && carried ? 'put_' + carried : act === 15 ? 'lift_' + lift : null;
-        shot = name && acts[name] ? { name, at: clock, end: act === 10 || act === 14 || act === 15 ? Infinity : clock + acts[name].getClip().duration - 0.1 } : null;
+      // seen for the first time in the middle of something (the house says since when): as if seen from its start
+      const late = prevAct === null && state.since >= 0 ? state.since : null;
+      if (prevAct !== null ? act !== prevAct : late !== null) {
+        // (setting down and taking up: once, then it stands as the clip ends; sitting down and standing up likewise)
+        const lift = state.bucket ? 'bucket' : 'wood', was = prevAct !== null ? prevAct : state.seated ? 2 : 6;
+        if (prevAct === null && act === 14) carried = state.kind || null;
+        const name = act === 6 ? 'lie_down' : act === 2 ? 'sit_down' : act === 10 ? (was === 2 ? 'stand_up' : was === 6 ? 'get_up' : null)
+          : act === 14 && carried ? 'put_' + carried : act === 15 ? 'lift_' + lift : null;
+        const at = clock - (late || 0);
+        shot = name && acts[name] ? { name, at, end: act === 10 || act === 14 || act === 15 ? Infinity : at + acts[name].getClip().duration - 0.1 } : null;
         if (act === 15) carried = lift;
+        released = grasped = false;
       }
       prevAct = act;
       if (act === 11 || act === 12) carried = work[1];
       // what is in its hands now: the tool of its work; while it sets down or takes up, until or from the moment of the clip
       let inHand = work ? work[1] : null;
-      if (act === 14 && shot && carried && clock - shot.at < PUT_AT[carried]) inHand = carried;
-      if (act === 15 && carried && (!shot || clock - shot.at >= LIFT_AT[carried])) inHand = carried;
+      // (a house that keeps the things says when it lies there or is gone: the hands go by that, within a moment)
+      const st = shot ? clock - shot.at : Infinity;
+      if (act === 14 && shot && carried && (housed ? !released && st < PUT_AT[carried] + HAND_WAIT : st < PUT_AT[carried])) inHand = carried;
+      if (act === 15 && carried && (!shot || (housed ? grasped || st >= LIFT_AT[carried] + HAND_WAIT : st >= LIFT_AT[carried]))) inHand = carried;
       const had = toolKind || (logs && logs.visible ? 'wood' : null);
-      if (lying && inHand === lying.kind) unlay();                 // taken up (or carried again from elsewhere)
+      if (lying && (housed || inHand === lying.kind)) unlay();     // taken up (or carried again from elsewhere)
       const once = !!shot && clock < shot.end;
       if (once) clip = shot.name;
       if (state.air) {
@@ -255,14 +351,14 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
         if (!faceLook) want = back ? go + Math.PI : go;
         if (side) {
           clip = (speed < 1.2 ? 'side_walk_' : 'side_run_') + (rel < 0 ? 'r' : 'l');
-          scale = Math.min(2.0, Math.max(0.7, speed / NATURAL[clip.slice(0, -2)]));
+          scale = Math.min(2.0, Math.max(0.7, speed / (NATURAL[clip.slice(0, -2)] * size)));
         } else if (back && faceLook && acts.back_walk) {
           clip = speed < 1.6 ? 'back_walk' : 'back_run';
-          scale = Math.min(2.0, Math.max(0.7, speed / NATURAL[clip]));
+          scale = Math.min(2.0, Math.max(0.7, speed / (NATURAL[clip] * size)));
         } else {
           clip = speed < 2.0 ? 'walk' : speed < 4.8 ? 'run' : 'sprint';
           if (!acts[clip]) clip = clip === 'sprint' ? 'run' : 'walk';
-          scale = Math.min(1.6, Math.max(0.7, speed / NATURAL[clip])) * (back ? -1 : 1);
+          scale = Math.min(1.6, Math.max(0.7, speed / (NATURAL[clip] * size))) * (back ? -1 : 1);
         }
       }
       if (bodyYaw === null) bodyYaw = want;
@@ -271,12 +367,16 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
       // the mixer writes a bone only when its clip moved it: what was turned last time goes back first, else the
       // turn would add up frame by frame (a spine that the clip holds still would spin)
       if (turned) { bones.pelvis.quaternion.copy(hipsAsPlayed); bones.spine_01.quaternion.copy(spineAsPlayed); turned = false; }
-      play(clip, scale, once && clip === shot.name);
+      const one = once && clip === shot.name;
+      play(clip, scale, one, one ? clock - shot.at : 0);
       mixer.update(dt);
       if (CARRY[act]) carry(act);
+      // a seat higher or lower than the clip's: standing it is on the ground, seated on the seat, between as the hips go
+      if (state.lift && shot && (shot.name === 'sit_down' || shot.name === 'stand_up') && (act === 2 || act === 10))
+        obj.position.y = pos.y - state.lift * (1 - (cur === shot.name ? seated(shot.name) : shot.name === 'sit_down' ? 1 : 0));
       obj.updateMatrixWorld(true);
       // set down this moment: it stays where the hands had it (the logs fall the last of the way)
-      if (act === 14 && had && !inHand && had === carried) {
+      if (!housed && act === 14 && had && !inHand && had === carried) {
         if (had === 'bucket' && tool) { tool.getWorldPosition(_a); lay('bucket', _a.x, 0, _a.z); }
         else if (logs) { logs.getWorldPosition(_a); lay('wood', _a.x, _a.y, _a.z); }
       }

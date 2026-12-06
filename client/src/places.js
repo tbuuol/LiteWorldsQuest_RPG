@@ -410,6 +410,7 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
   };
   const group = new THREE.Group(); scene.add(group);
   const lights = [], tickers = [], solids = [], npcs = [], doors = [], rooms = [], candles = [];   // rooms: the houses' insides
+  const seats = [], stores = [], clips = {};   // where one may sit; where things are set down; how long the clips of sitting take
   let fixed = [];   // the solids that never change; solids = these + the doors that are shut
   const bare = [];   // where no grass grows: [cx, cz, hx, hz, deg] boxes and [cx, cz, r] discs
   for (const id of list) {
@@ -459,6 +460,13 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
     for (const s of p.solids || []) fixed.push([s[0] + ox, s[1] + oz, s[2], s[3], s[4], s[5]]);
     for (const n of p.npcs || []) npcs.push({ ...n, place: p.id, x: ox + n.pos[0], z: oz + n.pos[1] });
     for (const n of p.guards || []) npcs.push({ ...n, place: p.id, role: n.role || 'guard', x: ox + n.pos[0], z: oz + n.pos[1] });
+    // seats: yaw is where the one sitting faces (a villager's yaw); y the seat's top (the clips' seat is 0.5 m high)
+    for (const s of p.seats || []) if (s.at) {
+      const x = ox + s.at[0], z = oz + s.at[1], lift = s.lift || 0;
+      seats.push({ id: s.id, x, z, yaw: s.yaw || 0, lift, open: !!s.open, y: ground.height(x, z) + lift + 0.5 });
+    }
+    for (const s of p.stores || []) if (s.at) stores.push({ id: s.id, kind: s.kind, x: ox + s.at[0], z: oz + s.at[1] });
+    Object.assign(clips, p.clips || {});
   }
   // nothing of a place moves (but doors and fires, which do so themselves): no matrix work each frame
   group.updateMatrixWorld(true);
@@ -488,7 +496,22 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
   const refit = () => { solids.length = 0; solids.push(...fixed); for (const d of doors) if (!d.open) solids.push(d.solid); };
   refit();
   return {
-    solids, npcs, doors, mask: grassMask(bare),
+    solids, npcs, doors, seats, stores, clips, mask: grassMask(bare),
+    /** the seat (one a player may take) the camera looks at (the crosshair on it), within reach, or null */
+    seatAimed(cam, reach = 2.2) {
+      const f = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+      let best = null, bs = 1;
+      for (const s of seats) {
+        if (!s.open) continue;
+        const vx = s.x - cam.position.x, vy = s.y - cam.position.y, vz = s.z - cam.position.z;
+        if (Math.hypot(vx, vz) > reach) continue;
+        const along = vx * f.x + vy * f.y + vz * f.z; if (along <= 0.1) continue;
+        // how far the line of sight passes the middle of the seat's top
+        const off = Math.sqrt(Math.max(0, vx * vx + vy * vy + vz * vz - along * along)) / 0.3;
+        if (off < bs) { bs = off; best = s; }
+      }
+      return best;
+    },
     /** the well's crank: where its handle is (the angle from the top, as the one who turns it has it) */
     crank(a) { if (wellCrank) wellCrank.rotation.x = a; },
     /** the doors as the house says they are (welcome: {id: open}; a door message: one) */

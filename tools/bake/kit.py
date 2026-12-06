@@ -32,7 +32,7 @@ from mathutils import Matrix, Vector
 from mathutils.kdtree import KDTree
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
-OUT = os.path.join(ROOT, 'content', 'core', 'people', 'kit')
+OUT = os.environ.get('KIT_OUT') or os.path.join(ROOT, 'content', 'core', 'people', 'kit')   # KIT_OUT: a trial bake elsewhere
 ASSETS = os.environ.get('MHASSETS', '/root/dl/mhassets/x')
 CORE = os.path.join(ROOT, 'tools', 'core', 'people', 'std')   # the clips
 TEX = 512
@@ -83,16 +83,34 @@ BUILD_KEYS = {
 }
 TARGET_KEYS = {**FACE_KEYS, **BUILD_KEYS}
 KEYS = list(MACRO_KEYS) + list(TARGET_KEYS)
-# what is worn: pieces from MakeHuman's asset packs (CC0 each, checked piece by piece; downloaded to PACKS, not in the
-# repository): name -> (pack, the piece's folder, a word of its object's name, the colour it has undyed).
-# A piece's number in this list is its bit in the skin's _HIDE attribute (the skin under it is not drawn).
+# what is worn: pieces from MakeHuman's asset packs (CC0 each, checked piece by piece in its .mhclo; downloaded to
+# PACKS from files.makehumancommunity.org/asset_packs/<pack>/<pack>_cc0.zip, not in the repository):
+# name -> (pack, the piece's folder, the colour it has undyed, the places it takes, its picture).
+# A piece's number in this list is its bit in the _HIDE attribute (what lies under it is not drawn): new pieces go
+# at the end. Places: two pieces that share one are not worn together ('over': what hangs over the hips, so no long
+# skirt under the tunic's own). Picture: None its own (grey, wear_<name>.jpg), another piece's name, or 'linen'
+# (the kit's plain weave, where the piece's own print is of another age).
 PACKS = os.environ.get('MHPACKS', '/root/dl/mhpacks')
 WEAR_ALL = {
-    'tunic': ('suits02', 'rehmanpolanski_viking_tunic', 'viking_tunic', '#6f747a'),
-    'pants': ('suits02', 'rehmanpolanski_viking_pants', 'viking_pants', '#7a5a3c'),
-    'boots': ('suits02', 'rehmanpolanski_viking_boots', 'viking_boots', '#6a4a30'),
+    'tunic': ('suits02', 'rehmanpolanski_viking_tunic', '#6f747a', ['torso', 'over'], None),
+    'pants': ('suits02', 'rehmanpolanski_viking_pants', '#7a5a3c', ['legs'], None),
+    'boots': ('suits02', 'rehmanpolanski_viking_boots', '#6a4a30', ['feet'], None),
+    'robe': ('suits02', 'donitz_monk_robe', '#4a3020', ['torso', 'legs', 'over'], None),
+    'hood': ('suits02', 'donitz_monk_robe_hood', '#4a3020', ['head'], 'robe'),
+    'woolpants': ('pants01', 'toigo_wool_pants', '#3a3a40', ['legs'], None),
+    'skirt': ('skirts01', 'toigo_long_full_skirt', '#5a7a3a', ['legs', 'over'], 'linen'),
+    'shoes': ('shoes01', 'toigo_ankle_boots_male', '#4a3020', ['feet'], None),
+    'gloves': ('gloves01', 'toigo_gloves_short', '#4a3020', ['hands'], None),
+    'shirt': ('shirts01', 'toigo_fisherman_sweater', '#b8a888', ['torso'], None),
 }
 WEAR = {k: v for k, v in WEAR_ALL.items() if k in os.environ.get('KIT_WEAR', ','.join(WEAR_ALL)).split(',')}
+# worn over one another, innermost first: what lies under a piece further on is not drawn (as the skin is not)
+WEAR_LAYERS = ['gloves', 'shirt', 'pants', 'woolpants', 'shoes', 'boots', 'skirt', 'tunic', 'robe', 'hood']
+WEAR_LONG = ['robe', 'skirt']  # they hang free below the hips: nothing down there is hidden under them (legs and boots show under a lifted hem)
+WEAR_SLIM = ['skirt']           # full skirts made to hang closer about the hips (slim)
+WEAR_NO_HAIR = ['hood']        # worn, the hair is not drawn (it would stand through the cloth)
+WEAR_START = ['tunic', 'pants', 'boots']   # what a new traveller wears
+SKIN_BIG = 2048                # the skins once more at MakeHuman's own size (kit/skin2048), to compare
 WEAR_COLOURS = ['#e8e2d0', '#b8a888', '#6f747a', '#3a3a40', '#7a5a3c', '#6a4a30', '#4a3020', '#8a2a22', '#b8642a', '#c8a83a',
                 '#5a7a3a', '#2f5a4a', '#3a5a8a', '#2a3460', '#5a3a6a', '#8a4a6a']
 # beards: caps cut from the face's own skin (MakeHuman has none); name -> (the picture, how far over the skin)
@@ -131,6 +149,7 @@ HAIR_COLOURS = ['#141210', '#2a1a10', '#4a3020', '#6a4a2a', '#8a4a1e', '#a0682e'
 EYES_MORE = {'hazel': '#8a7430', 'amber': '#c8901e', 'gold': '#e6c63c', 'orange': '#d86a1a', 'red': '#c81414', 'crimson': '#7a0a10',
              'pink': '#e070a8', 'violet': '#8a50d0', 'purple': '#4e2088', 'turquoise': '#20b4aa', 'emerald': '#1a9a48', 'lime': '#8ccc48',
              'darkbrown': '#3a2012', 'black': '#18161a', 'silver': '#c4c8cc', 'white': '#f0f0f0'}
+WORN = {}      # piece -> its object on the human made last (make_human)
 UREST = {}     # library bone -> (world rotation 3x3, length, parent)
 UORDER = []    # library bones, parents first
 
@@ -178,9 +197,14 @@ def make_human(base, key):
             [('eyebrows', b, 'Eyebrows') for b in BROWS] + [('hair', h, 'Hair') for h in HAIR]:
         p = AssetService.find_asset_absolute_path(name + '.mhclo', asset_subdir=sub)
         HumanService.add_mhclo_asset(p, human, asset_type=kind, material_type='GAMEENGINE', subdiv_levels=0)
-    for name, (pack, folder, _word, _c) in WEAR.items():
+    WORN.clear()
+    for name, (pack, folder, *_r) in WEAR.items():
         d = os.path.join(PACKS, pack, 'x', 'clothes', folder)
+        before = set(bpy.data.objects)
         HumanService.add_mhclo_asset(os.path.join(d, folder + '.mhclo'), human, asset_type='Clothes', material_type='GAMEENGINE', subdiv_levels=0)
+        new = [o for o in bpy.data.objects if o not in before and o.type == 'MESH']
+        assert len(new) == 1, (name, [o.name for o in new])
+        WORN[name] = new[0]
     return human, rig
 
 
@@ -251,8 +275,10 @@ def ual_rig(J):
 def proxies(human, rig):
     """the fitted assets by name: 'hair:short02', 'brows:eyebrow001', 'eyes', 'lashes'"""
     out = {}
+    for name, o in WORN.items():
+        out['wear:' + name] = o
     for o in set(human.children) | set(rig.children):
-        if o.type != 'MESH' or o is human:
+        if o.type != 'MESH' or o is human or o in WORN.values():
             continue
         n = o.name.lower()
         for h in HAIR:
@@ -265,9 +291,6 @@ def proxies(human, rig):
             out['eyes'] = o
         if 'eyelashes' in n:
             out['lashes'] = o
-        for name, (_p, _f, word, _c) in WEAR.items():
-            if word in n:
-                out['wear:' + name] = o
     return out
 
 
@@ -508,38 +531,271 @@ def islands(o):
     return list(out.values())
 
 
-def hide_under(objs):
-    """which skin lies under which piece: on the body and its underwear an attribute _HIDE, a bit per piece (its
-    number in WEAR_ALL). A vertex is under a piece if the piece is close over it (within 4 cm, on its outer side)
-    and the piece's rim is not near (1.5 cm): skin at a collar, a cuff or a hem stays"""
+def skin_bvh(objs, key):
+    """the skin at a shape, as a surface to measure from: the body and its underwear together (the body's own skin
+    under the underwear is not in the file, the underwear lies 3 mm over where it was)"""
     from mathutils.bvhtree import BVHTree
-    for target in ('body', 'underwear'):
-        o, keyed = objs[target]
-        pts = keyed[None]
-        mask = np.zeros(len(pts), np.int32)
-        for name, (c, ckeyed) in objs.items():
-            if not name.startswith('wear:'):
+    pts, polys = [], []
+    for n in ('body', 'underwear'):
+        o, keyed = objs[n]
+        k = len(pts)
+        pts += [Vector(p) for p in keyed[key]]
+        polys += [tuple(k + i for i in f.vertices) for f in o.data.polygons]
+    return BVHTree.FromPolygons(pts, polys)
+
+
+def hull2(P):
+    """the convex outline of points in the plane (counter-clockwise)"""
+    P = sorted(set(map(tuple, np.round(P, 5))))
+    if len(P) < 3:
+        return P
+    cr = lambda o, a, b: (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lo, up = [], []
+    for q in P:
+        while len(lo) >= 2 and cr(lo[-2], lo[-1], q) <= 0:
+            lo.pop()
+        lo.append(q)
+    for q in reversed(P):
+        while len(up) >= 2 and cr(up[-2], up[-1], q) <= 0:
+            up.pop()
+        up.append(q)
+    return lo[:-1] + up[:-1]
+
+
+def hull_reach(H, c, d):
+    """how far from c (inside) the outline H reaches in direction d"""
+    best = 0.0
+    for i in range(len(H)):
+        a, b = H[i], H[(i + 1) % len(H)]
+        ex, ey = b[0] - a[0], b[1] - a[1]
+        den = d[0] * ey - d[1] * ex
+        if abs(den) < 1e-12:
+            continue
+        t = ((a[0] - c[0]) * ey - (a[1] - c[1]) * ex) / den
+        u = ((a[0] - c[0]) * d[1] - (a[1] - c[1]) * d[0]) / den
+        if t > 0 and -1e-9 <= u <= 1 + 1e-9:
+            best = max(best, t)
+    return best
+
+
+def slim(objs, name, J_of):
+    """a long full skirt, made to hang closer about the hips: the hands hang beside the thighs and lie on them when
+    one sits, and wide cloth there would be pierced by them. About the body's outline at each height (the convex
+    line round both legs) the cloth keeps a quarter of its distance down to the crotch and more and more of it from
+    there to the hem, where it keeps all; as far down as the hands reach it is at most 2.5 cm out. Its folds stay,
+    shallower above. Never nearer than 6 mm to that outline."""
+    o, keyed = objs[name]
+    sm = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(min(1.0, max(0.0, (x - a) / (b - a))))
+    for key, pts in keyed.items():
+        J = J_of(key)
+        hip = (J['thigh_l'][0][2] + J['thigh_r'][0][2]) / 2
+        crotch, reach = hip - 0.10, hip - 0.32
+        B = np.concatenate([objs['body'][1][key], objs['underwear'][1][key]])
+        B = B[B[:, 2] < hip + 0.25]
+        hem = pts[:, 2].min()
+        out = pts.copy()
+        hulls = {}
+        for i, p in enumerate(pts):
+            zb = int(round(p[2] / 0.02))
+            if zb not in hulls:
+                sl = B[np.abs(B[:, 2] - zb * 0.02) < 0.03]
+                hulls[zb] = (hull2(sl[:, :2]), ((sl[:, 0].max() + sl[:, 0].min()) / 2, (sl[:, 1].max() + sl[:, 1].min()) / 2)) if len(sl) >= 8 else None
+            if not hulls[zb]:
                 continue
-            bit = 1 << list(WEAR_ALL).index(name[5:])
-            cp = [Vector(p) for p in ckeyed[None]]
-            polys = [tuple(p.vertices) for p in c.data.polygons]
-            bvh = BVHTree.FromPolygons(cp, polys)
-            bm = bmesh.new(); bm.from_mesh(c.data)
-            rim = KDTree(max(1, 2 * sum(1 for e in bm.edges if e.is_boundary)))
-            i = 0
-            for e in bm.edges:
-                if e.is_boundary:
-                    a_, b_ = cp[e.verts[0].index], cp[e.verts[1].index]
-                    rim.insert(a_, i); rim.insert((a_ + b_) / 2, i + 1); i += 2
-            bm.free(); rim.balance()
-            n = 0
+            H, c = hulls[zb]
+            dx, dy = p[0] - c[0], p[1] - c[1]
+            r = math.hypot(dx, dy)
+            if r < 1e-6:
+                continue
+            rb = hull_reach(H, c, (dx / r, dy / r))
+            if r <= rb - 0.01:
+                continue
+            f = 0.25 + 0.75 * ((crotch - p[2]) / (crotch - hem)) ** 0.6 if p[2] < crotch else 0.25
+            d = max(0.006, min((r - rb) * f, 0.025 + 1.0 * max(0.0, reach - p[2])))
+            out[i, 0] = c[0] + dx / r * (rb + d); out[i, 1] = c[1] + dy / r * (rb + d)
+        keyed[key] = out
+
+
+TUCK_NEAR = 0.03     # within this of a piece further out, cloth is drawn in under it
+TUCK_UNDER = 0.006   # ... to lie this much under it
+TUCK_MIN = 0.002     # and never nearer to the skin than this
+TUCKED = {}          # piece -> the pieces that meet it and are drawn in under it (found on the base)
+
+
+def tuck(objs, keys, J_of):
+    """pieces worn together do not cut through one another: each piece is drawn in under every piece that is worn
+    over it (WEAR_LAYERS; no place shared; not under the hood, whose cape hangs wide). Where a piece is within 3 cm
+    of a piece further out and not at least 6 mm nearer to the skin than that piece is there, it is moved towards
+    the skin until it is (all of the way within 1.2 cm, less and less out to 3 cm, so a shirt runs smoothly into a
+    waistband). First room is made: where a piece has others under it, it stands off the skin by at least 2 mm and
+    6 mm for each layer that is under it there (a tight waistband is let out by that little). At every shape,
+    since every shape is its own fitting. A piece has one form for all it is worn with: a shirt's hem is as close
+    when no trousers are over it."""
+    from mathutils.bvhtree import BVHTree
+    sm = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(min(1.0, max(0.0, (x - a) / (b - a))))
+    worn = [n for n in WEAR_LAYERS if 'wear:' + n in objs]
+    may = lambda me, k: (WEAR_LAYERS.index(k) > WEAR_LAYERS.index(me) and k != 'hood' and not set(WEAR_ALL[k][3]) & set(WEAR_ALL[me][3]))
+    tree = lambda n, key: BVHTree.FromPolygons([Vector(p) for p in objs['wear:' + n][1][key]], [tuple(f.vertices) for f in objs['wear:' + n][0].data.polygons])
+    for key in keys:
+        J = J_of(key)
+        free_below = (J['thigh_l'][0][2] + J['thigh_r'][0][2]) / 2 - 0.10
+        hangs = lambda k, p: k in WEAR_LONG and p[2] < free_below
+        skin = skin_bvh(objs, key)
+        def off(q):          # how far over the skin a point is, and from where, in which direction
+            loc, nor, _i, _d = skin.find_nearest(q)
+            v = q - loc
+            t = v.length if v.dot(nor) > 0 else -v.length
+            return t, loc, (v.normalized() if t > 0.001 else nor)
+        bvh = {n: tree(n, key) for n in worn}
+        if key is None:      # which pieces meet at all
+            for k in worn:
+                TUCKED[k] = [me for me in worn if may(me, k) and any(
+                    not hangs(k, p) and bvh[k].find_nearest(Vector(p), TUCK_NEAR)[0] is not None for p in objs['wear:' + me][1][None][::3])]
+            print('  under each piece:', TUCKED)
+        # room: a piece with others under it stands off the skin enough for them, there where they are (need: how
+        # far off the skin each vertex of a piece has to be at least; the innermost first)
+        need, kd = {}, {}
+        for k in worn:
+            pts = np.array(objs['wear:' + k][1][key], np.float64)
+            need[k] = np.full(len(pts), TUCK_MIN)
+            for i, p in enumerate(pts):
+                if not TUCKED[k] or hangs(k, p):
+                    continue
+                pv = Vector(p)
+                d = 9.0
+                for me in TUCKED[k]:
+                    dm = bvh[me].find_nearest(pv, TUCK_NEAR)[3]
+                    if dm is not None:
+                        d = min(d, dm)
+                        need[k][i] = max(need[k][i], need[me][kd[me].find(pv)[1]] + TUCK_UNDER)
+                if d > TUCK_NEAR:
+                    continue
+                tp, loc, n = off(pv)
+                if tp < need[k][i]:
+                    pts[i] = tuple(loc + n * (tp + (need[k][i] - tp) * (1 - sm(0.012, TUCK_NEAR, d))))
+            objs['wear:' + k][1][key] = pts
+            kd[k] = KDTree(len(pts))
+            for i, p in enumerate(pts):
+                kd[k].insert(p, i)
+            kd[k].balance()
+        # tuck: the furthest out first, so what a piece is drawn in under is in its final form
+        for me in reversed(worn):
+            over = [k for k in worn if me in TUCKED[k]]
+            pts = np.array(objs['wear:' + me][1][key], np.float64)
+            moved = 0
+            for k in over:
+                for i, p in enumerate(pts):
+                    if hangs(k, p):
+                        continue
+                    pv = Vector(p)
+                    q, _n, _i, d = bvh[k].find_nearest(pv, TUCK_NEAR)
+                    if q is None:
+                        continue
+                    tp, loc, n = off(pv)
+                    want = max(off(q)[0] - TUCK_UNDER, need[me][i])
+                    if tp > want:
+                        pts[i] = tuple(loc + n * (tp + (want - tp) * (1 - sm(0.012, TUCK_NEAR, d)))); moved += 1
+            objs['wear:' + me][1][key] = pts
+            bvh[me] = tree(me, key)
+            if key is None and over:
+                print(f'  tucked {me} under {over}: {moved} moves')
+
+
+def vertex_normals(pts, polys):
+    """each vertex's normal from the faces around it (the points as given, not as the object stands)"""
+    n = np.zeros((len(pts), 3), np.float64)
+    for poly in polys:
+        fn = np.cross(pts[poly[1]] - pts[poly[0]], pts[poly[2]] - pts[poly[0]])
+        for i in poly:
+            n[i] += fn
+    l = np.linalg.norm(n, axis=1); l[l == 0] = 1.0
+    return n / l[:, None]
+
+
+HIDE_REACH = 0.045   # how far over a point cloth may be and still hide it
+# hands, head and feet are hidden only by what is worn on them: a sleeve or a trouser leg ends at the joint, and
+# when the joint bends, skin that was just under its end shows (left out, it was a hole in the wrist)
+HIDE_ENDS = {'hand': 'hands', 'head': 'head', 'foot': 'feet'}
+WEAR_SKIRTED = ['tunic']   # its skirt hangs free as the long pieces do: no skin below the crotch is hidden under it
+HIDE_RIM = 0.015     # nearer to an open edge of the cloth than this, nothing is hidden (collar, cuff, hem)
+
+
+def hide_under(objs, joints_now):
+    """what lies under which piece: on the body, its underwear and every piece an attribute _HIDE, a bit per piece
+    over it (its number in WEAR_ALL). A point is under a piece only if the piece is really over it: a ray from the
+    point straight out (the skin's normal; for cloth: away from the body) meets the piece within 4.5 cm, not near
+    the piece's open edge, and so do eight rays leaning 45 degrees to every side. (Measuring the nearest point of the
+    piece instead took the skin just past a closed cuff for covered: the tunic's sleeve ends in a rolled edge with no
+    open rim, the wrist beyond it was 'near and on its inner side', and the hands had holes.) Skin at a collar, a
+    cuff or a hem stays; skin under a wide skirt stays too (the cloth is far from it). The rays start a little
+    inside (skin 5 mm, cloth 15 mm), so what stands through a piece by that much is under it as well.
+    Pieces: only under pieces further out (WEAR_LAYERS) that can be worn with them (no place shared). Under the long
+    pieces (WEAR_LONG) nothing below the crotch is hidden: a hem swings and lifts, what is under it is seen."""
+    from mathutils.bvhtree import BVHTree
+    body_bvh = skin_bvh(objs, None)
+    cover = {}
+    for name, (c, ckeyed) in objs.items():
+        if not name.startswith('wear:'):
+            continue
+        cp = [Vector(p) for p in ckeyed[None]]
+        bvh = BVHTree.FromPolygons(cp, [tuple(p.vertices) for p in c.data.polygons])
+        bm = bmesh.new(); bm.from_mesh(c.data)
+        edges = [e for e in bm.edges if e.is_boundary]
+        rim = KDTree(max(1, 2 * len(edges)))
+        for i, e in enumerate(edges):
+            a_, b_ = cp[e.verts[0].index], cp[e.verts[1].index]
+            rim.insert(a_, 2 * i); rim.insert((a_ + b_) / 2, 2 * i + 1)
+        bm.free(); rim.balance()
+        cover[name[5:]] = (bvh, rim if edges else None)
+
+    def covered(p, n, bvh, rim, back, edge):
+        n = Vector(n); start = Vector(p) - n * back
+        loc = bvh.ray_cast(start, n, back + HIDE_REACH)[0]
+        if loc is None or (rim and rim.find(loc)[2] < edge):
+            return False
+        t1 = n.orthogonal().normalized(); t2 = n.cross(t1)
+        return all(bvh.ray_cast(start, (n + a_).normalized(), back + HIDE_REACH * 1.6)[0] is not None
+                   for a_ in (t1, -t1, t2, -t2, (t1 + t2) * 0.7071, (t1 - t2) * 0.7071, (t2 - t1) * 0.7071, (-t1 - t2) * 0.7071))
+
+    def away(pts):       # for cloth: the direction away from the body
+        out = np.zeros((len(pts), 3), np.float64)
+        for i, p in enumerate(pts):
+            loc, nor, _i, _d = body_bvh.find_nearest(Vector(p))
+            v = Vector(p) - loc
+            out[i] = tuple(v.normalized() if v.length > 0.002 and v.dot(nor) > 0 else nor)
+        return out
+
+    J = joints_now
+    free_below = (J['thigh_l'][0][2] + J['thigh_r'][0][2]) / 2 - 0.10      # under the crotch: where long cloth hangs free
+    for target, (o, keyed) in objs.items():
+        skin = target in ('body', 'underwear')
+        if not skin and not target.startswith('wear:'):
+            continue
+        pts = keyed[None]
+        if skin:
+            over = list(cover)
+        else:
+            me = target[5:]
+            over = [k for k in cover if k in WEAR_LAYERS and me in WEAR_LAYERS and WEAR_LAYERS.index(k) > WEAR_LAYERS.index(me)
+                    and not set(WEAR_ALL[k][3]) & set(WEAR_ALL[me][3])]
+            if not over:
+                continue
+        out = vertex_normals(pts, [tuple(p.vertices) for p in o.data.polygons]) if skin else away(pts)
+        mask = np.zeros(len(pts), np.int32)
+        if target == 'body':
+            zones = np.zeros(len(pts), np.float32); o.data.attributes['_ZONE'].data.foreach_get('value', zones)
+        for name in over:
+            bvh, rim = cover[name]
+            bit = 1 << list(WEAR_ALL).index(name)
+            ends = [ZONES.index(z) for z, place in HIDE_ENDS.items() if place not in WEAR_ALL[name][3]] if target == 'body' else []
             for vi, p in enumerate(pts):
-                loc, nor, _i, dist = bvh.find_nearest(Vector(p), 0.04)
-                if loc is None or (Vector(p) - loc).dot(nor) > 0.002:
+                if name in WEAR_LONG + WEAR_SKIRTED and p[2] < free_below:
                     continue
-                if i and rim.find(loc)[2] < 0.015:
+                if ends and zones[vi] in ends:
                     continue
-                mask[vi] |= bit; n += 1
+                # cloth under cloth is tucked under it (tuck): it may be hidden close up to the outer piece's edge
+                if covered(p, out[vi], bvh, rim, 0.005 if skin else 0.015, HIDE_RIM if skin else 0.004):
+                    mask[vi] |= bit
             if target == 'underwear':
                 # underwear goes whole or not at all: a piece of it (the briefs, the top) that is mostly under the
                 # cloth is hidden entirely, so no band of it looks out over a waist or through a seam
@@ -550,8 +806,7 @@ def hide_under(objs):
                             mask[vi] |= bit
                         else:
                             mask[vi] &= ~bit
-                n = int(((mask & bit) != 0).sum())
-            print(f'  under {name[5:]}: {n} of {len(pts)} vertices of the {target}')
+            print(f'  under {name}: {int(((mask & bit) != 0).sum())} of {len(pts)} vertices of {target}')
         at = o.data.attributes.get('_HIDE') or o.data.attributes.new('_HIDE', 'INT', 'POINT')
         at.data.foreach_set('value', mask)
 
@@ -689,7 +944,7 @@ def cloth_texture(path, n=256, seed=1, leather=False):
 
 
 def textures():
-    for d in ('skin', 'eyes', 'tex', 'hair'):
+    for d in ('skin', 'skin' + str(SKIN_BIG), 'eyes', 'tex', 'hair'):
         os.makedirs(os.path.join(OUT, d), exist_ok=True)
     skins = []
     for sd in sorted(os.listdir(os.path.join(ASSETS, 'skins'))):
@@ -701,6 +956,7 @@ def textures():
             continue
         name = sd.replace('_caucasian', '')   # young_male, middleage_female, ...
         save_jpg(os.path.join(ASSETS, 'skins', sd, os.path.basename(tex[0])), os.path.join(OUT, 'skin', name + '.jpg'), 1024)
+        save_jpg(os.path.join(ASSETS, 'skins', sd, os.path.basename(tex[0])), os.path.join(OUT, 'skin' + str(SKIN_BIG), name + '.jpg'), SKIN_BIG)
         skins.append(name)
     eyes = []
     for f in sorted(os.listdir(os.path.join(ASSETS, 'eyes', 'materials'))):
@@ -720,7 +976,9 @@ def textures():
         save_jpg(os.path.join(d, png[0]), os.path.join(OUT, 'hair', b + '.png'), 256, gray=True, alpha_png=True)
     d = os.path.join(ASSETS, 'eyelashes', 'eyelashes01')
     save_jpg(os.path.join(d, 'eyelashes01.png'), os.path.join(OUT, 'hair', 'eyelashes01.png'), 256, alpha_png=True)
-    for name, (pack, folder, _word, _c) in WEAR.items():     # a piece's picture in grey: the game dyes it
+    for name, (pack, folder, _c, _places, pic) in WEAR.items():     # a piece's picture in grey: the game dyes it
+        if pic:
+            continue
         d = os.path.join(PACKS, pack, 'x', 'clothes', folder)
         tex = [l.split(None, 1)[1].strip() for m in os.listdir(d) if m.endswith('.mhmat') for l in open(os.path.join(d, m)) if l.startswith('diffuseTexture')]
         save_jpg(os.path.join(d, os.path.basename(tex[0])), os.path.join(OUT, 'tex', 'wear_' + name + '.jpg'), 1024, gray=True)
@@ -789,10 +1047,15 @@ def bake_base(b):
         c = frozen_copy(o, n.replace(':', '_'))
         objs[n] = (c, {k: shapes[k]['prox'][n] for k in [None] + KEYS})
     bodyw = objs['body'][1][None]
+    J_of = lambda key: shapes[key]['joints']
+    for n in WEAR_SLIM:
+        if 'wear:' + n in objs:
+            slim(objs, 'wear:' + n, J_of)
+    tuck(objs, [None] + KEYS, J_of)
 
     # the export skeleton; shape keys on everything; rigged to it; exported one file each
     rig = ual_rig(J)
-    hide_under(objs)
+    hide_under(objs, J)
     if b == 'm':
         objs.update(beards(objs['body'][0], objs['body'][1], [None] + KEYS))
     for name, (o, keyed) in objs.items():
@@ -860,6 +1123,8 @@ def bake_base(b):
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
 if 'quick' in argv:        # a look at the base alone, without its shape keys (minutes saved; not for delivery)
     KEYS[:] = []
+if os.environ.get('KIT_KEYS'):   # a trial with a few of the keys only (not for delivery)
+    KEYS[:] = [k for k in KEYS if k in os.environ['KIT_KEYS'].split(',')]
 os.makedirs(OUT, exist_ok=True)
 read_ual()
 skins, eyes = textures()
@@ -874,10 +1139,16 @@ json.dump({'about': 'What people may look like (client/src/kit.js; the house che
                                'breast': [-1, 0.6], 'belly': [-0.3, 1], 'legs_long': [-0.4, 0.4], 'arms_long': [-0.5, 0.5],
                                'torso_long': [-0.6, 0.6], 'neck_long': [-0.7, 0.7], 'forehead': [-0.6, 0.6], 'shoulders': [-0.7, 0.7]},
                      'only': {'breast': 'f'}},
-           'wear': list(WEAR_ALL), 'wearColors': WEAR_COLOURS, 'wearDefault': {k: v[3] for k, v in WEAR_ALL.items()},
+           # what is worn: the pieces (a piece's place in the list is its bit in _HIDE), the places each takes (two
+           # that share one are not worn together: the first in the list stays), its picture (file in tex/, how often
+           # it repeats; 0: once), its colour undyed
+           'wear': list(WEAR_ALL), 'wearColors': WEAR_COLOURS, 'wearDefault': {k: WEAR_ALL[k][2] for k in WEAR_START},
+           'wearPlaces': {k: v[3] for k, v in WEAR_ALL.items()}, 'wearTex': {k: ['linen', 16] if v[4] == 'linen' else ['wear_' + (v[4] or k), 0] for k, v in WEAR_ALL.items()},
+           'wearUndyed': {k: v[2] for k, v in WEAR_ALL.items()}, 'wearNoHair': WEAR_NO_HAIR,
            'beards': {'m': list(BEARDS), 'f': []}, 'beardTex': {k: v[0] for k, v in BEARDS.items()}},
           open(os.path.join(OUT, 'kit.json'), 'w'), indent=1)
 for f in ('anim.glb', 'strafe.glb', 'stand.glb', 'sit.glb', 'work.glb'):
-    shutil.copy(os.path.join(CORE, f), os.path.join(OUT, f))
+    if not os.environ.get('KIT_NO_CLIPS'):    # KIT_NO_CLIPS: leave the clips in the kit as they are
+        shutil.copy(os.path.join(CORE, f), os.path.join(OUT, f))
 for b in [x for x in argv if x in ('m', 'f')] or ([] if 'cat' in argv else ['m', 'f']):   # 'cat': only textures and catalogue
     bake_base(b)

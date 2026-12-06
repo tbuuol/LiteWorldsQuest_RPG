@@ -6,7 +6,7 @@
   doors            every house door: where it is (for "E: open") and the box it fills when closed
   spawn            where a new traveller first stands (the house marked "spawn": true): [x, z, yaw]
   solids           what nobody walks through: walls with their door gaps, the palisade with its gates, the well, the
-                   smithy, heavy furniture, porch posts, solid props
+                   smithy, heavy furniture, porch posts, solid props, the fire's ring of stones, the benches round it
 
 The house walks players against the solids (and the closed doors), the client predicts the same; neither derives
 them itself. The client builds every house and its furniture from the same numbers.
@@ -22,6 +22,12 @@ DOOR = 1.3                    # door gap (a hall: its own "doorW")
 def rot(x, z, deg):
     a = math.radians(deg); c, s = math.cos(a), math.sin(a)
     return x * c + z * s, -x * s + z * c          # three.js: rotation.y by a turns (x, z) like this
+
+BENCH_HALF = 0.11             # half the depth of a bench's solid
+
+def round_solid(x, z, r, h):
+    """something round as two boxes, one turned by 45 degrees: eight corners"""
+    return [[x, z, r, r, 0, h], [x, z, r, r, 45, h]]
 
 def box(ox, oz, deg, lx, lz, hx, hz, h):
     """a box at local (lx, lz) of a thing at (ox, oz) turned by deg"""
@@ -175,75 +181,89 @@ def check_outside(p):
             if any(cx < x0 + 0.5 or cx > x1 - 0.5 or cz < z0 + 0.5 or cz > z1 - 0.5 for cx, cz in A): bad.append(f'{a} in the palisade')
     return bad
 
-problems = []
-for path in glob.glob(os.path.join(ROOT, 'content', 'core', 'places', '*.json')):
-    p = json.load(open(path))
-    for h in p.get('huts', []):
-        problems += [f"{os.path.basename(path)} {h['id']}: {b}" for b in check(h, layout(h))]
-    problems += [f"{os.path.basename(path)} outside: {b}" for b in check_outside(p)]
-if problems:
-    print('\n'.join(problems)); raise SystemExit('the furniture does not fit: nothing baked')
+def bake():
+    problems = []
+    for path in glob.glob(os.path.join(ROOT, 'content', 'core', 'places', '*.json')):
+        p = json.load(open(path))
+        for h in p.get('huts', []):
+            problems += [f"{os.path.basename(path)} {h['id']}: {b}" for b in check(h, layout(h))]
+        problems += [f"{os.path.basename(path)} outside: {b}" for b in check_outside(p)]
+    if problems:
+        print('\n'.join(problems)); raise SystemExit('the furniture does not fit: nothing baked')
 
-for path in glob.glob(os.path.join(ROOT, 'content', 'core', 'places', '*.json')):
-    p = json.load(open(path))
-    S, doors, switches = [], [], []
-    p.pop('spawn', None)
-    for h in p.get('huts', []):
-        (x, z), (w, d), r = h['pos'], h['size'], h.get('rot', 0)
-        hw, hd, t = w / 2, d / 2, WALL / 2
-        wh = h.get('wallH', WALL_H); dw = h.get('doorW', DOOR)
-        S.append(box(x, z, r, 0, hd - t, hw, t, wh))                     # back wall (+z local)
-        S.append(box(x, z, r, -hw + t, 0, t, hd, wh))                    # left
-        S.append(box(x, z, r, hw - t, 0, t, hd, wh))                     # right
-        side = (hw - dw / 2) / 2                                           # front (-z local) with the door gap
-        S.append(box(x, z, r, -hw + side, -hd + t, side, t, wh))
-        S.append(box(x, z, r, hw - side, -hd + t, side, t, wh))
-        h['layout'] = layout(h)
-        for i, (k, lx, lz, fr) in enumerate(h['layout']):   # candles one can light and put out
-            if k in ('table', 'longtable', 'candlestand', 'chandelier'):
-                dx, dz = rot(lx, lz, r); switches.append({'id': f"{h['id']}_{k}_{i}", 'at': [round(x + dx, 3), round(z + dz, 3)]})
-        for k, lx, lz, fr in h['layout']:
-            fx, fz, solid = FURN[k]
-            if solid: S.append(box(x, z, r, lx, lz, fx, fz, 1.0)); S[-1][4] = (r + fr) % 360
-        if h.get('porch'):                                                 # the porch: posts at its front corners
-            pw, pd = h['porch'] if isinstance(h['porch'], list) else [min(w - 1, 6), 1.9]
-            for s in (-1, 1): S.append(box(x, z, r, s * (pw / 2 - 0.15), -hd - pd + 0.15, 0.16, 0.16, 2.6))
-        if h.get('door'):
-            dx, dz = rot(0, -hd, r)
-            doors.append({'id': h['door']['id'], 'label': h['door'].get('label', 'Door'), 'at': [round(x + dx, 3), round(z + dz, 3)],
-                          'solid': box(x, z, r, 0, -hd + 0.12, dw / 2, 0.1, wh)})
-        if h.get('spawn'):                                                 # inside, two metres in from the door, facing in
-            sx, sz = rot(0, -hd + 2.2, r)
-            p['spawn'] = [round(x + sx, 3), round(z + sz, 3), round(math.radians(r + 180) % (2 * math.pi), 4)]
-    f = p.get('fence')
-    if f:
-        # the palisade: four sides, each broken by its gates ("gates": [{side n|s|e|w, at: [from, to]}], or the
-        # old single "gate" on the south side)
-        x0, z0, x1, z1 = f['rect']; t = 0.25
-        gates = f.get('gates') or [{'side': 's', 'at': f.get('gate', [0, 0])}]
-        sides = {'n': (z0, x0, x1, True), 's': (z1, x0, x1, True), 'w': (x0, z0, z1, False), 'e': (x1, z0, z1, False)}
-        for side, (c, a0, a1, along_x) in sides.items():
-            cuts = sorted(g['at'] for g in gates if g['side'] == side)
-            a = a0
-            for g0, g1 in cuts + [[a1, a1]]:
-                if g0 - a > 0.01:
-                    m, hh = (a + g0) / 2, (g0 - a) / 2
-                    S.append([m, c, hh, t, 0, 3.2] if along_x else [c, m, t, hh, 0, 3.2])
-                a = g1
-    if p.get('well'):
-        x, z = p['well']['pos']; S.append([x, z, 0.95, 0.95, 0, 1.0])
-    if p.get('forge'):
-        # the smithy (client places.js forge): hearth and back wall, the anvil on its stump, the quench tub
-        x, z = p['forge']['pos']; r = p['forge'].get('rot', 0)
-        S.append(box(x, z, r, 0, 0.75, 1.0, 0.6, 2.4))
-        S.append(box(x, z, r, 0.6, -0.9, 0.3, 0.3, 0.9))
-        S.append(box(x, z, r, -1.1, -0.6, 0.34, 0.34, 0.6))
-    SOLID = {'barrel': (0.35, 0.35), 'crate': (0.45, 0.45), 'cart': (1.0, 0.7), 'haystack': (1.0, 1.0), 'logpile': (1.4, 0.6)}
-    for pr in p.get('props', []):
-        if pr['kind'] in SOLID:
-            x, z = pr['pos']; hx, hz = SOLID[pr['kind']]; S.append(box(x, z, pr.get('rot', 0), 0, 0, hx, hz, 1.2))
-    p['solids'] = S
-    p['doors'] = doors
-    p['switches'] = switches
-    json.dump(p, open(path, 'w'), indent=1)
-    print(os.path.basename(path), len(S), 'solids,', len(doors), 'doors,', len(switches), 'switches, spawn', p.get('spawn'))
+    for path in glob.glob(os.path.join(ROOT, 'content', 'core', 'places', '*.json')):
+        p = json.load(open(path))
+        S, doors, switches = [], [], []
+        p.pop('spawn', None)
+        for h in p.get('huts', []):
+            (x, z), (w, d), r = h['pos'], h['size'], h.get('rot', 0)
+            hw, hd, t = w / 2, d / 2, WALL / 2
+            wh = h.get('wallH', WALL_H); dw = h.get('doorW', DOOR)
+            S.append(box(x, z, r, 0, hd - t, hw, t, wh))                     # back wall (+z local)
+            S.append(box(x, z, r, -hw + t, 0, t, hd, wh))                    # left
+            S.append(box(x, z, r, hw - t, 0, t, hd, wh))                     # right
+            side = (hw - dw / 2) / 2                                           # front (-z local) with the door gap
+            S.append(box(x, z, r, -hw + side, -hd + t, side, t, wh))
+            S.append(box(x, z, r, hw - side, -hd + t, side, t, wh))
+            h['layout'] = layout(h)
+            for i, (k, lx, lz, fr) in enumerate(h['layout']):   # candles one can light and put out
+                if k in ('table', 'longtable', 'candlestand', 'chandelier'):
+                    dx, dz = rot(lx, lz, r); switches.append({'id': f"{h['id']}_{k}_{i}", 'at': [round(x + dx, 3), round(z + dz, 3)]})
+            for k, lx, lz, fr in h['layout']:
+                fx, fz, solid = FURN[k]
+                if solid: S.append(box(x, z, r, lx, lz, fx, fz, 1.0)); S[-1][4] = (r + fr) % 360
+            if h.get('porch'):                                                 # the porch: posts at its front corners
+                pw, pd = h['porch'] if isinstance(h['porch'], list) else [min(w - 1, 6), 1.9]
+                for s in (-1, 1): S.append(box(x, z, r, s * (pw / 2 - 0.15), -hd - pd + 0.15, 0.16, 0.16, 2.6))
+            if h.get('door'):
+                dx, dz = rot(0, -hd, r)
+                doors.append({'id': h['door']['id'], 'label': h['door'].get('label', 'Door'), 'at': [round(x + dx, 3), round(z + dz, 3)],
+                              'solid': box(x, z, r, 0, -hd + 0.12, dw / 2, 0.1, wh)})
+            if h.get('spawn'):                                                 # inside, two metres in from the door, facing in
+                sx, sz = rot(0, -hd + 2.2, r)
+                p['spawn'] = [round(x + sx, 3), round(z + sz, 3), round(math.radians(r + 180) % (2 * math.pi), 4)]
+        f = p.get('fence')
+        if f:
+            # the palisade: four sides, each broken by its gates ("gates": [{side n|s|e|w, at: [from, to]}], or the
+            # old single "gate" on the south side)
+            x0, z0, x1, z1 = f['rect']; t = 0.25
+            gates = f.get('gates') or [{'side': 's', 'at': f.get('gate', [0, 0])}]
+            sides = {'n': (z0, x0, x1, True), 's': (z1, x0, x1, True), 'w': (x0, z0, z1, False), 'e': (x1, z0, z1, False)}
+            for side, (c, a0, a1, along_x) in sides.items():
+                cuts = sorted(g['at'] for g in gates if g['side'] == side)
+                a = a0
+                for g0, g1 in cuts + [[a1, a1]]:
+                    if g0 - a > 0.01:
+                        m, hh = (a + g0) / 2, (g0 - a) / 2
+                        S.append([m, c, hh, t, 0, 3.2] if along_x else [c, m, t, hh, 0, 3.2])
+                    a = g1
+        if p.get('well'):
+            x, z = p['well']['pos']; S.append([x, z, 0.95, 0.95, 0, 1.0])
+        if p.get('forge'):
+            # the smithy (client places.js forge): hearth and back wall, the anvil on its stump, the quench tub
+            x, z = p['forge']['pos']; r = p['forge'].get('rot', 0)
+            S.append(box(x, z, r, 0, 0.75, 1.0, 0.6, 2.4))
+            S.append(box(x, z, r, 0.6, -0.9, 0.3, 0.3, 0.9))
+            S.append(box(x, z, r, -1.1, -0.6, 0.34, 0.34, 0.6))
+        SOLID = {'barrel': (0.35, 0.35), 'crate': (0.45, 0.45), 'cart': (1.0, 0.7), 'haystack': (1.0, 1.0), 'logpile': (1.4, 0.6)}
+        for pr in p.get('props', []):
+            if pr['kind'] in SOLID:
+                x, z = pr['pos']; hx, hz = SOLID[pr['kind']]; S.append(box(x, z, pr.get('rot', 0), 0, 0, hx, hz, 1.2))
+            elif pr['kind'] == 'bench':
+                # its plank's length; of its depth (0.38) only the middle, so that one who gets up off it (who then
+                # stands SIT_AHEAD of tools/bake/work.py before the seat, 0.44 m from the plank's middle) stands free
+                # of it with a player's 0.32 m about him (tools/bake/days.py holds every seat to that)
+                x, z = pr['pos']; S.append(box(x, z, pr.get('rot', 0), 0, 0, 0.95, BENCH_HALF, 0.51))
+            elif pr['kind'] == 'stump':
+                x, z = pr['pos']; S += round_solid(x, z, 0.3, 0.58)      # its trunk (the roots' flare at the ground is wider)
+        if p.get('fire'):
+            x, z = p['fire']['pos']; S += round_solid(x, z, 0.9, 0.3)    # the ring of stones (client/src/places.js: campfire())
+        p['solids'] = S
+        p['doors'] = doors
+        p['switches'] = switches
+        json.dump(p, open(path, 'w'), indent=1)
+        print(os.path.basename(path), len(S), 'solids,', len(doors), 'doors,', len(switches), 'switches, spawn', p.get('spawn'))
+
+
+if __name__ == '__main__':   # (tools/bake/days.py takes the furniture's sizes from here)
+    bake()

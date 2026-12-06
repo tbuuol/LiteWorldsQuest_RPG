@@ -4,6 +4,10 @@
 const WALK = 4.0, RUN = 6.8, JUMP = 5.0, GRAVITY = 14, EYE = 1.65, SEND_HZ = 15;
 // how far down one can look: not straight down into the own collar (self.js draws the body without its head)
 const LOOK_DOWN = 1.3;
+// seated: how far the head turns to either side of where the seat faces (not through the own trunk); how far before
+// the seat one stands when one is up again (the clips' feet, as the house has it)
+const LOOK_SIDE = 1.75, SIT_AHEAD = 0.42;   // (SIT_AHEAD: unless the place's clips say it, sit_ahead)
+const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 // How fast by where one goes, of what the legs do there (figure.js): straight ahead WALK / RUN; ahead at a slant
 // (45 degrees) DIAG of that, the lower body turned into the way; straight sideways the cross step, SIDE_WALK /
 // SIDE_RUN; backwards BACK_WALK / BACK_RUN, and back at a slant between that and sideways.
@@ -19,7 +23,30 @@ export function createPlayer(camera, dom, ground, net) {
   const pos = { x: 0, y: 0, z: 0 }, keys = {};
   let solids = [], collideFn = null;
   let yaw = 0, pitch = 0, vy = 0, onGround = true, lastSend = 0, lastSent = '', locked = false, typing = false;
-  const state = { mode: 0, air: false };   // for the own body (figure.js): 0 stand, 1 walk, 2 run; in the air
+  // for the own body (figure.js): 0 stand, 1 walk, 2 run; in the air; act: 2 seated, 10 standing up (else 0), then
+  // face: where the seat faces (as a camera's yaw), lift: the seat's height over the clips' seat
+  const state = { mode: 0, air: false, act: 0, face: 0, lift: 0 };
+  let pace = 1;      // how fast this body goes, by its height (figure.js paceOf)
+  // seated: {at: ms when, rising: ms when it began to stand up (0: it sits), down, up: the clips' ms,
+  //          to: where the house has it stand already (it made it get up: a villager comes for the seat), else null}
+  let seat = null;
+  function send(now, flags, at = pos) {
+    if (now - lastSend < 1000 / SEND_HZ) return;
+    const key = `${at.x.toFixed(2)},${at.y.toFixed(2)},${at.z.toFixed(2)},${yaw.toFixed(3)},${pitch.toFixed(3)},${flags}`;
+    if (key !== lastSent || now - lastSend > 1000) {
+      net.move(at.x, at.y, at.z, yaw, pitch, flags);
+      lastSent = key; lastSend = now;
+    }
+  }
+  /** up from the seat: the house lets one go when the body is up ('stood') */
+  function stand(now = performance.now()) {
+    if (!seat || seat.rising) return;
+    seat.rising = now; state.act = 10; net.stand();
+  }
+  function unseat(x, y, z) {
+    seat = null; state.act = 0; state.lift = 0;
+    pos.x = x; pos.y = y; pos.z = z; vy = 0; onGround = true;
+  }
   const touch = { move: null, look: null, mx: 0, mz: 0 };
 
   addEventListener('keydown', e => { if (!typing) keys[e.code] = true; });
@@ -69,9 +96,26 @@ export function createPlayer(camera, dom, ground, net) {
     if (keys.KeyD || keys.ArrowRight) fx += 1;
     fx += touch.mx; fz += touch.mz;
     const len = Math.hypot(fx, fz), run = keys.ShiftLeft || keys.ShiftRight || len > 1.6;
+    if (seat) {
+      // seated (or standing up): one stays where the seat is and looks about; a step or a jump means "up"
+      yaw = state.face + Math.max(-LOOK_SIDE, Math.min(LOOK_SIDE, wrap(yaw - state.face)));
+      if ((len > 0.05 || keys.Space) && now - seat.at > seat.down) stand(now);
+      state.mode = 0; state.air = false; vy = 0; onGround = true;
+      const to = seat.to;
+      if (to && now - seat.rising > seat.up) unseat(to.x, to.y, to.z);   // up: there the house has it already
+      else if (seat.rising && now - seat.rising > seat.up + 1500) {
+        // (a house that never answers: up where the clip ends)
+        const x = pos.x - Math.sin(state.face) * seat.ahead, z = pos.z - Math.cos(state.face) * seat.ahead;
+        unseat(x, ground.height(x, z), z);
+      }
+      camera.position.set(pos.x, pos.y + EYE, pos.z);
+      camera.rotation.set(pitch, yaw, 0, 'YXZ');
+      send(now, 0, to || pos);
+      return false;
+    }
     let moving = false;
     if (len > 0.05) {
-      const sp = paceFor(fx, fz, run) * Math.min(1, len) / len;
+      const sp = paceFor(fx, fz, run) * pace * Math.min(1, len) / len;
       const s = Math.sin(yaw), c = Math.cos(yaw);
       const nx = pos.x + (fx * c + fz * s) * sp * dt, nz = pos.z + (-fx * s + fz * c) * sp * dt;
       if (ground.inside(nx, nz)) { pos.x = nx; pos.z = nz; moving = true; }
@@ -89,14 +133,7 @@ export function createPlayer(camera, dom, ground, net) {
     camera.position.set(pos.x, pos.y + EYE, pos.z);
     camera.rotation.set(pitch, yaw, 0, 'YXZ');
 
-    if (now - lastSend >= 1000 / SEND_HZ) {
-      const flags = (run ? 1 : 0) | (onGround ? 0 : 8);
-      const key = `${pos.x.toFixed(2)},${pos.y.toFixed(2)},${pos.z.toFixed(2)},${yaw.toFixed(3)},${pitch.toFixed(3)},${flags}`;
-      if (key !== lastSent || now - lastSend > 1000) {
-        net.move(pos.x, pos.y, pos.z, yaw, pitch, flags);
-        lastSent = key; lastSend = now;
-      }
-    }
+    send(now, (run ? 1 : 0) | (onGround ? 0 : 8));
     return moving;
   }
 
@@ -108,6 +145,25 @@ export function createPlayer(camera, dom, ground, net) {
     place(x, y, z, yw, pt) { pos.x = x; pos.y = y; pos.z = z; if (yw !== undefined) yaw = yw; if (pt !== undefined) pitch = pt; vy = 0; },
     fix(x, y, z) { pos.x = x; pos.y = y; pos.z = z; vy = 0; },
     setSolids(s, fn) { solids = s; collideFn = fn; },
+    /** how fast this body goes for its height (1: the standard body) */
+    setPace(p) { pace = p > 0 ? p : 1; },
+    /** the house seated one ('seat' {x, y, z, yaw}); down, up: how long sitting down and standing up take (s) */
+    sit(m, down = 1.6, up = 1.6, ahead = SIT_AHEAD) {
+      pos.x = m.x; pos.y = m.y; pos.z = m.z; vy = 0; onGround = true;
+      yaw = state.face = m.yaw;
+      state.act = 2; state.lift = m.y - ground.height(m.x, m.z);
+      seat = { at: performance.now(), rising: 0, down: (down || 1.6) * 1000, up: (up || 1.6) * 1000, ahead, to: null };
+    },
+    /** up from the seat (as a step does) */
+    stand() { stand(); },
+    /** the house let one go ('stood' {x, y, z}): one stands there */
+    stood(m) {
+      if (!seat) { pos.x = m.x; pos.y = m.y; pos.z = m.z; vy = 0; }
+      else if (seat.rising) unseat(m.x, m.y, m.z);
+      // not asked for (the house made one get up): the body gets up now, then one stands there
+      else { seat.rising = performance.now(); seat.to = { x: m.x, y: m.y, z: m.z }; state.act = 10; }
+    },
+    get seated() { return !!seat; },
     setTyping(t) { typing = t; if (t) for (const k in keys) keys[k] = false; },
     update,
   };

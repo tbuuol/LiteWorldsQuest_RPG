@@ -19,6 +19,8 @@ is put into the right hand by the client (figure.js).
   put_bucket, lift_bucket: down beside the right foot with a bent back and knees, and up again (once, 2.4 / 2.5 s)
   put_wood, lift_wood: a deep squat, the armful let down off the forearms, the hands dusted; and up with it (once)
   carry_low, carry_wood: one pose each, the arm that holds a bucket, both arms round an armful of logs
+  sit_down, stand_up: onto a seat and off it, the library's clips with the feet kept where one sits (once, SIT_S / STAND_S;
+            the figure's place is the seat's as in 'sit' (tools/bake/sit.py); standing it is SIT_AHEAD before it)
 Runs after standard.py (it reads anim.glb for the skeleton)."""
 import bpy, os, math
 from mathutils import Vector, Matrix, Quaternion
@@ -549,20 +551,25 @@ def lift_bucket(t):
 
 
 # ---- the armful of logs: across both forearms before the belly, the fingers round the outermost log. down: 0
-# upright .. 1 a deep squat with the arms just above the ground; held: 1 the arms carry, 0 they hang; dust: the
-# hands knocked against each other
+# upright .. 1 bent far over with the hips back and the knees bent (the weight stays over the feet), the arms reaching
+# out and down to the pile, which lies a good step ahead: neither toes nor knees come near it; held: 1 the arms
+# carry, 0 they hang; dust: the hands knocked against each other
+W_LOW, W_HANG = (0.15, -0.63, 0.30), (0.30, -0.42, 0.42)     # the wrists (the left one) at the pile: carrying, and empty
+W_PILE = 0.18                                               # half the depth of a pile (client/src/things.js: three logs and its stakes)
+
+
 def wood(down=0.0, held=1.0, dust=0.0, clap=0.0):
     hand = {}
     for sd, sg in (('l', 1.0), ('r', -1.0)):
-        cradle = Vector((sg * 0.15, -0.31, 1.065)).lerp(Vector((sg * 0.15, -0.50, 0.22)), down)
-        hang = Vector((sg * 0.30, 0.0, 0.90)).lerp(Vector((sg * 0.33, -0.33, 0.36)), down)
+        cradle = Vector((sg * 0.15, -0.31, 1.065)).lerp(Vector((sg * W_LOW[0], W_LOW[1], W_LOW[2])), down)
+        hang = Vector((sg * 0.30, 0.0, 0.90)).lerp(Vector((sg * W_HANG[0], W_HANG[1], W_HANG[2])), down)
         pos = hang.lerp(cradle, ease(held)).lerp(Vector((sg * 0.05, -0.29, 1.03 + sg * 0.03 * clap)), ease(dust))
         way = Vector((0, -0.25, -1)).lerp(Vector((0, -1, 0.25)), ease(held)).lerp(Vector((-sg * 0.45, -0.8, 0.35)), ease(dust))
         thumb = Vector((0, -1, 0)).lerp(Vector((sg, 0, 0)), ease(held)).lerp(Vector((0, 0, 1)), ease(dust))
         hand[sd] = {'pos': tuple(pos), 'dir': tuple(way), 'thumb': tuple(thumb), 'grip': 16 + 30 * held, 'pole': (sg * 0.7, 0.55, -0.45)}
-    solve(hip=(0, 0.12 * down + 0.015 * held * (1 - down), -0.03 - 0.50 * down), hipr=(0, 22 * down - 2 * held * (1 - down), 0),
-          spine=(0, 40 * down - 3 * held * (1 - down), 0), foot={'l': (0.06, -0.04, 0, 16), 'r': (-0.06, 0.04, 0, 16)},
-          look=tuple(Vector((0, -1.3, 1.4)).lerp(Vector((0, -0.6, 0.15)), ease(max(down * 1.5, 0.7 * dust)))), hand=hand)
+    solve(hip=(0, 0.25 * down + 0.015 * held * (1 - down), -0.03 - 0.37 * down), hipr=(0, 48 * down - 2 * held * (1 - down), 0),
+          spine=(0, 56 * down - 3 * held * (1 - down), 0), foot={'l': (0.08, -0.04, 0, 18), 'r': (-0.08, 0.04, 0, 18)},
+          look=tuple(Vector((0, -1.3, 1.4)).lerp(Vector((0, W_LOW[1], 0.2)), ease(max(down * 1.5, 0.7 * dust)))), hand=hand)
 
 
 def put_wood(t):
@@ -577,10 +584,141 @@ def lift_wood(t):
 film('draw', DRAW_S, draw)
 for name, secs, fn in (('put_bucket', 2.4, put_bucket), ('lift_bucket', 2.5, lift_bucket), ('put_wood', 3.6, put_wood), ('lift_wood', 3.2, lift_wood)):
     film(name, secs, fn, loop=False)
+# where a thing stands or lies when the hands let it go (tools/bake/days.py reads these: the stores are there): the
+# bucket at B_DOWN; the armful W_LIES ahead of the figure's place (client/src/figure.js holds it 0.055 behind the
+# wrists' middle; the moments are its PUT_AT and LIFT_AT)
+W_LIES = 0.56
+for nm, fn, secs, t in (('put_wood', put_wood, 3.6, 1.5), ('lift_wood', lift_wood, 3.2, 1.4)):
+    fn(t); lies = -(head_of('hand_l').y + head_of('hand_r').y) / 2 - 0.055
+    # the body's foremost low parts over the whole clip: the toes' tips (0.07 beyond the toes' joint), the kneecaps
+    front = 0.0
+    for f in range(round(secs * FPS) + 1):
+        fn(f / FPS)
+        front = max(front, *(-head_of(f'ball_{s}').y + 0.07 for s in 'lr'), *(-head_of(f'calf_{s}').y + 0.06 for s in 'lr'))
+    print(nm, 'lets go', round(lies, 3), 'ahead; toes and knees at most', round(front, 3), 'ahead, the pile begins', round(W_LIES - W_PILE, 3))
+    assert abs(lies - W_LIES) < 0.02, f'{nm}: the armful is {lies:.3f} ahead, not W_LIES'
+    assert front + 0.05 <= W_LIES - W_PILE, f'{nm}: toes or knees {front:.3f} ahead: at the pile'
+for nm, fn, t in (('put_bucket', put_bucket, 1.25), ('lift_bucket', lift_bucket, 1.2)):
+    fn(t); g = helve()[0]
+    print(nm, 'lets go at', [round(x, 3) for x in g])
+    assert (Vector((g.x, g.y)) - Vector((B_DOWN.x, B_DOWN.y))).length < 0.03, f'{nm}: the bail is not at B_DOWN'
 film('carry_low', 0.2, lambda t: bucket(0, 1))
 film('carry_wood', 0.2, lambda t: wood(0, 1))
 for nm, fn in (('draw top', lambda: draw(0.9)), ('draw far', lambda: draw(1.9)), ('bucket down', lambda: bucket(1, 1)), ('wood down', lambda: wood(1, 1)), ('wood up', lambda: wood(0, 1))):
     fn(); print(nm, {n: [round(x, 2) for x in head_of(n)] for n in ('pelvis', 'hand_r', 'hand_l', 'upperarm_r', 'foot_r', 'Head')}, 'grip', [round(x, 2) for x in helve()[0]])
+
+# ---------------------------------------------------------------- sitting down and getting up
+# The library's own Sitting_Enter and Sitting_Exit (Quaternius' Universal Animation Library, CC0; tools/bake/sit.py
+# takes 'sit' from it): back, arms and head as they are there. The library stands astride the seat's place, one foot
+# 0.4 m behind the other: in a bench. So here the feet stand where the sitting pose has them, from the first frame to
+# the last (the right one closes a small step, as one does), the hips are over them while it stands and go back to
+# the seat as they go down; the legs follow (two bones to a point). The figure's place is the seat's, as in 'sit';
+# standing, a figure is SIT_AHEAD before it. sit_down ends in the first frame of 'sit', stand_up begins there.
+SIT_S, STAND_S = 1.6, 1.3       # seconds (the library's 1.29 and 1.0, a little calmer)
+SIT_AHEAD = 0.16                # the standing figure's place before the seat's: the ankles are where they are sitting
+UAL = os.environ.get('UAL', '/root/dl/ual/x/gltf-universal-animation-library-main/glTF/AnimationLibrary_Godot_Standard.gltf')
+UAL2UE = {'root': 'root', 'DEF-hips': 'pelvis', 'DEF-spine.001': 'spine_01', 'DEF-spine.002': 'spine_02', 'DEF-spine.003': 'spine_03',
+          'DEF-neck': 'neck_01', 'DEF-head': 'Head'}
+for _s, _t in (('L', 'l'), ('R', 'r')):
+    UAL2UE.update({f'DEF-shoulder.{_s}': f'clavicle_{_t}', f'DEF-upper_arm.{_s}': f'upperarm_{_t}', f'DEF-forearm.{_s}': f'lowerarm_{_t}',
+                   f'DEF-hand.{_s}': f'hand_{_t}', f'DEF-thigh.{_s}': f'thigh_{_t}', f'DEF-shin.{_s}': f'calf_{_t}',
+                   f'DEF-foot.{_s}': f'foot_{_t}', f'DEF-toe.{_s}': f'ball_{_t}'})
+    for _f in ('index', 'middle', 'pinky', 'ring'):
+        for _k in (1, 2, 3):
+            UAL2UE[f'DEF-f_{_f}.0{_k}.{_s}'] = f'{_f}_0{_k}_{_t}'
+    for _k in (1, 2, 3):
+        UAL2UE[f'DEF-thumb.0{_k}.{_s}'] = f'thumb_0{_k}_{_t}'
+_own = set(bpy.data.objects)
+bpy.ops.import_scene.gltf(filepath=UAL)
+lib = [o for o in bpy.data.objects if o.type == 'ARMATURE' and o not in _own][0]
+LIB = [(m, n) for m, n in UAL2UE.items() if m in lib.pose.bones and n in P]
+for m, n in LIB:   # one skeleton: the library's pose is this one's, bone for bone
+    assert max(abs(x) for row in (lib.data.bones[m].matrix_local - rig.data.bones[n].matrix_local) for x in row) < 1e-3, f'{n}: not as the library has it'
+lad = lib.animation_data or lib.animation_data_create()
+for _t in list(lad.nla_tracks):
+    lad.nla_tracks.remove(_t)
+
+
+def lib_pose(name, u):
+    """the body as the library's clip has it at u (0 its first frame .. 1 its last)"""
+    act = bpy.data.actions[name]
+    lad.action = act
+    if hasattr(lad, 'action_slot') and act.slots:
+        lad.action_slot = act.slots[0]
+    a, b = act.frame_range
+    f = a + (b - a) * min(1.0, max(0.0, u))
+    bpy.context.scene.frame_set(int(f), subframe=f - int(f))
+    rest()
+    for m, n in LIB:
+        P[n].rotation_quaternion = lib.pose.bones[m].matrix_basis.to_quaternion()
+    P['pelvis'].location = lib.pose.bones['DEF-hips'].location.copy()
+    bpy.context.view_layer.update()
+
+
+lib_pose('Sitting_Idle_Loop', 0)
+SAT = {pb.name: pb.rotation_quaternion.copy() for pb in P}
+SAT_HIP, SAT_AT = P['pelvis'].location.copy(), head_of('pelvis')
+SAT_FOOT = {s: (head_of(f'foot_{s}'), P[f'foot_{s}'].matrix.to_3x3()) for s in 'lr'}
+SAT_KNEE = {}
+for _s in 'lr':   # the way the knee stands off the line from hip to ankle
+    _h, _k, _a = head_of(f'thigh_{_s}'), head_of(f'calf_{_s}'), head_of(f'foot_{_s}')
+    _n = (_a - _h).normalized()
+    SAT_KNEE[_s] = (_k - _h) - _n * (_k - _h).dot(_n)
+lib_pose('Sitting_Enter', 0)
+STOOD_Z, STOOD_Y = head_of('pelvis').z, head_of('pelvis').y
+# standing: the hips over the ankles as they are in the skeleton's rest
+OVER = (SAT_FOOT['l'][0].y + (REST['pelvis'].translation.y - REST['foot_l'].translation.y)) - STOOD_Y
+STEP = Vector((0.09, 0.05, 0))   # where the right foot stands before it sits down (and after it got up), off its place: nearer, a little back
+
+
+def seated(name, u, step=0.0, air=0.0, weight=0.0, sat=0.0):
+    """the library's clip at u with the feet where they are sitting; step: 1 the right foot at its standing place,
+    air: how far it is on its way (0 or 1 on the ground); weight: the hips to the left foot; sat: 1 the pose of 'sit'"""
+    lib_pose(name, u)
+    up = min(1.0, max(0.0, (head_of('pelvis').z - SAT_AT.z) / (STOOD_Z - SAT_AT.z)))
+    P['pelvis'].matrix = Matrix.Translation(Vector((0.03 * weight, OVER * up, 0.02 * up))) @ P['pelvis'].matrix
+    bpy.context.view_layer.update()
+    for s in 'lr':
+        A, R = SAT_FOOT[s]
+        A = A.copy(); pitch = 0.0
+        if s == 'r':
+            A += STEP * step + Vector((0, 0, 0.04 * math.sin(air * math.pi)))
+            pitch = 9 * math.sin(air * math.pi)                      # the toes hang a little while it is in the air
+            R = Quaternion(Z, deg(-4 * step)).to_matrix() @ Quaternion(X, deg(-pitch)).to_matrix() @ R
+        two_bone(f'thigh_{s}', f'calf_{s}', f'foot_{s}', A, SAT_KNEE[s])
+        P[f'foot_{s}'].matrix = Matrix.Translation(head_of(f'foot_{s}')) @ R.to_4x4()
+        bpy.context.view_layer.update()
+    if sat > 0:
+        for pb in P:
+            pb.rotation_quaternion = pb.rotation_quaternion.slerp(SAT[pb.name], sat)
+        P['pelvis'].location = P['pelvis'].location.lerp(SAT_HIP, sat)
+        bpy.context.view_layer.update()
+
+
+def sit_down(t):
+    u = t / SIT_S
+    go = tr(u, [(0, 0), (0.07, 0), (0.33, 1, 's'), (1, 1)])            # the right foot out to its place while the back leans
+    seated('Sitting_Enter', u, step=1 - go, air=go, weight=tr(u, [(0, 0), (0.12, 1, 's'), (0.30, 1), (0.48, 0, 's'), (1, 0)]),
+           sat=tr(u, [(0, 0), (0.8, 0), (1, 1, 's')]))
+
+
+def stand_up(t):
+    u = t / STAND_S
+    go = tr(u, [(0, 0), (0.68, 0), (0.93, 1, 's'), (1, 1)])            # upright: the right foot closes
+    seated('Sitting_Exit', u, step=go, air=go, weight=tr(u, [(0, 0), (0.55, 0), (0.72, 1, 's'), (0.9, 1), (1, 0.4, 's')]),
+           sat=tr(u, [(0, 1), (0.1, 0, 's'), (1, 0)]))
+
+
+film('sit_down', SIT_S, sit_down, loop=False)
+film('stand_up', STAND_S, stand_up, loop=False)
+for nm, fn in (('sit', lambda: lib_pose('Sitting_Idle_Loop', 0)), ('sit_down 0', lambda: sit_down(0)), ('sit_down end', lambda: sit_down(SIT_S)), ('stand_up 0', lambda: stand_up(0)), ('stand_up end', lambda: stand_up(STAND_S))):
+    fn(); print(nm, {n: [round(x, 3) for x in head_of(n)] for n in ('pelvis', 'Head', 'hand_r', 'hand_l', 'calf_l', 'calf_r', 'foot_l', 'foot_r', 'ball_l', 'ball_r')})
+sit_down(SIT_S)
+print('sit_down ends off sit by', round(max(min((P[n].rotation_quaternion - SAT[n]).magnitude, (P[n].rotation_quaternion + SAT[n]).magnitude) for n in SAT), 5))
+print(f'SIT_S {SIT_S} STAND_S {STAND_S} SIT_AHEAD {SIT_AHEAD}')
+for o in [o for o in bpy.data.objects if o not in _own]:
+    bpy.data.objects.remove(o)
+lad = None
 
 for act in made:
     tr = ad.nla_tracks.new(); tr.name = act.name

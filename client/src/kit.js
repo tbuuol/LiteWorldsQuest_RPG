@@ -6,9 +6,14 @@
 //
 // A look (format 3):
 //   { v: 3, base: 'm'|'f', age: 'young'|'middleage'|'old', tone: 0..5 (albino .. dark), eyes: 'brown', hair: 'short02' | null, hairColor: '#4a3020',
-//     brows: 'eyebrow001',
+//     brows: 'eyebrow001', wear: { tunic: '#6f747a', ... },
 //     shape: { weight, muscle, african, asian (0..1), nose_wide, ... -1..1 }, height: -1..1 }
 // The body's age follows the look's age; only villagers have a shape.age of their own (-1 child .. 1 old).
+//
+// What is worn: pieces of the kit (kit.json wear), each dyed (its picture is grey). Every piece takes places
+// (wearPlaces: head, torso, legs, feet, hands, over): two pieces that share a place are not worn together. What lies
+// under a worn piece (skin, underwear, other pieces) is not drawn: the bake marks it (attribute _hide).
+// ?skin=2048 in the address takes the skins at MakeHuman's own size (kit/skin2048) instead of the kit's 1024.
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -35,6 +40,8 @@ const once = (key, make) => { if (!files.has(key)) files.set(key, make()); retur
 const gltf = url => once(url, () => loader.loadAsync(url));
 const json = url => once(url, () => fetch(url).then(r => r.json()));
 const K = base => `${base}/core/people/kit`;
+const SKINS = typeof location !== 'undefined' && new URLSearchParams(location.search).get('skin') === '2048' ? 'skin2048' : 'skin';
+const HEX = /^#[0-9a-f]{6}$/i;
 function texture(url, repeat = 0) {
   const key = url + '|' + repeat;
   if (!textures.has(key)) {
@@ -94,9 +101,20 @@ export function checkLook(cat, l, { npc = false } = {}) {
   out.beard = (cat.beards?.[b] || []).includes(l.beard) ? l.beard : null;
   // what it wears: a piece of the kit in one of the kit's dyes (a piece not named is not worn). A look from before
   // there were clothes says nothing of them: it is dressed as a new one is
+  // Two pieces that share a place are not worn together: the first in the kit's list stays. A villager's dyes are
+  // its place's own (any colour)
   out.wear = {};
   if (!l.wear || typeof l.wear !== 'object') Object.assign(out.wear, cat.wearDefault || {});
-  else for (const k of cat.wear || []) if ((cat.wearColors || []).includes(l.wear[k])) out.wear[k] = l.wear[k];
+  else {
+    const taken = new Set();
+    for (const k of cat.wear || []) {
+      if (!(npc ? HEX.test(l.wear[k] || '') : (cat.wearColors || []).includes(l.wear[k]))) continue;
+      const places = wearPlaces(cat, k);
+      if (places.some(x => taken.has(x))) continue;
+      places.forEach(x => taken.add(x));
+      out.wear[k] = l.wear[k];
+    }
+  }
   // the sliders: each within its range (a villager's as its place says)
   const clamp = (v, lo, hi) => Math.round(Math.max(lo, Math.min(hi, Number(v) || 0)) * 100) / 100;
   out.shape = {};
@@ -110,6 +128,9 @@ export function checkLook(cat, l, { npc = false } = {}) {
   out.height = clamp(l.height, -1, 1);
   return out;
 }
+
+/** the places a piece takes (a kit without places: each piece its own) */
+export const wearPlaces = (cat, k) => cat.wearPlaces?.[k] || [k];
 
 // the eye colours nature gives; the others (cat.eyesMore: red, violet ...) are a player's choice, never rolled
 const natural = cat => cat.eyes.filter(e => !(cat.eyesMore && e in cat.eyesMore));
@@ -140,10 +161,13 @@ function more(cat, l, R, { child = false, beard } = {}) {
   return l;
 }
 
-/** a villager as its place describes it (body: gender, age, muscle, weight, height 0..1, hair, beard; look: skin and hair colour) */
+/**
+ * a villager as its place describes it (body: gender, age, muscle, weight, height 0..1, hair, beard; look: skin and
+ * hair colour; wear: [{ piece, color }] what it wears, any colour)
+ */
 export function lookForNpc(cat, n) {
   const b = n.body, look = n.look || {};
-  if (!b) return diceLook(cat, n.seed ?? n.id ?? 'npc');
+  if (!b) { const l = diceLook(cat, n.seed ?? n.id ?? 'npc'); return { ...l, wear: npcWear(cat, l, n) || l.wear }; }
   const base = (b.gender ?? 1) < 0.5 ? 'f' : 'm';
   const R = rng(n.id || 'npc');
   const two = v => Math.max(-1, Math.min(1, ((v ?? 0.5) - 0.5) * 2));
@@ -159,9 +183,18 @@ export function lookForNpc(cat, n) {
   l.height = two(b.height);
   l.hairColor = /^#[0-9a-f]{6}$/i.test(look.hair || '') ? look.hair : l.hairColor;   // a villager's hair is as its place says
   more(cat, l, R, { child: (b.age ?? 0.5) < 0.3, beard: b.beard });
-  // dressed: every piece of the kit, each in a dye of its own (rolled last of all)
-  l.wear = Object.fromEntries((cat.wear || []).map(k => [k, R.pick(cat.wearColors)]));
+  // dressed as its place says (wear); a villager whose place says nothing wears what a new traveller wears, each
+  // piece in a dye of its own (rolled last of all)
+  const rolled = Object.fromEntries(Object.keys(cat.wearDefault || {}).map(k => [k, R.pick(cat.wearColors)]));
+  l.wear = npcWear(cat, l, n) || rolled;
   return l;
+}
+
+/** what a villager's place says it wears (wear: [{ piece, color }]), made safe; null if the place says nothing */
+function npcWear(cat, l, n) {
+  if (!Array.isArray(n.wear)) return null;
+  const wear = Object.fromEntries(n.wear.filter(w => w && typeof w.piece === 'string').map(w => [w.piece, w.color]));
+  return checkLook(cat, { ...l, wear }, { npc: true }).wear;
 }
 
 // ---------------------------------------------------------------- the shape: keys, joints, vertices
@@ -202,7 +235,7 @@ const unhidden = new Map();
  * the pieces over it (attribute _hide, a bit per piece); a triangle all of whose corners are under a worn piece is
  * left out of the index. The vertices are shared with the full geometry.
  */
-const HIDE_MIN = 40;   // triangles: a hidden patch smaller than this stays (see withoutHidden)
+const HIDE_MIN = 0;   // triangles: a hidden patch smaller than this stays (see withoutHidden). 40 until the bake of 2026-12-05 marked skin truly under cloth only (kit.py hide_under); 0: nothing stays
 function withoutHidden(geom, mask, own) {
   const at = geom.attributes._hide;
   if (!mask || !at || !geom.index) return geom;
@@ -368,11 +401,12 @@ export async function buildPerson(contentBase, look, { share = true } = {}) {
   const wkey = Object.entries(weights).sort().map(([k, v]) => `${k}:${v.toFixed(3)}`).join(',');
   const want = [gltf(`${F}/${b}_body.glb`), gltf(`${F}/${b}_brows_${l.brows}.glb`)];
   if (l.hair) want.push(gltf(`${F}/${b}_hair_${l.hair}.glb`));
-  if (l.beard) want.push(gltf(`${F}/${b}_beard_${l.beard}.glb`));
   const worn = (cat.wear || []).filter(k => l.wear?.[k]);
+  if (l.hair && worn.some(k => (cat.wearNoHair || []).includes(k))) { l.hair = null; want.pop(); }   // under a hood no hair is drawn
+  if (l.beard) want.push(gltf(`${F}/${b}_beard_${l.beard}.glb`));
   for (const k of worn) want.push(gltf(`${F}/${b}_wear_${k}.glb`));
   const hide = worn.reduce((m, k) => m | (1 << cat.wear.indexOf(k)), 0);
-  const [skin, body, ...rest] = await Promise.all([skinTexture(`${F}/skin/${l.age}_${b === 'm' ? 'male' : 'female'}.jpg`, cat.tones[l.tone]), ...want]);
+  const [skin, body, ...rest] = await Promise.all([skinTexture(`${F}/${SKINS}/${l.age}_${b === 'm' ? 'male' : 'female'}.jpg`, cat.tones[l.tone]), ...want]);
   const root = cloneSkinned(body.scene);
   const { inv, hips } = fitJoints(root, info, weights);
   const bones = new Map();
@@ -402,7 +436,10 @@ export async function buildPerson(contentBase, look, { share = true } = {}) {
   const kinds = [{ color: l.hairColor, tex: `${F}/hair/${l.brows}.png`, dark: true }];
   if (l.hair) kinds.push({ color: l.hairColor, tex: `${F}/hair/${l.hair}.png` });
   if (l.beard) kinds.push({ color: l.hairColor, tex: `${F}/hair/${cat.beardTex[l.beard]}.png`, repeat: 1, dark: true });
-  for (const k of worn) kinds.push({ wear: true, color: l.wear[k], tex: `${F}/tex/wear_${k}.jpg` });
+  for (const k of worn) {
+    const [file, repeat] = cat.wearTex?.[k] || ['wear_' + k, 0];
+    kinds.push({ wear: true, color: l.wear[k], tex: `${F}/tex/${file}.jpg`, repeat });
+  }
   rest.forEach((g, i) => {
     const kind = kinds[i];
     const part = cloneSkinned(g.scene), meshes = [];
@@ -411,9 +448,10 @@ export async function buildPerson(contentBase, look, { share = true } = {}) {
       m.removeFromParent();
       root.add(m);
       finish(m);
-      if (kind.wear) {   // a piece of clothing: its picture is grey, the dye its colour
-        m.material = material(['wear', kind.tex, kind.color].join('|'), () => new THREE.MeshStandardMaterial({ map: texture(kind.tex),
+      if (kind.wear) {   // a piece of clothing: its picture is grey, the dye its colour; what is under another piece is not drawn
+        m.material = material(['wear', kind.tex, kind.color].join('|'), () => new THREE.MeshStandardMaterial({ map: texture(kind.tex, kind.repeat || 0),
           color: new THREE.Color(kind.color), roughness: 0.9, side: THREE.DoubleSide }));
+        if (hide) m.geometry = withoutHidden(m.geometry, hide, !share);
         continue;
       }
       const solid = material(['hair', kind.tex, kind.color, kind.dark ? 'd' : ''].join('|'), () => {

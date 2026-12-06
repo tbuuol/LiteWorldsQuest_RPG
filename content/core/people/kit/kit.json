@@ -247,7 +247,14 @@
  "wear": [
   "tunic",
   "pants",
-  "boots"
+  "boots",
+  "robe",
+  "hood",
+  "woolpants",
+  "skirt",
+  "shoes",
+  "gloves",
+  "shirt"
  ],
  "wearColors": [
   "#e8e2d0",
@@ -272,6 +279,99 @@
   "pants": "#7a5a3c",
   "boots": "#6a4a30"
  },
+ "wearPlaces": {
+  "tunic": [
+   "torso",
+   "over"
+  ],
+  "pants": [
+   "legs"
+  ],
+  "boots": [
+   "feet"
+  ],
+  "robe": [
+   "torso",
+   "legs",
+   "over"
+  ],
+  "hood": [
+   "head"
+  ],
+  "woolpants": [
+   "legs"
+  ],
+  "skirt": [
+   "legs",
+   "over"
+  ],
+  "shoes": [
+   "feet"
+  ],
+  "gloves": [
+   "hands"
+  ],
+  "shirt": [
+   "torso"
+  ]
+ },
+ "wearTex": {
+  "tunic": [
+   "wear_tunic",
+   0
+  ],
+  "pants": [
+   "wear_pants",
+   0
+  ],
+  "boots": [
+   "wear_boots",
+   0
+  ],
+  "robe": [
+   "wear_robe",
+   0
+  ],
+  "hood": [
+   "wear_robe",
+   0
+  ],
+  "woolpants": [
+   "wear_woolpants",
+   0
+  ],
+  "skirt": [
+   "linen",
+   16
+  ],
+  "shoes": [
+   "wear_shoes",
+   0
+  ],
+  "gloves": [
+   "wear_gloves",
+   0
+  ],
+  "shirt": [
+   "wear_shirt",
+   0
+  ]
+ },
+ "wearUndyed": {
+  "tunic": "#6f747a",
+  "pants": "#7a5a3c",
+  "boots": "#6a4a30",
+  "robe": "#4a3020",
+  "hood": "#4a3020",
+  "woolpants": "#3a3a40",
+  "skirt": "#5a7a3a",
+  "shoes": "#4a3020",
+  "gloves": "#4a3020",
+  "shirt": "#b8a888"
+ },
+ "wearNoHair": [
+  "hood"
+ ],
  "beards": {
   "m": [
    "stubble",
