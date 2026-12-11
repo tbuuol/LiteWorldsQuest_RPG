@@ -23,6 +23,7 @@ def rot(x, z, deg):
     a = math.radians(deg); c, s = math.cos(a), math.sin(a)
     return x * c + z * s, -x * s + z * c          # three.js: rotation.y by a turns (x, z) like this
 
+SEAT_GAP = 0.70               # from a table's edge (a hearth's front) to the middle of the bench or stool before it
 BENCH_HALF = 0.11             # half the depth of a bench's solid
 
 def round_solid(x, z, r, h):
@@ -56,7 +57,8 @@ def layout(h):
         add('firepit', 0, 0.5)
         add('chandelier', 0, 0.5)
         for s in (-1, 1):
-            add('longtable', s * 4.3, -1.2); add('longbench', s * 4.3, -1.9); add('longbench', s * 4.3, -0.5)
+            # (a bench stands SEAT_GAP off its table's edge: who sits down or gets up stands between the two)
+            add('longtable', s * 4.4, -1.2); add('longbench', s * 4.4, -1.71 - SEAT_GAP); add('longbench', s * 4.4, -0.69 + SEAT_GAP)
             add('post', s * 2.6, -2.2); add('post', s * 2.6, 2.4)
             add('bed', s * (hw - m - 1.0), hd - m - 0.55)
             add('chest', s * (hw - m - 1.0), hd - m - 1.45, 180)
@@ -75,7 +77,7 @@ def layout(h):
     if h['id'] == 'kitchen':
         hearth(); add('pot', hw - 1.2, hd - 1.10);   # at the hearth's front, where the cook reaches it
         add('firewood', hw - 2.48, idp - 0.45, 90)
-        add('table', 0, 0); add('stool', -0.45, -0.62); add('stool', 0.45, -0.62); add('stool', 0, 0.62); add('rug', 0, 0.2)
+        add('table', 0, 0); add('stool', -0.76 - SEAT_GAP, -0.3); add('stool', -0.76 - SEAT_GAP, 0.3); add('stool', 0.45, 0.43 + SEAT_GAP);   # (none before the door, where the boy stops by the table or the cook at her wood) add('rug', 0, 0.2)
         add('counter', iw - 0.33, -0.6, -90); add('barrel', iw - 0.37, -idp + 0.37)
         add('shelf', -iw + 0.2, -idp + 0.62, 90); add('sacks', 1.7, -idp + 0.36)
         # the cook's bed along the back wall, the boy's along the side wall
@@ -87,7 +89,7 @@ def layout(h):
         add('chest', -iw + 0.3, -0.1, 90)
     elif h['id'] == 'guest':
         add('bed', -iw + 1.04, idp - 0.53); hearth(); add('firewood', iw - 0.37, 0.46, 90)
-        add('chest', -iw + 1.04, idp - 1.4, 180); add('stool', 0.6, 0.6); add('rug', -0.3, 0.2)
+        add('chest', -iw + 1.04, idp - 1.4, 180); add('stool', hw - 1.5, hd - 0.82 - 0.5 - SEAT_GAP); add('rug', -0.3, 0.2)   # the stool before the hearth
     elif h['id'] == 'guard':
         # the guardhouse: two beds for the two who rest, their weapons on the wall
         add('bed', -iw + 1.04, idp - 0.53); add('bed', iw - 1.04, idp - 0.53)

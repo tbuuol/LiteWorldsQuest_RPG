@@ -277,6 +277,9 @@ struct PlaceFile {
     npcs: Vec<NpcFile>,
     #[serde(default)]
     guards: Vec<NpcFile>,
+    /// the priest: a villager like the others (once he healed the guards at the gate)
+    #[serde(default)]
+    priest: Option<NpcFile>,
     #[serde(default)]
     stores: Vec<things::StoreFile>,
     #[serde(default)]
@@ -435,7 +438,7 @@ impl Places {
             if let (None, Some([x, z, yaw])) = (out.spawn, p.spawn) {
                 out.spawn = Some([x + ox, z + oz, yaw]);
             }
-            for n in p.npcs.into_iter().chain(p.guards) {
+            for n in p.npcs.into_iter().chain(p.guards).chain(p.priest) {
                 let (x, z) = (n.pos[0] + ox, n.pos[1] + oz);
                 let pos = [x, ground.height(x, z), z];
                 let yaw = match n.look_at.or(n.face) {

@@ -460,6 +460,7 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
     for (const s of p.solids || []) fixed.push([s[0] + ox, s[1] + oz, s[2], s[3], s[4], s[5]]);
     for (const n of p.npcs || []) npcs.push({ ...n, place: p.id, x: ox + n.pos[0], z: oz + n.pos[1] });
     for (const n of p.guards || []) npcs.push({ ...n, place: p.id, role: n.role || 'guard', x: ox + n.pos[0], z: oz + n.pos[1] });
+    if (p.priest) npcs.push({ ...p.priest, place: p.id, role: p.priest.role || 'priest', x: ox + p.priest.pos[0], z: oz + p.priest.pos[1] });
     // seats: yaw is where the one sitting faces (a villager's yaw); y the seat's top (the clips' seat is 0.5 m high)
     for (const s of p.seats || []) if (s.at) {
       const x = ox + s.at[0], z = oz + s.at[1], lift = s.lift || 0;

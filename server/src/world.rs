@@ -878,7 +878,8 @@ mod tests {
         let shift = w.clock_shift;
         w.clock_shift = 0.0;
         w.clock_shift = (h - w.hour() as f64).rem_euclid(24.0);
-        assert!(w.clock_shift >= shift || h < 1.0);
+        // (forwards, whatever the real hour is: the shift itself wraps at 24)
+        assert!((w.clock_shift - shift).rem_euclid(24.0) < 12.0 || h < 1.0);
     }
 
     fn join(w: &mut World, conn: u64, name: &str) -> mpsc::UnboundedReceiver<Out> {

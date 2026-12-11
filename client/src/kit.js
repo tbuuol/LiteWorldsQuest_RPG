@@ -45,6 +45,7 @@ const json = url => once(url, () => fetch(url).then(r => r.json()));
 const K = base => `${base}/core/people/kit`;
 const SKINS = typeof location !== 'undefined' && new URLSearchParams(location.search).get('skin') === '1024' ? 'skin' : 'skin2048';
 const HEX = /^#[0-9a-f]{6}$/i;
+const FIGURE_ROUND = 2.6;   // metres about a figure's middle that hold it in every pose (the sphere it is culled by)
 const SPRINGS = typeof location === 'undefined' || new URLSearchParams(location.search).get('springs') !== '0';
 function texture(url, repeat = 0) {
   const key = url + '|' + repeat;
@@ -797,7 +798,7 @@ export async function buildPerson(contentBase, look, { share = true } = {}) {
   const { inv, hips } = fitJoints(root, info, weights);
   const bones = new Map();
   root.traverse(o => { if (o.isBone) bones.set(o.name, o); });
-  const finish = m => { m.castShadow = true; m.frustumCulled = false; shapeGeometry(m, weights, share ? wkey : null); rebind(m, bones, inv); };
+  const finish = m => { m.castShadow = true; shapeGeometry(m, weights, share ? wkey : null); rebind(m, bones, inv); };
 
   let flesh = null, legs = null, hung = null, long = null;   // the skin's mesh, the legs as capsules; the springs of the long piece worn (its mesh and lattice)
   const shoes = [];                                          // the meshes of what is worn on the feet
@@ -818,6 +819,7 @@ export async function buildPerson(contentBase, look, { share = true } = {}) {
       flesh = o;
     }
     finish(o);
+    if (n.includes('eyes') || n.includes('lashes')) o.castShadow = false;   // (too small for a shadow one would see)
     if (o === flesh) legs = legCapsules(o);
     if (hide && !n.includes('eyes') && !n.includes('lashes')) o.geometry = withoutHidden(o.geometry, hide, !share);
   });
@@ -853,12 +855,13 @@ export async function buildPerson(contentBase, look, { share = true } = {}) {
         return new THREE.MeshStandardMaterial({ map: texture(kind.tex, kind.repeat || 0), color: c, alphaTest: 0.62, side: THREE.DoubleSide, roughness: 0.75 });
       });
       m.material = solid;
+      if (kind !== kinds[1] || !l.hair) m.castShadow = false;   // brows and beard throw none, the hair does
       // the soft fringe over the solid middle: clean edges, not ragged ones
       const soft = material(['fringe', kind.tex, kind.color, kind.dark ? 'd' : ''].join('|'), () => {
         const s = solid.clone(); s.transparent = true; s.alphaTest = 0.08; s.depthWrite = false; s.side = THREE.FrontSide; return s;
       });
       const fringe = new THREE.SkinnedMesh(m.geometry, soft);
-      fringe.bind(m.skeleton, m.bindMatrix); fringe.renderOrder = 2; fringe.frustumCulled = false;
+      fringe.bind(m.skeleton, m.bindMatrix); fringe.renderOrder = 2;
       root.add(fringe);
     }
   });
@@ -872,5 +875,16 @@ export async function buildPerson(contentBase, look, { share = true } = {}) {
   for (const [k, w] of Object.entries(weights)) root.position.y -= (info.ground?.[k] || 0) * w;
   outer.scale.setScalar(1 + 0.08 * Math.max(-1, Math.min(1, l.height || 0)));
   outer.userData.springs = hung;
+  // Out of sight a figure is not drawn (nor out of the sun's sight, for its shadow): every part carries one sphere
+  // about the whole figure, wide enough for any pose of it (lying, sitting, an arm stretched out), so all its parts
+  // come and go together. (A skinned mesh's own sphere would be reckoned anew from its bones in every frame.)
+  outer.updateMatrixWorld(true);
+  const about = new THREE.Vector3(0, 0.9, 0).applyMatrix4(outer.matrixWorld);
+  outer.traverse(o => {
+    if (!o.isSkinnedMesh) return;
+    const c = about.clone().applyMatrix4(new THREE.Matrix4().copy(o.matrixWorld).invert());
+    o.boundingSphere = new THREE.Sphere(c, FIGURE_ROUND / o.matrixWorld.getMaxScaleOnAxis());
+    o.frustumCulled = true;
+  });
   return { scene: outer, animations: await clips(contentBase, hips) };
 }

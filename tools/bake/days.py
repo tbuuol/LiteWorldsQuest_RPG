@@ -227,6 +227,25 @@ for n, b in enumerate(benches, 1):
         at = mid if k == 0 else [round(mid[0] + ax * k * SEAT_EACH, 2), round(mid[1] + az * k * SEAT_EACH, 2)]
         seats.append({'id': f'bench{n}{c}', 'at': at, 'yaw': round(yaw, 4), 'lift': SEAT_LIFT, 'open': True})
 seats.append({'id': 'throne', 'at': work['bram']['at'], 'yaw': round(yaw_of(work['bram']['at'], work['bram']['face']), 4), 'lift': work['bram']['lift'], 'open': False})
+# In the houses: every stool and five places on each long bench, facing the table or hearth it stands by. The
+# sitter's hips are on the seat, its own place HIPS before it (as on the benches by the fire).
+HIPS, in_house = 0.33, set()
+for h in d['huts']:
+    marks = [l for l in h.get('layout', []) if l[0] in ('table', 'longtable', 'hearth')]
+    n = 0
+    for k, x, z, r in h.get('layout', []):
+        if k not in ('stool', 'longbench') or not marks:
+            continue
+        n += 1
+        mk = min(marks, key=lambda m: math.hypot(m[1] - x, m[2] - z))
+        dx, dz = mk[1] - x, mk[2] - z
+        dx, dz = (math.copysign(1, dx), 0) if abs(dx) > abs(dz) else (0, math.copysign(1, dz))
+        wx, wz = rot(dx, dz, h.get('rot', 0)); yaw = math.atan2(wx, wz)
+        for j in ((-2, -1, 0, 1, 2) if k == 'longbench' else (0,)):
+            px, pz = rot(x + j * SEAT_EACH + dx * HIPS, z + dz * HIPS, h.get('rot', 0))
+            s = {'id': f"{h['id']}_{'bench' if k == 'longbench' else 'stool'}{n}" + ('abcde'[j + 2] if k == 'longbench' else ''),
+                 'at': [round(h['pos'][0] + px, 2), round(h['pos'][1] + pz, 2)], 'yaw': round(yaw, 4), 'lift': round(0.12 + SEAT_LIFT, 3), 'open': True}
+            seats.append(s); in_house.add(s['id'])
 for i, at in SEATS.items():
     assert any(s['at'] == at and s['lift'] == SEAT_LIFT and s['open'] for s in seats), f'{i}: its evening seat is no seat'
 for i, a in enumerate(seats):
@@ -235,7 +254,9 @@ ahead = lambda s: [s['at'][0] + math.sin(s['yaw']) * SIT_AHEAD, s['at'][1] + mat
 # who gets up stands before the seat: free of everything solid (the benches are solid), with a player's 0.32 m
 # about him (client/src/places.js: collide()), which is more than a villager's on his ways
 for s in seats:
-    assert not s['open'] or not inside(*ahead(s), r=0.32), f"{s['id']}: no room to stand before it"
+    # (indoors one stands between seat and table: room for the body; a player is nudged a hand's width back)
+    assert not s['open'] or not inside(*ahead(s), r=0.2 if s['id'] in in_house else 0.32), f"{s['id']}: no room to stand before it {ahead(s)} {[q for q in d['solids'] if math.dist(q[:2], ahead(s)) < 2.5]}"
+    assert s['id'] not in in_house or not inside(*s['at'], r=0.05), f"{s['id']}: in something solid"
 d['seats'] = seats
 d['clips'] = {'sit_down': SIT_S, 'stand_up': STAND_S, 'sit_ahead': SIT_AHEAD}   # (sit_ahead: metres, not a clip's length)
 d['stores'] = list(STORES.values())
@@ -294,7 +315,14 @@ for g in guards:
     guards[g]['pos'], guards[g]['face'] = first['at'], first['face']
 
 # ---------------------------------------------------------------- the stores: room for them, and never too few or too many
-everyone = {**{i: people[i]['day'] for i in days_of}, **{g: guards[g]['day'] for g in guards}}
+# Brother Anselm: by day he stands inside the main gate behind the two guards there (where he once healed them when
+# raiders came; there are no raids yet), at night he sleeps in the second bed of the elder's hall
+PRIEST_POST = {'at': [0, 22.2], 'face': [0, 40], 'do': 'stand'}
+priest = d['priest']
+priest['day'] = [st(0, **bed('elder', 1)), st(6.4, **PRIEST_POST), st(20.4, **bed('elder', 1))]
+priest['pos'], priest['face'] = priest['day'][0]['at'], priest['day'][0]['face']
+priest.setdefault('role', 'priest')
+everyone = {**{i: people[i]['day'] for i in days_of}, **{g: guards[g]['day'] for g in guards}, priest['id']: priest['day']}
 R_THING = {'wood': 0.32, 'bucket': 0.17}     # what a thing takes on the ground (as the client walks players round it)
 # what is drawn of it (client/src/things.js), half sizes across and along the way its store looks: a pile's logs lie
 # across, three deep, between four stakes; a bucket
