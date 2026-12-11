@@ -15,7 +15,7 @@
 // under a worn piece (skin, underwear, other pieces) is not drawn: the bake marks it (attribute _hide).
 // The skins are at MakeHuman's own size (kit/skin2048); ?skin=1024 in the address takes the smaller set (kit/skin).
 // The long pieces (kit.json wearHem: robe, long skirt) hang below the hips: a few springs carry their cloth (see
-// "hanging hems" below; only with ?springs=1, else the skeleton alone carries them). The person's group has
+// "hanging hems" below; ?springs=0 leaves them as the skeleton alone carries them). The person's group has
 // userData.springs = { update(dt) } (or null): figure.js calls it every frame, after the mixer.
 
 import * as THREE from 'three';
@@ -45,8 +45,7 @@ const json = url => once(url, () => fetch(url).then(r => r.json()));
 const K = base => `${base}/core/people/kit`;
 const SKINS = typeof location !== 'undefined' && new URLSearchParams(location.search).get('skin') === '1024' ? 'skin' : 'skin2048';
 const HEX = /^#[0-9a-f]{6}$/i;
-// off unless asked for (?springs=1): the hem still tears into strips at the back of the robe (2026-12-11)
-const SPRINGS = typeof location !== 'undefined' && new URLSearchParams(location.search).get('springs') === '1';
+const SPRINGS = typeof location === 'undefined' || new URLSearchParams(location.search).get('springs') !== '0';
 function texture(url, repeat = 0) {
   const key = url + '|' + repeat;
   if (!textures.has(key)) {
@@ -559,10 +558,30 @@ function hemLattice(mesh, legs) {
       const d = Math.hypot(P[0] - c[o] - (c[o + 3] - c[o]) * t, P[1] - c[o + 1] - (c[o + 4] - c[o + 1]) * t, P[2] - c[o + 2] - (c[o + 5] - c[o + 2]) * t);
       near = Math.min(near, d / (legs.radii[k][0] + (legs.radii[k][1] - legs.radii[k][0]) * t + HEM_SKIN));
     }
-    // (about the hips only: there the piece keeps its cut; further down no fold stays in a leg)
-    at[i * 3] = col[i]; at[i * 3 + 1] = row[i]; at[i * 3 + 2] = near + (1 - near) * THREE.MathUtils.smoothstep(row[i], 0.3, 1);
+    // at every height the piece keeps its cut: a vertex is never cleared further off a leg than it lies at rest (a
+    // robe's hem hangs closer to calf and shoe than they are thick; cleared to their full radius it tore into strips)
+    at[i * 3] = col[i]; at[i * 3 + 1] = row[i]; at[i * 3 + 2] = near;
     // what closes a piece within, between the thighs (a robe's has such a floor), is not cloth about the legs: no leg pushes it out
     if (row[i] < 1.5 && out(i) < 0.55 * wide[cell(i)]) at[i * 3 + 2] = 0;
+    // and at rest nothing is pushed at all (a vertex that lies past a leg's axis would be thrown across it)
+    for (let n = 0; n < 8 && at[i * 3 + 2] > 0 && pushedAtRest(i, at[i * 3 + 2]) > 0.001; n++) at[i * 3 + 2] = n < 7 ? at[i * 3 + 2] * 0.7 : 0;
+  }
+  /** how far the shader (hemHung) would push vertex i at rest, the legs as thick as they may be with a boot on (metres) */
+  function pushedAtRest(i, z) {
+    const turn = col[i] * 2 * Math.PI / HEM_C, ox = Math.sin(turn), oz = Math.cos(turn), c = legs.rest;
+    const push = THREE.MathUtils.smoothstep(row[i], 0, 0.3);
+    let x = pos.getX(i), moved = 0;
+    const y = pos.getY(i);
+    let zz = pos.getZ(i);
+    for (let n = 0; n < 2; n++) for (let k = 0; k < CAPS; k++) {
+      const o = k * 6, t = along(x, y, zz, c, o), r = legs.radii[k], more = k % 4 === 1 ? 0.08 : k % 4 > 1 ? HEM_SHOE : 0;
+      const wx = x - c[o] - (c[o + 3] - c[o]) * t, wy = y - c[o + 1] - (c[o + 4] - c[o + 1]) * t, wz = zz - c[o + 2] - (c[o + 5] - c[o + 2]) * t;
+      const far = (r[0] + (r[1] - r[0]) * t + HEM_SKIN + more) * z, b = wx * ox + wz * oz, side = wx * wx + wy * wy + wz * wz - b * b;
+      const s = Math.sqrt(Math.max(side, 0)), deep = s < far ? Math.sqrt(far * far - side) : (far - s) * Number(HEM_SLOPE);
+      const e = Math.max(0, deep - b) * push;
+      x += ox * e; zz += oz * e; moved += e;
+    }
+    return moved;
   }
   g.setAttribute('hem', new THREE.BufferAttribute(at, 3));
   const lat = { rest: new Float32Array(HEM_N * 3), bone: new Uint16Array(HEM_N * 4), weight: new Float32Array(HEM_N * 4) };
