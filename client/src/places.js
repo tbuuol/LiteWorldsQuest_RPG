@@ -215,12 +215,12 @@ function well(M, R) {
       k.box(0.38, 0.23, 0.3, M.stone, Math.cos(a) * 0.86, y, Math.sin(a) * 0.86, R(-0.03, 0.03), -a + Math.PI / 2 + R(-0.05, 0.05), R(-0.03, 0.03), R(0.92, 1.05), 1, 1);
     }
   }
-  for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; k.box(0.5, 0.09, 0.4, M.stone, Math.cos(a) * 0.88, 0.85, Math.sin(a) * 0.88, 0, -a + Math.PI / 2, 0); }
+  for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; k.box(0.5, 0.09, 0.4, M.stone, Math.cos(a) * 0.88, 0.85 + (i % 2) * 0.012, Math.sin(a) * 0.88, 0, -a + Math.PI / 2, 0); }   // (every other slab a little higher: they overlap)
   k.put(cylG(0.72, 0.72, 1.6, M.stone, 16, true), M.stone, 0, 0.0, 0, 0, 0, 0, -1, 1, 1);   // mirrored: seen from inside
   // posts, the roof (two plank slopes and a ridge), the winch with its crank, the rope and the bucket
   for (const s of [-1, 1]) k.box(0.16, 2.5, 0.16, M.timber, s * 1.05, 1.25, 0);
   for (const s of [-1, 1]) {
-    for (let i = 0; i < 5; i++) k.box(2.6, 0.04, 0.21, M.planks, 0, 2.5 - i * 0.19 * Math.sin(0.62), s * (0.1 + i * 0.19 * Math.cos(0.62)), s * 0.62, 0, 0);
+    for (let i = 0; i < 5; i++) k.box(2.6, 0.04, 0.188, M.planks, 0, 2.5 - i * 0.19 * Math.sin(0.62), s * (0.1 + i * 0.19 * Math.cos(0.62)), s * 0.62, 0, 0);
   }
   k.log(0.08, M.timber, -1.35, 2.58, 0, 1.35, 2.58, 0, 8, M.ends);
   // (the winch at the height of one's chest; its crank is a thing of its own: it turns when someone draws water)

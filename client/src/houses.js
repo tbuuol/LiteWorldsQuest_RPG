@@ -158,14 +158,14 @@ function shelf(k, M, R) {   // its back at -z
 }
 function chest(k, M) {
   k.box(0.9, 0.42, 0.52, M.planks, 0, 0.23, 0);
-  k.put(cylG(0.26, 0.26, 0.9, M.planks, 12), M.planks, 0, 0.44, 0, 0, 0, Math.PI / 2, 0.5, 1, 1);
+  k.put(cylG(0.26, 0.26, 0.912, M.planks, 12), M.planks, 0, 0.44, 0, 0, 0, Math.PI / 2, 0.5, 1, 1);   // (the lid a little over the ends: not flush with them)
   for (const a of [-0.32, 0.32]) k.box(0.06, 0.5, 0.56, M.iron, a, 0.27, 0);
   k.box(0.1, 0.12, 0.03, M.iron, 0, 0.38, 0.27);
 }
 function hearth(k, M, glow) {   // a stone hearth against the back wall (its back at -z), the chimney is the house's
   k.box(1.5, 0.22, 1.0, M.stone, 0, 0.11, 0);
-  for (const a of [-1, 1]) k.box(0.3, 1.15, 0.9, M.stone, a * 0.6, 0.68, -0.05);
-  k.box(1.5, 1.15, 0.25, M.stone, 0, 0.68, -0.38);
+  for (const a of [-1, 1]) k.box(0.32, 1.15, 0.89, M.stone, a * 0.6, 0.68, -0.045);   // (the cheeks a finger proud of base and back: no two faces in one plane)
+  k.box(1.48, 1.15, 0.25, M.stone, 0, 0.68, -0.38);   // (narrower than the base: its sides are not the base's)
   k.box(1.62, 0.32, 1.0, M.stone, 0, 1.4, -0.02);
   k.box(1.75, 0.14, 0.22, M.timber, 0, 1.28, 0.45);
   k.put(cylG(0.78, 0.38, 0.85, M.stone, 4), M.stone, 0, 1.98, -0.12, 0, Math.PI / 4, 0, 1.0, 1, 0.72);
@@ -302,6 +302,10 @@ export function house(h, M, lights, seed) {
     k.log(r, mat, ...a, ...b, 9, M.ends);
   };
 
+  // a log wall's courses (the long walls' lie half a step higher: the logs cross at the corners)
+  const LOG_R = 0.155, LOG_STEP = 0.29, logN = Math.ceil((wh - 0.05) / LOG_STEP), logTop = { f: 0, b: 0, l: 0, r: 0 };
+  const logY = (side, i) => FLOOR + LOG_R + i * LOG_STEP + (SIDES[side].along === 'z' ? LOG_STEP / 2 : 0);
+
   // ---- walls
   if (style === 'cabin') {
     // field stones under the walls
@@ -315,16 +319,24 @@ export function house(h, M, lights, seed) {
       }
     }
     // round logs, crossing at the corners and standing out past them, clay between them
-    const r = 0.155, step = 0.29, out = 0.3, n = Math.ceil((wh - 0.05) / step);
-    for (let i = 0; i < n; i++) for (const side of ['f', 'b', 'l', 'r']) {
-      const S = SIDES[side], y = FLOOR + r + i * step + (S.along === 'z' ? step / 2 : 0);
+    const r = LOG_R, step = LOG_STEP, out = 0.3;
+    for (let i = 0; i < logN; i++) for (const side of ['f', 'b', 'l', 'r']) {
+      const S = SIDES[side], y = logY(side, i);
       if (y > wy - r * 0.6) continue;
+      logTop[side] = Math.max(logTop[side], y + r);
       for (const [a, b] of cut(side, -S.len / 2 - out, S.len / 2 + out, y - r, y + r)) {
-        wlog(side, a, b, y, r, r + R(-0.012, 0.012));
-        const ca = Math.max(a, -S.len / 2 + 0.1), cb = Math.min(b, S.len / 2 - 0.1);
+        // every other log a finger shorter at both ends, the clay shorter than the logs: at a corner and in an opening
+        // the cut ends of neighbours (wider than their step) and the clay's do not lie in one plane
+        const st = (i % 2) * 0.014;
+        wlog(side, a + st, b - st, y, r, r + R(-0.012, 0.012));
+        const ca = Math.max(a + 0.03, -S.len / 2 + 0.1), cb = Math.min(b - 0.03, S.len / 2 - 0.1);
         if (cb > ca) wbox(side, ca, cb, y - step / 2, y + step / 2, r, 0.12, M.plaster);
       }
     }
+    // a hewn plate on every wall, from its top log up to where the roof and the gables begin (the courses end
+    // short of that, the long walls' by most of a log)
+    for (const side of ['l', 'r']) wbox(side, -hd + 0.01, hd - 0.01, logTop[side] - 0.04, wy, 0.155, 0.27, M.timber);
+    for (const side of ['f', 'b']) wbox(side, -hw + 0.29, hw - 0.29, logTop[side] - 0.04, wy - 0.004, 0.155, 0.27, M.timber);
   } else {
     // a low stone wall, a timber frame on it (posts, sill, top plate), upright boards between
     const yb = 0.55;
@@ -355,7 +367,7 @@ export function house(h, M, lights, seed) {
       // boards: upright, edge to edge, with the openings left out
       const bw = 0.24, u0 = -S.len / 2 + 0.2, u9 = S.len / 2 - 0.2;
       const board = (a, b, dp, th, mat) => {   // one upright piece from a to b, the openings left out
-        const hole = holes[side].find(([a0, a1]) => (a + b) / 2 > a0 - 0.02 && (a + b) / 2 < a1 + 0.02);
+        const hole = holes[side].find(([a0, a1]) => b > a0 + 0.005 && a < a1 - 0.005);   // (any piece reaching into an opening: the posts beside it cover what is left out)
         if (!hole) wbox(side, a, b, yb + 0.18, wy - 0.22, dp, th, mat);
         else {
           if (hole[2] > yb + 0.2) wbox(side, a, b, yb + 0.18, hole[2], dp, th, mat);
@@ -382,7 +394,7 @@ export function house(h, M, lights, seed) {
   for (let li = 0; li < nLeaf; li++) {
     const s = nLeaf === 1 || li === 0 ? 1 : -1;   // +1: the hinge on the left, the leaf reaching +x
     const dk = kit(), nb = Math.max(3, Math.round(LW / 0.2));
-    for (let i = 0; i < nb; i++) dk.box(LW / nb + 0.002, DH - 0.04, 0.06, doorMat, s * (i + 0.5) * LW / nb, 0, 0);
+    for (let i = 0; i < nb; i++) dk.box(LW / nb, DH - 0.04, 0.06, doorMat, s * (i + 0.5) * LW / nb, 0, 0);
     if (nLeaf > 1 && s < 0) dk.box(0.12, DH - 0.04, 0.03, M.timber, s * (LW - 0.03), 0, -0.045);   // the strip over where they meet
     for (const y of [-DH * 0.33, DH * 0.33]) dk.box(LW - 0.12, 0.13, 0.04, M.timber, s * LW / 2, y, 0.05);
     dk.box(0.1, Math.hypot(LW - 0.2, DH * 0.66) - 0.05, 0.035, M.timber, s * LW / 2, 0, 0.05, 0, 0, -s * Math.atan2(LW - 0.2, DH * 0.66));
@@ -400,9 +412,23 @@ export function house(h, M, lights, seed) {
     const pane = new THREE.Mesh(new THREE.PlaneGeometry(W, H), glass);
     const [px, py, pz] = S.P(u, yc, 0.16);
     pane.position.set(px, py, pz); pane.rotation.y = { f: Math.PI, l: -Math.PI / 2, r: Math.PI / 2 }[side]; g.add(pane);
-    wbox(side, u0 - 0.1, u1 + 0.1, v1, v1 + 0.1, 0.03, 0.12, M.timber);
-    wbox(side, u0 - 0.16, u1 + 0.16, v0 - 0.08, v0, -0.04, 0.2, M.timber);
-    for (const a of [u0 - 0.05, u1 + 0.05]) wbox(side, a - 0.05, a + 0.05, v0, v1, 0.03, 0.12, M.timber);
+    // (the frame stands a finger into the opening on every side: its faces there are not the wall posts' and boards')
+    wbox(side, u0 - 0.1, u1 + 0.1, v1 - 0.01, v1 + 0.1, 0.03, 0.12, M.timber);
+    // the sill goes through the wall: the cross and the pane stand on it, inside it is a ledge
+    const deep = style === 'cabin' ? 0.34 : 0.285;
+    wbox(side, u0 - 0.16, u1 + 0.16, v0 - 0.08, v0 + 0.01, (deep - 0.14) / 2, deep + 0.14, M.timber);
+    if (style === 'cabin') {
+      // A log wall leaves out every course that reaches into the opening: under the sill a hewn breast down into
+      // the next whole log, over the lintel a piece up into the next one, and boards lining the opening through the
+      // wall (the cut ends of the logs and the clay are behind them)
+      let below = -1, above = -1;
+      for (let i = 0; i < logN; i++) { const y = logY(side, i); if (y + LOG_R <= v0) below = y; else if (y - LOG_R >= v1 && above < 0 && y <= wy - LOG_R * 0.6) above = y; }
+      if (below > 0 && v0 - 0.07 - below > 0.02) wbox(side, u0 - 0.085, u1 + 0.085, below, v0 - 0.07, 0.155, 0.25, M.timber);
+      if (above > 0 && above - (v1 + 0.09) > 0.02) wbox(side, u0 - 0.085, u1 + 0.085, v1 + 0.09, above, 0.155, 0.25, M.timber);
+      for (const a of [-1, 1]) wbox(side, a < 0 ? u0 - 0.07 : u1 - 0.006, a < 0 ? u0 + 0.006 : u1 + 0.07, v0, v1, 0.21, 0.24, M.timber);
+      wbox(side, u0 - 0.07, u1 + 0.07, v1 - 0.004, v1 + 0.08, 0.21, 0.24, M.timber);
+    }
+    for (const a of [-1, 1]) wbox(side, a < 0 ? u0 - 0.1 : u1 - 0.012, a < 0 ? u0 + 0.012 : u1 + 0.1, v0, v1 - 0.01, 0.03, 0.12, M.timber);   // (up to the lintel, not into it)
     wbox(side, u - 0.02, u + 0.02, v0, v1, 0.1, 0.04, M.timber);
     wbox(side, u0, u1, yc + 0.03, yc + 0.07, 0.1, 0.03, M.timber);   // (thinner than the upright bar: where they cross no two faces lie in one plane)
     for (const sgn of [-1, 1]) {   // shutters
@@ -430,7 +456,7 @@ export function house(h, M, lights, seed) {
         // (each starts a finger's width above the thicker one over it: their cut ends at the eave do not lie in one plane)
         const f = 1 - c * 0.22, th = 0.3 + c * 0.08, a0 = (3 - c) * 0.012, len = slope * f + (c === 0 ? 0.25 : 0) - a0;
         const [x, y] = P(a0 + len / 2, 0.04 + th / 2);
-        k.put(boxG(len, th, L + c * 0.05, M.thatch), M.thatch, x, y, 0, 0, 0, -s * pitch);
+        k.put(boxG(len, th, L + c * 0.05 + (s > 0 ? 0.016 : 0), M.thatch), M.thatch, x, y, 0, 0, 0, -s * pitch);   // (the two slopes meet at the ridge: their ends there not in one plane)
       }
       // the fringe: straw hanging from the eave
       const fr = new THREE.Mesh(new THREE.PlaneGeometry(L + 0.15, 0.5), fringe(M));
@@ -450,6 +476,9 @@ export function house(h, M, lights, seed) {
       k.log(0.07, M.timber, ax, ay, z, bx, by, z, 7);
     }
   }
+  // between the top of a long wall and the roof over it a wedge is open (the roof meets the wall at its outer edge,
+  // the wall is thick): a board stands on the wall's inner edge up into the roof's boards
+  for (const side of ['l', 'r']) wbox(side, -hd + 0.22, hd - 0.22, wy - 0.03, wy + 0.3 * tp + 0.02, 0.285, 0.03, M.planks);
   // the ridge
   if (roof === 'thatch') k.cyl(0.32, 0.32, L + 0.12, M.thatch, 10, 0, ridge + 0.3 / Math.cos(pitch) + 0.02, 0, Math.PI / 2, 0, 0);
   else for (const s of [-1, 1]) k.box(0.36, 0.05, L + 0.04, M.shingle, s * 0.12, ridge + 0.16, 0, 0, 0, -s * 0.55);
