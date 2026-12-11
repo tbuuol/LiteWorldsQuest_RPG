@@ -123,7 +123,7 @@ function prop(p, M, seed) {
   switch (p.kind) {
     case 'bench':   // a thick plank on two split-log trestles
       k.box(1.9, 0.08, 0.38, M.planks, 0, 0.47, 0);
-      k.box(1.9, 0.04, 0.02, M.timber, 0, 0.42, -0.18); k.box(1.9, 0.04, 0.02, M.timber, 0, 0.42, 0.18);
+      k.box(1.86, 0.04, 0.02, M.timber, 0, 0.41, -0.17); k.box(1.86, 0.04, 0.02, M.timber, 0, 0.41, 0.17);   // (under the plank and inside its edge, not flush with it)
       for (const s of [-0.72, 0.72]) { k.log(0.12, M.bark, s, 0.2, -0.22, s, 0.2, 0.22, 8, M.ends); k.box(0.1, 0.22, 0.3, M.timber, s, 0.33, 0); }
       break;
     case 'crate': {   // planks and a frame of battens round every edge
@@ -366,7 +366,7 @@ function campfire(M, lights, group, x, y, z, R) {
 function mergeFixed(group, doors) {
   const moving = new Set();
   for (const d of doors) for (const l of d.leaves || []) l.g.traverse(o => moving.add(o));
-  const sets = new Map();
+  const sets = new Map(), throwers = new Map();   // (throwers: which side the sun sees of them -> the joined meshes that throw a shadow)
   group.traverse(o => {
     if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || moving.has(o) || o.renderOrder || !o.visible) return;
     const m = o.material, ge = o.geometry;
@@ -388,6 +388,28 @@ function mergeFixed(group, doors) {
     mesh.castShadow = list[0].castShadow; mesh.receiveShadow = list[0].receiveShadow; mesh.matrixAutoUpdate = false;
     for (const o of list) o.parent.remove(o);
     group.add(mesh); mesh.updateMatrixWorld(true);
+    const m = mesh.material;
+    if (mesh.castShadow && !m.alphaTest && !mesh.customDepthMaterial) {
+      const side = m.shadowSide ?? m.side;
+      if (!throwers.has(side)) throwers.set(side, []);
+      throwers.get(side).push(mesh);
+    }
+  }
+  // The shadow picture asks for the shape alone, not for what a thing is made of: all that was joined above throws
+  // its shadow as one mesh (one for each side the sun may see), instead of one draw call per material there too.
+  // That mesh is drawn into the picture itself as well, writing nothing (three.js has no mesh for the shadow alone).
+  for (const [side, list] of throwers) {
+    if (list.length < 2) continue;
+    const parts = list.map(o => { const g = new THREE.BufferGeometry(), p = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry;
+      g.setAttribute('position', p.attributes.position.clone()); if (p !== o.geometry) p.dispose(); return g; });
+    let merged = null;
+    try { merged = mergeGeometries(parts); } catch (e) { merged = null; }
+    for (const g of parts) g.dispose();
+    if (!merged) continue;
+    const shade = new THREE.Mesh(merged, new THREE.MeshBasicMaterial({ name: 'shade', colorWrite: false, depthWrite: false, side, shadowSide: list[0].material.shadowSide ?? null }));
+    shade.castShadow = true; shade.matrixAutoUpdate = false;
+    for (const o of list) o.castShadow = false;
+    group.add(shade); shade.updateMatrixWorld(true);
   }
 }
 

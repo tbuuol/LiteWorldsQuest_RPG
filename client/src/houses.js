@@ -132,7 +132,7 @@ function table(k, M, R, glow, L, W, H = 0.78) {
 }
 function bench(k, M, L) {
   for (const z of [-0.07, 0.07]) k.box(L, 0.05, 0.14, M.planks, 0, 0.45, z);
-  for (const a of [-1, 1]) { k.box(0.07, 0.42, 0.3, M.timber, a * (L / 2 - 0.22), 0.21, 0); k.box(0.07, 0.08, 0.3, M.timber, a * (L / 2 - 0.22), 0.04, 0); }
+  for (const a of [-1, 1]) { k.box(0.07, 0.42, 0.3, M.timber, a * (L / 2 - 0.22), 0.21, 0); k.box(0.09, 0.08, 0.34, M.timber, a * (L / 2 - 0.22), 0.04, 0); }   // (the foot wider than the leg, not flush with it)
   k.box(L - 0.4, 0.07, 0.05, M.timber, 0, 0.2, 0);
 }
 function stool(k, M) {
@@ -404,7 +404,7 @@ export function house(h, M, lights, seed) {
     wbox(side, u0 - 0.16, u1 + 0.16, v0 - 0.08, v0, -0.04, 0.2, M.timber);
     for (const a of [u0 - 0.05, u1 + 0.05]) wbox(side, a - 0.05, a + 0.05, v0, v1, 0.03, 0.12, M.timber);
     wbox(side, u - 0.02, u + 0.02, v0, v1, 0.1, 0.04, M.timber);
-    wbox(side, u0, u1, yc + 0.03, yc + 0.07, 0.1, 0.04, M.timber);
+    wbox(side, u0, u1, yc + 0.03, yc + 0.07, 0.1, 0.03, M.timber);   // (thinner than the upright bar: where they cross no two faces lie in one plane)
     for (const sgn of [-1, 1]) {   // shutters
       const sk = kit(), hw2 = W / 2;
       for (let i = 0; i < 3; i++) sk.box(hw2 / 3 - 0.008, H + 0.06, 0.04, trim, sgn * (i + 0.5) * hw2 / 3, 0, 0);
@@ -427,8 +427,9 @@ export function house(h, M, lights, seed) {
     { const [x, y] = P(slope / 2, 0.02); k.box(slope, 0.04, L, M.planks, x, y, 0, 0, 0, -s * pitch); }
     if (roof === 'thatch') {
       for (let c = 0; c < 4; c++) {   // courses: each reaches less far up and is a step thicker
-        const f = 1 - c * 0.22, th = 0.3 + c * 0.08, len = slope * f + (c === 0 ? 0.25 : 0);
-        const [x, y] = P(len / 2, 0.04 + th / 2);
+        // (each starts a finger's width above the thicker one over it: their cut ends at the eave do not lie in one plane)
+        const f = 1 - c * 0.22, th = 0.3 + c * 0.08, a0 = (3 - c) * 0.012, len = slope * f + (c === 0 ? 0.25 : 0) - a0;
+        const [x, y] = P(a0 + len / 2, 0.04 + th / 2);
         k.put(boxG(len, th, L + c * 0.05, M.thatch), M.thatch, x, y, 0, 0, 0, -s * pitch);
       }
       // the fringe: straw hanging from the eave
@@ -481,7 +482,8 @@ export function house(h, M, lights, seed) {
     const xr = hw * 0.5, yt = wy + (hw - xr) * tp * 0.92;
     for (const a of [-1, 1]) {
       const ax = a * xr, ay = wy + 0.05, bx = -a * xr * 0.15, by = Math.min(yt, roofY(xr * 0.15) - 0.15);
-      k.box(Math.hypot(bx - ax, by - ay), 0.16, 0.12, M.timber, (ax + bx) / 2, (ay + by) / 2, sz * (hd - 0.06), 0, 0, Math.atan2(by - ay, bx - ax));
+      // (one a little before the other: they cross)
+      k.box(Math.hypot(bx - ax, by - ay), 0.16, 0.12, M.timber, (ax + bx) / 2, (ay + by) / 2, sz * (hd - 0.06 + a * 0.008), 0, 0, Math.atan2(by - ay, bx - ax));
     }
     k.box(w + 0.3, 0.2, 0.16, M.timber, 0, wy + 0.04, sz * (hd - 0.06));
     for (const s of [-1, 1]) {
@@ -489,7 +491,7 @@ export function house(h, M, lights, seed) {
       const bl = slope + 0.55, up = roof === 'thatch' ? 0.33 : 0.09, bh = roof === 'thatch' ? 0.62 : 0.24;
       const cx = s * (hw + over) / 2 - s * 0.27 * Math.cos(pitch) + s * Math.sin(pitch) * up;
       const cy = wy - over * tp + (hw + over) * tp / 2 + 0.27 * Math.sin(pitch) + Math.cos(pitch) * up;
-      k.box(bl, bh, 0.08, M.timber, cx, cy, sz * (L / 2 + 0.04), 0, 0, -s * pitch);
+      k.box(bl, bh, 0.08, M.timber, cx, cy, sz * (L / 2 + 0.04 + (s > 0 ? 0.012 : 0)), 0, 0, -s * pitch);   // (one before the other where they cross)
     }
   }
 
