@@ -10,11 +10,25 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { buildPerson, kitCatalogue, diceLook, lookForNpc, checkLook } from './kit.js';
 
 /**
- * speed (m/s) at which each clip's feet keep pace with the ground, for a body 1.75 m tall (a taller one strides
- * longer: createBody's size). walk: measured on the kit's bodies (the foot that stands, against the ground, three
- * villagers of 1.60 to 1.81 m: 0.9 to 1.1); it was 1.45, and the feet slid a quarter of the way.
+ * speed (m/s) at which each clip's feet keep pace with the ground, for the standard body (1.75 m tall, its hips
+ * HIPS_STD over the ground; one with longer legs strides longer: createBody's size). Reckoned from the clips on the
+ * kit's skeletons (both bodies agree within 3 %): how fast the foot that bears goes back under the body, per second
+ * of the clip; where a foot always stands (sideways, backwards) the mean of that over the loop, else (walk, where
+ * the heel bears first; run and sprint, where the body flies between) the foot's speed while it is flat down
+ * (backwards a little more than reckoned: so the feet of the figures in the game stand). The
+ * library's run is a long leaping one (2.7 m a step), its sprint more so.
  */
-const NATURAL = { walk: 1.0, run: 3.1, sprint: 5.6, side_walk: 0.75, side_run: 1.67, back_walk: 0.79, back_run: 2.05 };
+const NATURAL = { walk: 1.09, run: 5.87, sprint: 9.1, side_walk: 0.745, side_run: 1.625, back_walk: 0.85, back_run: 2.13 };
+const HIPS_STD = 0.935;
+// Which clip: sideways and backwards the fast one for who runs (state.mode 2), ahead by the speed (of the standard
+// body: speed / size) and, for the sprint, only who runs. Each bound lies well off the speeds that occur: villagers
+// walk at 1 to 1.6, a child trots at 2.4 (walk); players walk at 3.5 to 5.2, a child runs at 4 (run); players run
+// at 5.6 to 8.1 (sprint). Between a fast walk (2.4) and a slow run (2.9) nothing fits: no one goes at that but in
+// passing. KEEP: who is in a gait stays in it until the speed is past the bound by this much (a speed measured
+// from positions wavers). PLAYS: how much slower or faster than made each may play.
+const GAIT = { run: 2.9, sprint: 4.6 }, KEEP = 0.06;
+const PLAYS = { walk: [0.6, 2.2], run: [0.5, 1.0], sprint: [0.55, 1.4], side_walk: [0.7, 2.0], side_run: [0.7, 2.0], back_walk: [0.7, 2.0], back_run: [0.7, 2.0] };
+const played = (clip, n) => Math.min(PLAYS[clip][1], Math.max(PLAYS[clip][0], n / NATURAL[clip]));
 const TOOL_IN = 0.03;   // the helve's middle from the knuckles' line into the palm (metres, along the palm's normal)
 const UP = new THREE.Vector3(0, 1, 0), _q = new THREE.Quaternion(), _ax = new THREE.Vector3(), _tw = new THREE.Quaternion();
 
@@ -69,6 +83,7 @@ export const BAIL = 0.37, LOG_R = 0.045;
 // with a house that keeps the things: how long before its word the hands may let go (or have it) already, and how
 // long after the clip's moment they wait for that word (the clip here and the house's clock differ by a tick or two)
 const HAND_EARLY = 0.5, HAND_WAIT = 0.4;
+const HEAD_SIDE = 1.75, NOD = 0.8;   // how far a seated one's head turns with its look (as far as its own eyes may), and how much of the look's nod it shows
 /** the angle of the well's crank at the time t of the 'draw' clip (crank() in tools/bake/work.py) */
 function crankAt(t) {
   const w = Math.min(Math.max(t, 0) / 4.2, 1), a = 0.12, v = 1 / (1 - a);
@@ -171,12 +186,12 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
   const acts = {};
   for (const clip of gltf.animations) acts[clip.name] = mixer.clipAction(ONCE.has(clip.name) ? unclosed(clip) : clip);
   mixer.setTime(Math.random() * 3);
-  let cur = null, bodyYaw = null, twist = 0, turned = false;
+  let cur = null, bodyYaw = null, twist = 0, turned = false, gaitNow = null;
   let prevAct = null, shot = null, clock = 0;   // shot: a clip played once (lying down, getting up) until `end` on the clock
   let carried = null;                           // what it carried last ('bucket' | 'wood'): what it sets down
   let logs = null, lying = null;                // the armful in its arms; what it has set down ({mesh, kind, y, fall})
   let released = false, grasped = false;        // the house said: it lies there now / it is gone from there (handover())
-  const size = (gltf.tall || TALL_STD) / TALL_STD;   // its stride by its height: the clips' pace over the ground
+  let size = (gltf.tall || TALL_STD) / TALL_STD;     // its stride by its legs (below): the clips' pace over the ground
   const hipsOf = {};                            // sit_down, stand_up: the hips' height standing and seated ([y, y])
   /** how far down on the seat the hips are now (0 standing .. 1 seated), in the clip `name` that sits down or stands up */
   function seated(name) {
@@ -196,6 +211,11 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
   const v = new THREE.Vector3();   // the measured velocity, smoothed (positions come in steps)
   const bones = {};
   body.traverse(o => { if (o.isBone) bones[o.name] = o; });
+  // how long its legs are: where the hips rest over the feet (a child's are shorter than its height says)
+  if (bones.pelvis) { obj.updateMatrixWorld(true); const y = bones.pelvis.getWorldPosition(_a).y; if (y > 0.3 && y < 1.5) size = y / HIPS_STD; }
+  // a seated player's look, turned in the upper body: how much of it each bone takes, and how each was played
+  const HEAD = [['spine_03', 0.15], ['neck_01', 0.3], ['Head', 0.55]].filter(([n]) => bones[n]).map(([n, k]) => ({ bone: bones[n], k, played: new THREE.Quaternion(), on: false }));
+  let headYaw = 0, headPitch = 0;
 
   // the tool it works with: in the right fist, along the line from the little finger's root to the forefinger's
   let tool = null, toolKind = null;
@@ -258,7 +278,7 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
   return {
     obj, body, mixer, bones,
     /** (dev) the clip it plays and where in it, what its hands hold */
-    playing() { return { clip: cur, time: cur && acts[cur] ? acts[cur].time : 0, scale: cur && acts[cur] ? acts[cur].timeScale : 0, hand: toolKind || (logs && logs.visible ? 'wood' : null) }; },
+    playing() { return { clip: cur, time: cur && acts[cur] ? acts[cur].time : 0, scale: cur && acts[cur] ? acts[cur].timeScale : 0, size, hand: toolKind || (logs && logs.visible ? 'wood' : null) }; },
     /** how tall it stands (metres), and how fast it goes for that (1: the standard body) */
     tall: gltf.tall || TALL_STD, pace: paceOf(gltf.tall || TALL_STD),
     /**
@@ -287,7 +307,8 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
      * speed and direction are measured from the positions it is given.
      * More of the state, all optional: since (seconds it has been at its act when first seen: what is played once is
      * played from there), seated (first seen rising: from a seat, not a bed), kind (first seen setting down: what),
-     * lift (a seat's height over the clip's: the body is carried up to it as the hips go down, and back).
+     * lift (a seat's height over the clip's: the body is carried up to it as the hips go down, and back),
+     * head ({yaw, pitch}: where a seated player looks, from the way its body faces).
      * faceLook (players): the chest faces where it looks, always; going sideways it does the cross step (slow or
      * fast) to that side (tools/bake/strafe.py); at a slant it walks ahead with the lower body turned into the way;
      * backwards it walks or runs backwards (clips of their own). Else (villagers): the body turns into the way it goes.
@@ -349,17 +370,22 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
         const side = faceLook && Math.abs(Math.sin(rel)) > 0.866 && acts.side_walk_r;
         if (faceLook && !side) lower = Math.max(-0.75, Math.min(0.75, back ? wrap(rel - Math.PI) : rel));
         if (!faceLook) want = back ? go + Math.PI : go;
+        const n = speed / size;                                // as fast as the standard body would go
+        // the faster gait `to` from its bound on; in it already, it is kept a little below that, else left a little above
+        let rev = 1;
+        const fast = to => n >= GAIT[to] * (gaitNow === to ? 1 - KEEP : 1 + KEEP);
         if (side) {
-          clip = (speed < 1.2 ? 'side_walk_' : 'side_run_') + (rel < 0 ? 'r' : 'l');
-          scale = Math.min(2.0, Math.max(0.7, speed / (NATURAL[clip.slice(0, -2)] * size)));
+          gaitNow = state.mode === 2 ? 'side_run' : 'side_walk';
+          clip = gaitNow + (rel < 0 ? '_r' : '_l');
         } else if (back && faceLook && acts.back_walk) {
-          clip = speed < 1.6 ? 'back_walk' : 'back_run';
-          scale = Math.min(2.0, Math.max(0.7, speed / (NATURAL[clip] * size)));
+          clip = gaitNow = state.mode === 2 ? 'back_run' : 'back_walk';
         } else {
-          clip = speed < 2.0 ? 'walk' : speed < 4.8 ? 'run' : 'sprint';
-          if (!acts[clip]) clip = clip === 'sprint' ? 'run' : 'walk';
-          scale = Math.min(1.6, Math.max(0.7, speed / (NATURAL[clip] * size))) * (back ? -1 : 1);
+          gaitNow = state.mode === 2 && fast('sprint') ? 'sprint' : fast('run') ? 'run' : 'walk';
+          if (!acts[gaitNow]) gaitNow = gaitNow === 'sprint' ? 'run' : 'walk';
+          clip = gaitNow;
+          if (back) rev = -1;
         }
+        scale = played(gaitNow, n) * rev;
       }
       if (bodyYaw === null) bodyYaw = want;
       bodyYaw += wrap(want - bodyYaw) * Math.min(1, dt * (faceLook ? 25 : 9));
@@ -367,6 +393,7 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
       // the mixer writes a bone only when its clip moved it: what was turned last time goes back first, else the
       // turn would add up frame by frame (a spine that the clip holds still would spin)
       if (turned) { bones.pelvis.quaternion.copy(hipsAsPlayed); bones.spine_01.quaternion.copy(spineAsPlayed); turned = false; }
+      for (const h of HEAD) if (h.on) { h.bone.quaternion.copy(h.played); h.on = false; }
       const one = once && clip === shot.name;
       play(clip, scale, one, one ? clock - shot.at : 0);
       mixer.update(dt);
@@ -405,6 +432,24 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
         bones.pelvis.getWorldQuaternion(_q);
         bones.spine_01.quaternion.premultiply(_tw.setFromAxisAngle(_ax.copy(UP).applyQuaternion(_q.invert()), -twist));
       }
+      // seated, it looks about (state.head: {yaw, pitch} from the way the body faces): the head most, the neck and
+      // the upper back a little, the trunk stays as it sits
+      const hd = state.head && act === 2 && cur !== 'sit_down' ? state.head : null;
+      headYaw += ((hd ? Math.max(-HEAD_SIDE, Math.min(HEAD_SIDE, hd.yaw)) : 0) - headYaw) * Math.min(1, dt * 8);
+      headPitch += ((hd ? Math.max(-0.6, Math.min(0.6, hd.pitch || 0)) : 0) - headPitch) * Math.min(1, dt * 8);
+      if (Math.abs(headYaw) > 0.005 || Math.abs(headPitch) > 0.005) {
+        let cum = bodyYaw;
+        for (const h of HEAD) {
+          h.played.copy(h.bone.quaternion); h.on = true;
+          h.bone.parent.getWorldQuaternion(_q).invert();
+          h.bone.quaternion.premultiply(_tw.setFromAxisAngle(_ax.copy(UP).applyQuaternion(_q), headYaw * h.k));
+          cum += headYaw * h.k;
+          // (nodding turns about the head's left, where it is turned to by now; a look down is a turn forward)
+          h.bone.quaternion.premultiply(_tw.setFromAxisAngle(_ax.set(Math.cos(cum), 0, -Math.sin(cum)).applyQuaternion(_q), -headPitch * h.k * NOD));
+        }
+      }
+      // what swings of itself on this person (kit.js hangs it there, or nothing): after all the bones are set
+      body.userData.springs?.update(dt);
     },
   };
 }

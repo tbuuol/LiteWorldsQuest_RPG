@@ -31,6 +31,24 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
   const all = new Map();   // id -> {obj, tag, samples, label, body}
   const loading = new Set();   // figures still coming (the curtain waits for them)
   let loaded = 0, lastNow = 0;
+  // The house's clock: a snapshot is of its tick, not of the moment it arrives here (after a hitch several arrive
+  // at once, and by arrival the figures would leap). ahead: this clock (performance.now) over the house's (tick *
+  // period), reckoned from the snapshots that came soonest of late, and followed gently.
+  let period = 50, byTick = true, ahead = null, lastTick = 0;
+  const offs = [];
+  function houseTime(tick) {
+    const recv = performance.now();
+    if (!byTick || tick === undefined) { ahead = 0; return recv; }
+    const at = tick * period, off = recv - at;
+    // a new house, or its counter began anew: begin anew here
+    if (ahead === null || tick < lastTick || Math.abs(off - ahead) > 2000) { ahead = off; offs.length = 0; }
+    lastTick = tick;
+    offs.push(off); if (offs.length > 40) offs.shift();
+    const d = Math.min(...offs) - ahead;
+    // (earlier than thought: it is so, quickly; later for two seconds on end: the house stood for a moment, follow)
+    ahead += d < -40 || d > 60 ? d : d < 0 ? Math.max(d, -4) : Math.min(d, 1);
+    return at;
+  }
   const npcDefs = new Map();   // villager id -> its description in the places (body, look, role, seed)
   const v = new THREE.Vector3(), p = new THREE.Vector3();
   let onCrank = null;
@@ -79,13 +97,18 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
       r.msg = { ...r.msg, look };
       if (contentBase) dress(r.msg, r);
     },
-    snap(list) {
-      const t = performance.now();
+    /** how often the house steps (welcome.hz) */
+    setHz(hz) { if (hz > 0) period = 1000 / hz; ahead = null; },
+    /** (dev) stamp the snapshots by the house's tick (as is), or by when they arrive (as it was) */
+    byTick(on) { byTick = !!on; ahead = null; for (const r of all.values()) r.samples.length = 0; },
+    /** tick: the house's, of this snapshot */
+    snap(list, tick) {
+      const t = houseTime(tick);   // on the house's clock; + ahead: on this one
       for (const e of list) {
         const r = all.get(e.id); if (!r) continue;
-        r.samples.push({ t, x: e.x, y: e.y, z: e.z, yaw: e.yaw, anim: e.anim || 0 });
+        r.samples.push({ t, x: e.x, y: e.y, z: e.z, yaw: e.yaw, pitch: e.pitch || 0, anim: e.anim || 0 });
         const act = actOf(r.npc, e.anim || 0);
-        if (r.act !== null && act !== r.act) r.actAt = t;
+        if (r.act !== null && act !== r.act) r.actAt = t + ahead;
         r.act = act;
         if (r.samples.length > 30) r.samples.splice(0, r.samples.length - 30);
       }
@@ -121,7 +144,7 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
     /** a villager speaks: it gestures for a while */
     talking(id, ms = 5000) { const r = all.get(id); if (r) r.talkUntil = performance.now() + ms; },
     update(now, dt = 0.016) {
-      const t = now - DELAY;
+      const t = now - DELAY - (ahead || 0);   // on the house's clock (the samples' t)
       // the places below move by the clock: so does the speed the bodies measure (dt is capped)
       const span = Math.min(1, (now - (lastNow || now)) / 1000); lastNow = now;
       for (const r of all.values()) {
@@ -143,13 +166,18 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
           const flag = r.npc && (b.anim & 4) !== 0, sits = act === 2 || act === 10;
           const seat = sits && (!r.npc || act === 10) ? nearest(seats, p.x, p.z, 0.45) : null;
           // a seated player turns its head (the yaw sent), not its body: that faces as the seat does
-          if (seat && !r.npc) yaw = seat.yaw + Math.PI;
+          let head = null;
+          if (seat && !r.npc) {
+            const face = seat.yaw + Math.PI;
+            head = { yaw: Math.atan2(Math.sin(yaw - face), Math.cos(yaw - face)), pitch: a.pitch + (b.pitch - a.pitch) * k };
+            yaw = face;
+          }
           // the seat's height over the clips' seat (the house has the seated there); how long it has been at its act
           const lift = sits && ground ? p.y - ground.height(p.x, p.z) : 0;
-          const since = r.actAt !== null ? Math.max(0, (t - r.actAt) / 1000) : undefined;
+          const since = r.actAt !== null ? Math.max(0, (now - DELAY - r.actAt) / 1000) : undefined;
           if (near) r.body.update(p, yaw, r.npc ? { mode: b.anim & 3, air: false, talk: now < r.talkUntil || (flag && act !== 15), act, bucket: flag,
               since, lift, seated: !!seat, kind: act === 14 ? nearest(stores, p.x, p.z, 1.6)?.kind : undefined }
-            : { mode: sits ? 0 : b.anim & 7, air: !sits && (b.anim & 8) !== 0, talk: false, act, since, lift }, dt, span);
+            : { mode: sits ? 0 : b.anim & 7, air: !sits && (b.anim & 8) !== 0, talk: false, act, since, lift, head }, dt, span);
           else r.obj.position.copy(p);
           if (near && act === 13 && onCrank) { const a = r.body.crank(); if (a !== null) onCrank(a); }
         } else {

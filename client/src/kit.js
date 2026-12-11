@@ -13,7 +13,10 @@
 // What is worn: pieces of the kit (kit.json wear), each dyed (its picture is grey). Every piece takes places
 // (wearPlaces: head, torso, legs, feet, hands, over): two pieces that share a place are not worn together. What lies
 // under a worn piece (skin, underwear, other pieces) is not drawn: the bake marks it (attribute _hide).
-// ?skin=2048 in the address takes the skins at MakeHuman's own size (kit/skin2048) instead of the kit's 1024.
+// The skins are at MakeHuman's own size (kit/skin2048); ?skin=1024 in the address takes the smaller set (kit/skin).
+// The long pieces (kit.json wearHem: robe, long skirt) hang below the hips: a few springs carry their cloth (see
+// "hanging hems" below; only with ?springs=1, else the skeleton alone carries them). The person's group has
+// userData.springs = { update(dt) } (or null): figure.js calls it every frame, after the mixer.
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -40,8 +43,10 @@ const once = (key, make) => { if (!files.has(key)) files.set(key, make()); retur
 const gltf = url => once(url, () => loader.loadAsync(url));
 const json = url => once(url, () => fetch(url).then(r => r.json()));
 const K = base => `${base}/core/people/kit`;
-const SKINS = typeof location !== 'undefined' && new URLSearchParams(location.search).get('skin') === '2048' ? 'skin2048' : 'skin';
+const SKINS = typeof location !== 'undefined' && new URLSearchParams(location.search).get('skin') === '1024' ? 'skin' : 'skin2048';
 const HEX = /^#[0-9a-f]{6}$/i;
+// off unless asked for (?springs=1): the hem still tears into strips at the back of the robe (2026-12-11)
+const SPRINGS = typeof location !== 'undefined' && new URLSearchParams(location.search).get('springs') === '1';
 function texture(url, repeat = 0) {
   const key = url + '|' + repeat;
   if (!textures.has(key)) {
@@ -271,6 +276,7 @@ function shapeGeometry(mesh, weights, wkey) {
   let made = wkey === null ? null : shaped.get(key);
   if (!made) {
     const out = g.clone();
+    out.userData = {};   // (a clone has its source's userData itself, not a copy: what is kept there per shape — legs, hem — would be everyone's)
     const mp = g.morphAttributes.position, d = mesh.morphTargetDictionary;
     if (mp && d) {
       const pos = out.attributes.position.clone();
@@ -390,6 +396,367 @@ function closed(clip) {
   return new THREE.AnimationClip(clip.name, end, tracks);
 }
 
+// ---------------------------------------------------------------- hanging hems (robe, long skirt)
+// The cloth of a long piece below the hips hangs: a small lattice of points about the legs (HEM_C around, HEM_R
+// down, the top row held at the hips by the skeleton). Each point is drawn to where it would hang under the point
+// above it, trails as the person goes, keeps its length, stays above the ground and is pushed outwards (as its
+// column lies about the hips) until it is clear of the legs (capsules: thigh, calf, foot, heel): the legs are
+// within the cloth. Below the hips the piece's vertices go with the lattice and no longer with the leg bones
+// (attribute hem: a vertex's column, row and how near to a leg it lies at rest; uniform hemOff: how far each point
+// is from its rest; between the top row and the next the cloth passes from the skeleton to the lattice, hemPart).
+// After that each vertex is itself cleared of the capsules in the shader, so no leg shows through between points.
+// Where both thighs are lifted (seated, crouched, lying) the cloth is the skeleton's again (uniform hemMix), and
+// with the springs off (?springs=0) the piece is as it was baked. No bones, nothing baked for it.
+const HEM_C = 16, HEM_R = 5, HEM_N = HEM_C * (HEM_R + 1);
+const HEM_STEP = 1 / 60, HEM_STEPS = 6;   // a fixed step, at most so many a frame (a slow frame is not caught up)
+const HEM_PULL = 0.07, HEM_DRAG = 0.3;    // how hard a point is drawn to where it hangs, how much of its speed it loses (a step)
+const HEM_OFF = 0.03, HEM_SKIN = 0.014;   // a point of the lattice stays this far off a leg, a vertex this far
+const HEM_SLOPE = '2.5';                  // beside a leg the cloth runs back no steeper than this (shader)
+const HEM_SHOE = 0.02;                    // a shoe is this much thicker than the foot in it
+const HEM_TRAIL = 0.035;                  // seconds: the hem trails by as far as the person goes in this time
+const LEGS = ['thigh_l', 'calf_l', 'foot_l', 'ball_l', 'thigh_r', 'calf_r', 'foot_r', 'ball_r'];
+const LEG_CAPS = [['thigh_l', 'calf_l'], ['calf_l', 'foot_l'], ['foot_l', 'ball_l'], ['foot_l', 'heel_l'], ['thigh_r', 'calf_r'], ['calf_r', 'foot_r'], ['foot_r', 'ball_r'], ['foot_r', 'heel_r']];
+const CAPS = LEG_CAPS.length;
+const HEM_GLSL = `
+attribute vec3 hem;
+uniform vec3 hemOff[${HEM_N}];
+uniform vec3 hemLegA[${CAPS}], hemLegB[${CAPS}];
+uniform vec2 hemLegR[${CAPS}];
+uniform float hemMix, hemTurn;
+float hemPart() { return smoothstep(0.5, 1.5, hem.y) * hemMix; }   // how much of a vertex is the lattice's
+vec3 hemAt(vec3 h) {
+  float c = floor(h.x), r = floor(h.y);
+  int a = int(mod(c, ${HEM_C}.0)), b = int(mod(c + 1.0, ${HEM_C}.0));
+  int i = int(r) * ${HEM_C}, j = int(min(r + 1.0, ${HEM_R}.0)) * ${HEM_C};
+  return mix(mix(hemOff[i + a], hemOff[i + b], h.x - c), mix(hemOff[j + a], hemOff[j + b], h.x - c), h.y - r);
+}
+// a vertex with the lattice, then outwards until it is clear of every leg (the lattice is coarse: this keeps each
+// vertex off the skin); hem.z: where the cloth lies closer to a leg at rest than the capsules say, they are so much less
+vec3 hemHung(vec3 skinned) {
+  if (hem.y <= 0.0 || hemMix <= 0.0) return skinned;
+  float part = hemPart();
+  vec3 p = mix(skinned, position + hemAt(hem), part);
+  float turn = hem.x * ${(2 * Math.PI / HEM_C).toFixed(6)} + hemTurn, push = smoothstep(0.0, 0.3, hem.y) * smoothstep(0.0, 0.3, hemMix);
+  vec2 o = vec2(sin(turn), cos(turn));
+  // where the cloth passes from the skeleton to the lattice it is no further in than the skeleton has it (a thigh
+  // that swings forward takes the cloth before it along), and as high
+  float held = 1.0 - smoothstep(1.0, 1.7, hem.y);
+  p.xz += o * max(0.0, dot(skinned.xz - p.xz, o)) * held;
+  p.y = mix(p.y, skinned.y, held * hemMix);
+  for (int n = 0; n < 2; n++) for (int k = 0; k < ${CAPS}; k++) {
+    vec3 ab = hemLegB[k] - hemLegA[k];
+    float t = clamp(dot(p - hemLegA[k], ab) / dot(ab, ab), 0.0, 1.0);
+    vec3 w = p - hemLegA[k] - ab * t;
+    float far = mix(hemLegR[k].x, hemLegR[k].y, t) * hem.z, b = dot(w.xz, o), side = dot(w, w) - b * b;
+    // (beside a leg the cloth runs back from it at a slope, not straight: no step from a vertex before the leg to its neighbour past it)
+    float s = sqrt(max(side, 0.0)), deep = s < far ? sqrt(far * far - side) : (far - s) * ${HEM_SLOPE};
+    if (far > 0.0) p.xz += o * max(0.0, deep - b) * push;
+  }
+  return p;
+}`;
+const HEM_BONES = /^(pelvis|spine_01|thigh|calf|foot|ball)/;
+/** where a mesh's bones rest (by name), from its inverse bind matrices */
+function restOf(mesh) {
+  const out = {};
+  mesh.skeleton.bones.forEach((b, i) => { out[b.name] = new THREE.Vector3().setFromMatrixPosition(mesh.skeleton.boneInverses[i].clone().invert()); });
+  return out;
+}
+
+/** nearest point of the stretch a..b to p: how far along (0..1) */
+function along(px, py, pz, c, o) {
+  const dx = c[o + 3] - c[o], dy = c[o + 4] - c[o + 1], dz = c[o + 5] - c[o + 2];
+  const t = ((px - c[o]) * dx + (py - c[o + 1]) * dy + (pz - c[o + 2]) * dz) / Math.max(1e-9, dx * dx + dy * dy + dz * dz);
+  return Math.max(0, Math.min(1, t));
+}
+
+/**
+ * The legs of a body as capsules (thigh, calf, foot, heel on either side), each with a radius at either end: measured
+ * on the skin (the bake's zones), so a heavy body has heavy legs.
+ * { radii: [ra, rb] per capsule, rest: the capsules at rest, heel: where the heels rest (they go with the feet) }
+ */
+function legCapsules(mesh) {
+  const g = mesh.geometry;
+  if (g.userData.legs !== undefined) return g.userData.legs;
+  const rest = restOf(mesh), zone = g.attributes._zone, pos = g.attributes.position;
+  if (!zone || LEGS.some(n => !rest[n])) return g.userData.legs = null;
+  const caps = new Float32Array(48), radii = [];
+  // the heel: behind the ankle by half the foot's length, a little above the sole
+  for (const s of ['l', 'r']) rest['heel_' + s] = new THREE.Vector3(rest['foot_' + s].x, rest['ball_' + s].y + 0.03, rest['foot_' + s].z - 0.55 * (rest['ball_' + s].z - rest['foot_' + s].z));
+  LEG_CAPS.forEach(([a, b], k) => { rest[a].toArray(caps, k * 6); rest[b].toArray(caps, k * 6 + 3); });
+  for (const [k, z] of [[0, 8], [1, 9]]) {   // thigh, calf (zones 8, 9): the left leg's; both legs are one shape
+    const near = [], far = [];
+    for (let i = 0; i < pos.count; i++) {
+      if (zone.getX(i) !== z || pos.getX(i) < 0) continue;
+      const x = pos.getX(i), y = pos.getY(i), zz = pos.getZ(i), t = along(x, y, zz, caps, k * 6), o = k * 6;
+      const d = Math.hypot(x - caps[o] - (caps[o + 3] - caps[o]) * t, y - caps[o + 1] - (caps[o + 4] - caps[o + 1]) * t, zz - caps[o + 2] - (caps[o + 5] - caps[o + 2]) * t);
+      if (t < 0.4) near.push(d); else if (t > 0.6) far.push(d);
+    }
+    const most = list => list.sort((p, q) => p - q)[Math.floor(list.length * 0.9)] || 0.07;
+    radii[k] = radii[k + 4] = [most(near), most(far)];
+  }
+  radii[2] = radii[6] = [0.06, 0.045];
+  radii[3] = radii[7] = [0.06, 0.05];
+  return g.userData.legs = { radii, rest: caps, heel: [rest.heel_l, rest.heel_r] };
+}
+
+/**
+ * The legs' radii with what is worn on the feet: the calf as thick as the shaft about it (a boot's is wide; measured
+ * beside the calf only, not past its ends), foot and heel thicker by HEM_SHOE.
+ */
+function shoeRadii(shoes, legs) {
+  const radii = legs.radii.map(r => [...r]), c = legs.rest;
+  if (shoes.length) for (let k = 0; k < CAPS; k++) if (k % 4 > 1) radii[k] = [radii[k][0] + HEM_SHOE, radii[k][1] + HEM_SHOE];
+  for (const m of shoes) {
+    const pos = m.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      for (const k of [1, 5]) {
+        const o = k * 6, dx = c[o + 3] - c[o], dy = c[o + 4] - c[o + 1], dz = c[o + 5] - c[o + 2], r = legs.radii[k];
+        const t = ((x - c[o]) * dx + (y - c[o + 1]) * dy + (z - c[o + 2]) * dz) / (dx * dx + dy * dy + dz * dz);
+        if (t < 0.05 || t > 0.95) continue;
+        const d = Math.hypot(x - c[o] - dx * t, y - c[o + 1] - dy * t, z - c[o + 2] - dz * t);
+        if (d < r[0] + (r[1] - r[0]) * t + 0.08) { const end = t < 0.5 ? 0 : 1; radii[k][end] = Math.max(radii[k][end], d); }
+      }
+    }
+  }
+  return radii;
+}
+
+/**
+ * The lattice of a long piece: every vertex below the hips gets its place in it (attribute hem: column, row, and how
+ * near to the legs it lies at rest), every point of it is one of the piece's vertices (it goes with the bones that
+ * vertex goes with). Made once per geometry.
+ */
+function hemLattice(mesh, legs) {
+  const g = mesh.geometry;
+  if (g.userData.hem !== undefined) return g.userData.hem;
+  const pos = g.attributes.position, si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
+  const rest = restOf(mesh), names = mesh.skeleton.bones.map(b => b.name);
+  if (!rest.thigh_l || !si) return g.userData.hem = null;
+  const top = rest.thigh_l.y, hangs = [];
+  let low = top, cx = 0, cz = 0;
+  for (let i = 0; i < pos.count; i++) {
+    if (pos.getY(i) >= top) continue;
+    let best = 0;
+    for (let k = 1; k < 4; k++) if (sw.getComponent(i, k) > sw.getComponent(i, best)) best = k;
+    if (!HEM_BONES.test(names[si.getComponent(i, best)] || '')) continue;   // not a sleeve that hangs so low
+    hangs.push(i); low = Math.min(low, pos.getY(i)); cx += pos.getX(i); cz += pos.getZ(i);
+  }
+  if (hangs.length < 50 || top - low < 0.3) return g.userData.hem = null;
+  cx /= hangs.length; cz /= hangs.length;
+  const at = new Float32Array(pos.count * 3), col = new Float32Array(pos.count), row = new Float32Array(pos.count), P = [0, 0, 0];
+  const wide = new Float32Array(HEM_C * (HEM_R + 1)), out = i => Math.hypot(pos.getX(i) - cx, pos.getZ(i) - cz), cell = i => Math.floor(col[i]) % HEM_C + Math.floor(row[i]) * HEM_C;
+  for (const i of hangs) {
+    col[i] = (Math.atan2(pos.getX(i) - cx, pos.getZ(i) - cz) / (2 * Math.PI) + 1) % 1 * HEM_C;
+    row[i] = Math.min(1, (top - pos.getY(i)) / (top - low)) * HEM_R;
+    wide[cell(i)] = Math.max(wide[cell(i)], out(i));
+  }
+  for (const i of hangs) {
+    let near = 1;
+    P[0] = pos.getX(i); P[1] = pos.getY(i); P[2] = pos.getZ(i);
+    for (let k = 0; k < CAPS; k++) {
+      const t = along(P[0], P[1], P[2], legs.rest, k * 6), o = k * 6, c = legs.rest;
+      const d = Math.hypot(P[0] - c[o] - (c[o + 3] - c[o]) * t, P[1] - c[o + 1] - (c[o + 4] - c[o + 1]) * t, P[2] - c[o + 2] - (c[o + 5] - c[o + 2]) * t);
+      near = Math.min(near, d / (legs.radii[k][0] + (legs.radii[k][1] - legs.radii[k][0]) * t + HEM_SKIN));
+    }
+    // (about the hips only: there the piece keeps its cut; further down no fold stays in a leg)
+    at[i * 3] = col[i]; at[i * 3 + 1] = row[i]; at[i * 3 + 2] = near + (1 - near) * THREE.MathUtils.smoothstep(row[i], 0.3, 1);
+    // what closes a piece within, between the thighs (a robe's has such a floor), is not cloth about the legs: no leg pushes it out
+    if (row[i] < 1.5 && out(i) < 0.55 * wide[cell(i)]) at[i * 3 + 2] = 0;
+  }
+  g.setAttribute('hem', new THREE.BufferAttribute(at, 3));
+  const lat = { rest: new Float32Array(HEM_N * 3), bone: new Uint16Array(HEM_N * 4), weight: new Float32Array(HEM_N * 4) };
+  for (let r = 0; r <= HEM_R; r++) for (let c = 0; c < HEM_C; c++) {
+    let best = -1, bd = Infinity;
+    for (const i of hangs) {
+      let du = Math.abs(col[i] - c); du = Math.min(du, HEM_C - du);
+      const dv = row[i] - r, d = du * du + dv * dv * 4;
+      if (d < bd) { bd = d; best = i; }
+    }
+    const n = r * HEM_C + c;
+    let sum = 0;
+    for (let k = 0; k < 4; k++) sum += sw.getComponent(best, k);
+    for (let k = 0; k < 4; k++) { lat.bone[n * 4 + k] = si.getComponent(best, k); lat.weight[n * 4 + k] = sw.getComponent(best, k) / (sum || 1); }
+    lat.rest[n * 3] = pos.getX(best); lat.rest[n * 3 + 1] = pos.getY(best); lat.rest[n * 3 + 2] = pos.getZ(best);
+  }
+  return g.userData.hem = lat;
+}
+
+/** a piece's material whose vertices below the hips go with the lattice (depth: the one its shadow is drawn with) */
+function hemMaterial(src, uniforms, depth) {
+  const m = depth ? new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }) : src.clone();
+  m.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, uniforms);
+    // the normals of what hangs are the rest's (the leg bones do not turn them)
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>' + HEM_GLSL)
+      .replace('#include <skinnormal_vertex>', '#include <skinnormal_vertex>\nobjectNormal = mix(objectNormal, normal, hemPart());')
+      .replace('#include <skinning_vertex>', '#include <skinning_vertex>\ntransformed = hemHung(transformed);');
+  };
+  m.customProgramCacheKey = () => 'hem' + (depth ? 'd' : '');
+  return m;
+}
+
+/**
+ * The springs of a person's long piece: { update(dt) } (figure.js, after the mixer). shoes: the meshes of what it wears on the feet. The points move when the piece
+ * is drawn (the bones are then where the frame has them), in steps of HEM_STEP, the pose led from the last frame's
+ * to this one's over the steps (a slow frame does not jolt them).
+ */
+function hemSprings(mesh, lat, legs, shoes) {
+  const N = HEM_N, C = HEM_C, uniforms = { hemOff: { value: new Float32Array(N * 3) }, hemMix: { value: 0 }, hemTurn: { value: 0 },
+    hemLegA: { value: new Float32Array(CAPS * 3) }, hemLegB: { value: new Float32Array(CAPS * 3) },
+    hemLegR: { value: new Float32Array(CAPS * 2) } };
+  // the legs' radii here: below the knee thicker by what is worn on the feet (a boot's shaft)
+  const radii = shoeRadii(shoes, legs);
+  radii.forEach((r, k) => { uniforms.hemLegR.value[k * 2] = r[0] + HEM_SKIN; uniforms.hemLegR.value[k * 2 + 1] = r[1] + HEM_SKIN; });
+  mesh.material = hemMaterial(mesh.material, uniforms);
+  mesh.customDepthMaterial = hemMaterial(null, uniforms, true);
+  const bones = mesh.skeleton.bones, inverses = mesh.skeleton.boneInverses;
+  const used = [...new Set(lat.bone.subarray(0, C * 4))], mats = new Map(used.map(i => [i, new THREE.Matrix4()]));
+  const leg = LEGS.map(n => bones.find(b => b.name === n)), foot = [2, 6].map(i => inverses[bones.indexOf(leg[i])]);
+  const p = new Float32Array(N * 3), prev = new Float32Array(N * 3);
+  const t0 = new Float32Array(C * 3), t1 = new Float32Array(C * 3), t = new Float32Array(C * 3);   // the top row: last frame's, this frame's, this step's
+  const c0 = new Float32Array(CAPS * 6), c1 = new Float32Array(CAPS * 6), c = new Float32Array(CAPS * 6);
+  const inv = new THREE.Matrix4(), v = new THREE.Vector3(), here = new THREE.Vector3(), was = new THREE.Vector3(), gone = new THREE.Vector3();
+  const R = lat.rest, len = new Float32Array(N), room = new Float32Array(N * CAPS), out = new Float32Array(C * 2);
+  for (let n = C; n < N; n++) {
+    len[n] = Math.hypot(R[n * 3] - R[n * 3 - C * 3], R[n * 3 + 1] - R[n * 3 + 1 - C * 3], R[n * 3 + 2] - R[n * 3 + 2 - C * 3]);
+    for (let k = 0; k < CAPS; k++) room[n * CAPS + k] = reach(R, n * 3, legs.rest, k)[0];   // never nearer to a leg than at rest
+  }
+  let acc = 0, span = 0, due = false, begun = false, ground = 0;
+  t.set(R.subarray(0, C * 3)); outwards();
+  const turn0 = Math.atan2(out[0], out[1]);   // where the first column lies at rest
+
+  /** how far the point at o of P is from capsule k of caps, how far along it, and the nearest point of its axis (in v) */
+  function reach(P, o, caps, k) {
+    const q = k * 6, s = along(P[o], P[o + 1], P[o + 2], caps, q);
+    v.set(caps[q] + (caps[q + 3] - caps[q]) * s, caps[q + 1] + (caps[q + 4] - caps[q + 1]) * s, caps[q + 2] + (caps[q + 5] - caps[q + 2]) * s);
+    return [Math.hypot(P[o] - v.x, P[o + 1] - v.y, P[o + 2] - v.z), s];
+  }
+
+  /** this frame's pose: where the skeleton holds the top row (t1), the legs (c1); all in the piece's own space */
+  function pose() {
+    t0.set(t1); c0.set(c1);
+    inv.copy(mesh.matrixWorld).invert();
+    for (const [i, m] of mats) m.multiplyMatrices(inv, bones[i].matrixWorld).multiply(inverses[i]);
+    for (let n = 0; n < C; n++) {
+      let x = 0, y = 0, z = 0;
+      for (let k = 0; k < 4; k++) {
+        const w = lat.weight[n * 4 + k];
+        if (!w) continue;
+        v.set(R[n * 3], R[n * 3 + 1], R[n * 3 + 2]).applyMatrix4(mats.get(lat.bone[n * 4 + k]));
+        x += v.x * w; y += v.y * w; z += v.z * w;
+      }
+      t1[n * 3] = x; t1[n * 3 + 1] = y; t1[n * 3 + 2] = z;
+    }
+    const j = Object.fromEntries(LEGS.map((n, i) => [n, v.setFromMatrixPosition(leg[i].matrixWorld).applyMatrix4(inv).toArray()]));
+    [2, 6].forEach((f, i) => { j[i ? 'heel_r' : 'heel_l'] = v.copy(legs.heel[i]).applyMatrix4(foot[i]).applyMatrix4(leg[f].matrixWorld).applyMatrix4(inv).toArray(); });
+    LEG_CAPS.forEach(([a, b], k) => { c1.set(j[a], k * 6); c1.set(j[b], k * 6 + 3); });
+    // how fast the person goes, in the piece's space (the hem trails); a leap is none
+    here.setFromMatrixPosition(mesh.matrixWorld);
+    gone.copy(was).applyMatrix4(inv).negate().divideScalar(Math.max(span, 1e-3));
+    was.copy(here);
+    if (!begun || !span || gone.length() > 8) gone.set(0, 0, 0);
+    span = 0;
+    ground = 0.02 - (mesh.parent ? mesh.parent.position.y : 0);
+  }
+
+  /** how much the cloth is the skeleton's again (0..1): both thighs lifted (seated, crouched, lying) */
+  function lifted(caps) {
+    let s = 1;
+    for (const q of [0, 24]) {
+      const down = (caps[q + 1] - caps[q + 4]) / Math.max(1e-6, Math.hypot(caps[q + 3] - caps[q], caps[q + 4] - caps[q + 1], caps[q + 5] - caps[q + 2]));
+      const k = Math.max(0, Math.min(1, (0.62 - down) / 0.3));   // from 52 degrees off the upright to 71
+      s = Math.min(s, k * k * (3 - 2 * k));
+    }
+    return s;
+  }
+
+  /** outwards for each column: from the middle of the top row (as in t) to its point there, level */
+  function outwards() {
+    let mx = 0, mz = 0;
+    for (let col = 0; col < C; col++) { mx += t[col * 3] / C; mz += t[col * 3 + 2] / C; }
+    for (let col = 0; col < C; col++) {
+      const x = t[col * 3] - mx, z = t[col * 3 + 2] - mz, l = Math.hypot(x, z) || 1;
+      out[col * 2] = x / l; out[col * 2 + 1] = z / l;
+    }
+  }
+
+  function step() {
+    outwards();
+    for (let r = 1; r <= HEM_R; r++) for (let col = 0; col < C; col++) {
+      const n = r * C + col, o = n * 3, u = o - C * 3, up = r === 1 ? t : p, f = HEM_TRAIL / HEM_R;
+      // where it hangs: under the point above it as at rest, trailing when the person goes
+      const gx = up[u] + R[o] - R[u] - gone.x * f, gy = up[u + 1] + R[o + 1] - R[u + 1], gz = up[u + 2] + R[o + 2] - R[u + 2] - gone.z * f;
+      const vx = (p[o] - prev[o]) * (1 - HEM_DRAG), vy = (p[o + 1] - prev[o + 1]) * (1 - HEM_DRAG), vz = (p[o + 2] - prev[o + 2]) * (1 - HEM_DRAG);
+      prev[o] = p[o]; prev[o + 1] = p[o + 1]; prev[o + 2] = p[o + 2];
+      p[o] += vx + (gx - p[o]) * HEM_PULL; p[o + 1] += vy + (gy - p[o + 1]) * HEM_PULL; p[o + 2] += vz + (gz - p[o + 2]) * HEM_PULL;
+    }
+    for (let it = 0; it < 3; it++) for (let r = 1; r <= HEM_R; r++) {
+      for (let col = 0; col < C; col++) {
+        const n = r * C + col, o = n * 3, u = o - C * 3, up = r === 1 ? t : p;
+        // with its neighbours in the ring (a knee lifts a tent, not a spike)
+        const a = (r * C + (col + 1) % C) * 3, b = (r * C + (col + C - 1) % C) * 3;
+        for (let k = 0; k < 3; k++) p[o + k] += ((p[a + k] - R[a + k] + p[b + k] - R[b + k]) / 2 + R[o + k] - p[o + k]) * 0.4;
+        // no longer than it is
+        const dx = p[o] - up[u], dy = p[o + 1] - up[u + 1], dz = p[o + 2] - up[u + 2], d = Math.hypot(dx, dy, dz), most = len[n] * 1.03;
+        if (d > most) { const k = most / d; p[o] = up[u] + dx * k; p[o + 1] = up[u + 1] + dy * k; p[o + 2] = up[u + 2] + dz * k; }
+      }
+      for (let col = 0; col < C; col++) {
+        const n = r * C + col, o = n * 3;
+        // off the legs, and the legs within: outwards (as its column lies about the hips) until it is clear of each
+        const ox = out[col * 2], oz = out[col * 2 + 1];
+        for (let again = 0; again < 3; again++) {
+          let moved = false;
+          for (let k = 0; k < CAPS; k++) {
+            const w = reach(p, o, c, k)[1], ra = radii[k];
+            const far = Math.min(ra[0] + (ra[1] - ra[0]) * w + HEM_OFF, room[n * CAPS + k]);
+            const wx = p[o] - v.x, wy = p[o + 1] - v.y, wz = p[o + 2] - v.z, b = wx * ox + wz * oz;
+            const side = wx * wx + wy * wy + wz * wz - b * b;   // how far the leg is from the point's way out, squared
+            if (side >= far * far) continue;
+            const e = Math.sqrt(far * far - side) - b;
+            if (e > 1e-4) { p[o] += ox * e; p[o + 2] += oz * e; moved = true; }
+          }
+          if (!moved) break;
+        }
+        if (p[o + 1] < ground) p[o + 1] = ground;
+      }
+    }
+  }
+
+  function run() {
+    pose();
+    if (!begun) {   // hanging as at rest
+      begun = true; t0.set(t1); c0.set(c1);
+      for (let n = 0; n < N; n++) for (let k = 0; k < 3; k++) p[n * 3 + k] = t1[n % C * 3 + k] + R[n * 3 + k] - R[n % C * 3 + k];
+      prev.set(p);
+      t.set(t1); c.set(c1);
+      for (let i = 0; i < 30; i++) step();   // and settled about the legs as they are
+      prev.set(p);
+    }
+    let n = Math.floor(acc / HEM_STEP);
+    acc -= n * HEM_STEP;
+    if (n > HEM_STEPS) { n = HEM_STEPS; acc = 0; }
+    for (let i = 1; i <= n; i++) {
+      const a = i / n;
+      for (let k = 0; k < C * 3; k++) t[k] = t0[k] + (t1[k] - t0[k]) * a;
+      for (let k = 0; k < CAPS * 6; k++) c[k] = c0[k] + (c1[k] - c0[k]) * a;
+      step();
+    }
+    const o = uniforms.hemOff.value;
+    for (let k = 0; k < N * 3; k++) o[k] = (k < C * 3 ? t1[k] : p[k]) - R[k];
+    uniforms.hemMix.value = 1 - lifted(c1);
+    for (let k = 0; k < CAPS; k++) for (let i = 0; i < 3; i++) { uniforms.hemLegA.value[k * 3 + i] = c1[k * 6 + i]; uniforms.hemLegB.value[k * 3 + i] = c1[k * 6 + 3 + i]; }
+    t.set(t1); outwards();
+    uniforms.hemTurn.value = Math.atan2(out[0], out[1]) - turn0;
+  }
+  mesh.onBeforeRender = () => { if (due) { due = false; run(); } };
+  return {
+    update(dt) { dt = Math.max(0, dt || 0); span += dt; acc += Math.min(0.1, dt); due = true; },
+    toJSON() {},   // a copy of the group (userData is copied as JSON) has none
+    run, mesh, legs, lat, p, uniforms,   // (dev)
+  };
+}
+
 /** a person ready for figure.js's createBody: { scene, animations } */
 /** opts.share: false for a figure that is tried and thrown away (the creator): its shape is not kept for others */
 export async function buildPerson(contentBase, look, { share = true } = {}) {
@@ -413,6 +780,8 @@ export async function buildPerson(contentBase, look, { share = true } = {}) {
   root.traverse(o => { if (o.isBone) bones.set(o.name, o); });
   const finish = m => { m.castShadow = true; m.frustumCulled = false; shapeGeometry(m, weights, share ? wkey : null); rebind(m, bones, inv); };
 
+  let flesh = null, legs = null, hung = null, long = null;   // the skin's mesh, the legs as capsules; the springs of the long piece worn (its mesh and lattice)
+  const shoes = [];                                          // the meshes of what is worn on the feet
   // the body: skin, eyes, lashes, underwear
   root.traverse(o => {
     if (!o.isSkinnedMesh) return;
@@ -427,8 +796,10 @@ export async function buildPerson(contentBase, look, { share = true } = {}) {
         roughness: 0.95, side: THREE.DoubleSide }));
     } else {
       o.material = material(`skin|${b}|${l.age}|${l.tone}`, () => new THREE.MeshStandardMaterial({ map: skin, roughness: 0.62 }));
+      flesh = o;
     }
     finish(o);
+    if (o === flesh) legs = legCapsules(o);
     if (hide && !n.includes('eyes') && !n.includes('lashes')) o.geometry = withoutHidden(o.geometry, hide, !share);
   });
 
@@ -438,7 +809,7 @@ export async function buildPerson(contentBase, look, { share = true } = {}) {
   if (l.beard) kinds.push({ color: l.hairColor, tex: `${F}/hair/${cat.beardTex[l.beard]}.png`, repeat: 1, dark: true });
   for (const k of worn) {
     const [file, repeat] = cat.wearTex?.[k] || ['wear_' + k, 0];
-    kinds.push({ wear: true, color: l.wear[k], tex: `${F}/tex/${file}.jpg`, repeat });
+    kinds.push({ wear: true, color: l.wear[k], tex: `${F}/tex/${file}.jpg`, repeat, hem: SPRINGS && (cat.wearHem || []).includes(k), feet: wearPlaces(cat, k).includes('feet') });
   }
   rest.forEach((g, i) => {
     const kind = kinds[i];
@@ -451,7 +822,10 @@ export async function buildPerson(contentBase, look, { share = true } = {}) {
       if (kind.wear) {   // a piece of clothing: its picture is grey, the dye its colour; what is under another piece is not drawn
         m.material = material(['wear', kind.tex, kind.color].join('|'), () => new THREE.MeshStandardMaterial({ map: texture(kind.tex, kind.repeat || 0),
           color: new THREE.Color(kind.color), roughness: 0.9, side: THREE.DoubleSide }));
+        const lattice = kind.hem && legs && !long ? hemLattice(m, legs) : null;   // before the hidden is left out: its attribute goes along
+        if (kind.feet) shoes.push(m);
         if (hide) m.geometry = withoutHidden(m.geometry, hide, !share);
+        if (lattice) long = [m, lattice];
         continue;
       }
       const solid = material(['hair', kind.tex, kind.color, kind.dark ? 'd' : ''].join('|'), () => {
@@ -470,11 +844,14 @@ export async function buildPerson(contentBase, look, { share = true } = {}) {
     }
   });
 
+  if (long) hung = hemSprings(long[0], long[1], legs, shoes);
+
   // height: the whole figure scaled (feet stay on the ground: the root is at the feet)
   const outer = new THREE.Group();
   outer.add(root);
   // the soles on the ground, whatever the shape did to the legs
   for (const [k, w] of Object.entries(weights)) root.position.y -= (info.ground?.[k] || 0) * w;
   outer.scale.setScalar(1 + 0.08 * Math.max(-1, Math.min(1, l.height || 0)));
+  outer.userData.springs = hung;
   return { scene: outer, animations: await clips(contentBase, hips) };
 }

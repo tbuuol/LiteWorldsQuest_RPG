@@ -107,10 +107,11 @@ WEAR = {k: v for k, v in WEAR_ALL.items() if k in os.environ.get('KIT_WEAR', ','
 # worn over one another, innermost first: what lies under a piece further on is not drawn (as the skin is not)
 WEAR_LAYERS = ['gloves', 'shirt', 'pants', 'woolpants', 'shoes', 'boots', 'skirt', 'tunic', 'robe', 'hood']
 WEAR_LONG = ['robe', 'skirt']  # they hang free below the hips: nothing down there is hidden under them (legs and boots show under a lifted hem)
+                               # (kit.json wearHem: the client carries their cloth below the hips on springs, kit.js)
 WEAR_SLIM = ['skirt']           # full skirts made to hang closer about the hips (slim)
 WEAR_NO_HAIR = ['hood']        # worn, the hair is not drawn (it would stand through the cloth)
 WEAR_START = ['tunic', 'pants', 'boots']   # what a new traveller wears
-SKIN_BIG = 2048                # the skins once more at MakeHuman's own size (kit/skin2048), to compare
+SKIN_BIG = 2048                # the skins once more at MakeHuman's own size (kit/skin2048): what the client takes (?skin=1024: the smaller set)
 WEAR_COLOURS = ['#e8e2d0', '#b8a888', '#6f747a', '#3a3a40', '#7a5a3c', '#6a4a30', '#4a3020', '#8a2a22', '#b8642a', '#c8a83a',
                 '#5a7a3a', '#2f5a4a', '#3a5a8a', '#2a3460', '#5a3a6a', '#8a4a6a']
 # beards: caps cut from the face's own skin (MakeHuman has none); name -> (the picture, how far over the skin)
@@ -1144,7 +1145,7 @@ json.dump({'about': 'What people may look like (client/src/kit.js; the house che
            # it repeats; 0: once), its colour undyed
            'wear': list(WEAR_ALL), 'wearColors': WEAR_COLOURS, 'wearDefault': {k: WEAR_ALL[k][2] for k in WEAR_START},
            'wearPlaces': {k: v[3] for k, v in WEAR_ALL.items()}, 'wearTex': {k: ['linen', 16] if v[4] == 'linen' else ['wear_' + (v[4] or k), 0] for k, v in WEAR_ALL.items()},
-           'wearUndyed': {k: v[2] for k, v in WEAR_ALL.items()}, 'wearNoHair': WEAR_NO_HAIR,
+           'wearUndyed': {k: v[2] for k, v in WEAR_ALL.items()}, 'wearNoHair': WEAR_NO_HAIR, 'wearHem': [k for k in WEAR_LONG if k in WEAR_ALL],
            'beards': {'m': list(BEARDS), 'f': []}, 'beardTex': {k: v[0] for k, v in BEARDS.items()}},
           open(os.path.join(OUT, 'kit.json'), 'w'), indent=1)
 for f in ('anim.glb', 'strafe.glb', 'stand.glb', 'sit.glb', 'work.glb'):

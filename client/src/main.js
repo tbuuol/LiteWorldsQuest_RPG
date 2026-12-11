@@ -187,6 +187,7 @@ async function start() {
   const net = connect(url, {
     welcome(m) {
       me = m;
+      remotes.setHz(m.hz);
       player.place(m.pos[0], m.pos[1], m.pos[2], m.yaw);
       places.setDoors(m.doors || {}, true);   // the doors as they stand now
       places.setSwitches(m.switches || {});    // the candles too
@@ -202,7 +203,7 @@ async function start() {
     spawn(m) { remotes.spawn(m); },
     despawn(m) { remotes.despawn(m); },
     look(m) { if (me && m.id === me.id) { myLook = m.look; own.set(me.id, m.look); } else remotes.setLook(m.id, m.look); },
-    snap(tick, list) { remotes.snap(list); },
+    snap(tick, list) { remotes.snap(list, tick); },
     fix(seq, x, y, z) { player.fix(x, y, z); },
     say(m) {
       line(m.from, m.text, !!m.npc);

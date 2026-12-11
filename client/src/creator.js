@@ -55,13 +55,16 @@ const CSS = `
 `;
 
 
+let opening = false;
+
 /**
  * Open the creator. opts: { contentBase, id, look (the current one or null), onDone(recipe), player (input paused) }.
  * Resolves when it is closed.
  */
 export async function openCreator({ contentBase, id, look = null, onDone, player = null }) {
-  if (document.getElementById('creator')) return;
-  const cat = await kitCatalogue(contentBase);
+  if (opening || document.getElementById('creator')) return;
+  opening = true;   // (the catalogue may take a moment: a second call in that moment opens no second creator)
+  const cat = await kitCatalogue(contentBase).finally(() => { opening = false; });
   let rec = (look && checkLook(cat, look)) || diceLook(cat, id);
   let rolls = 0;
 
@@ -93,6 +96,8 @@ export async function openCreator({ contentBase, id, look = null, onDone, player
   let turn = 0.4, drag = null, alive = true, building = 0;
   let spin = true, zoom = 0, zoomNow = 0, headY = 1.6, head = null, far = 4.6;   // zoom: 0 the whole body .. 1 the face
   const at = new THREE.Vector3();
+  let near = null;
+  el.near = (bone, far, side = 0) => { near = bone ? [bone, far, side] : null; };   // (dev) the view from near at a bone: el.near('hand_l', 0.6), from its side: el.near('hand_l', 0.6, 1)
   const size = () => {
     const w = view.clientWidth, h = view.clientHeight;
     renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
@@ -129,6 +134,9 @@ export async function openCreator({ contentBase, id, look = null, onDone, player
     const z = zoomNow * zoomNow * (3 - 2 * zoomNow);
     camera.position.set(0, 1.15 + (headY + 0.05 - 1.15) * z, far + (1.25 - far) * z);
     camera.lookAt(0, 0.95 + (headY + 0.04 - 0.95) * z, 0);
+    const b = near && stage.getObjectByName(near[0]);
+    if (b) { b.getWorldPosition(at); camera.position.set(at.x + near[1] * near[2], at.y, at.z + near[1] * (1 - Math.abs(near[2]))); camera.lookAt(at); }
+    stage.children[0]?.userData.springs?.update(dt);   // a long piece hangs here as it does in the world
     renderer.render(scene, camera);
   });
   async function show() {
