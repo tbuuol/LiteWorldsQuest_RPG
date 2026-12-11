@@ -45,6 +45,7 @@ const json = url => once(url, () => fetch(url).then(r => r.json()));
 const K = base => `${base}/core/people/kit`;
 const SKINS = typeof location !== 'undefined' && new URLSearchParams(location.search).get('skin') === '1024' ? 'skin' : 'skin2048';
 const HEX = /^#[0-9a-f]{6}$/i;
+const SEAT_H = 0.5;          // metres: the seat the clips sit down on
 const FIGURE_ROUND = 2.6;   // metres about a figure's middle that hold it in every pose (the sphere it is culled by)
 const SPRINGS = typeof location === 'undefined' || new URLSearchParams(location.search).get('springs') !== '0';
 function texture(url, repeat = 0) {
@@ -346,12 +347,14 @@ function rebind(mesh, bones, inv) {
  * moves its hips about its own rest; here they move about this body's rest, by as much more or less as this body's
  * hips are higher or lower (a child bobs less). Only the hips move bones; every other bone keeps its length.
  */
+let libHips = 0;   // how high the library's hips rest (known once its clips are loaded)
 function clips(base, hips) {
   const key = hips.toArray().map(x => x.toFixed(3)).join(',');
   if (!clipsFor.has(key)) {
     clipsFor.set(key, Promise.all([gltf(`${K(base)}/anim.glb`), gltf(`${K(base)}/strafe.glb`), gltf(`${K(base)}/stand.glb`), gltf(`${K(base)}/sit.glb`), gltf(`${K(base)}/work.glb`)]).then(([anim, side, stand, sit, work]) => {
       const ual = anim.scene.getObjectByName('pelvis')?.position || hips;
       const k = hips.length() / Math.max(1e-6, ual.length());
+      libHips = ual.length();
       return [...anim.animations, ...side.animations, ...stand.animations, ...sit.animations, ...work.animations].map(closed).map(c => new THREE.AnimationClip(c.name, c.duration, c.tracks
         .filter(t => !t.name.endsWith('.scale') && (!t.name.endsWith('.position') || t.name.startsWith('pelvis.')))
         .map(t => {
@@ -886,5 +889,10 @@ export async function buildPerson(contentBase, look, { share = true } = {}) {
     o.boundingSphere = new THREE.Sphere(c, FIGURE_ROUND / o.matrixWorld.getMaxScaleOnAxis());
     o.frustumCulled = true;
   });
-  return { scene: outer, animations: await clips(contentBase, hips) };
+  const animations = await clips(contentBase, hips);
+  // Seated, the hips come down as far as this body's legs are long: one with shorter legs than the library's (a woman,
+  // a child) would sink into the seat, one with longer ones hover over it. A seat is SEAT_H high for everyone:
+  // figure.js lifts the seated figure by this much (the clips' seat is that high for the library's body).
+  outer.userData.seatUp = libHips ? SEAT_H * (1 - outer.scale.y * hips.length() / libHips) : 0;
+  return { scene: outer, animations };
 }

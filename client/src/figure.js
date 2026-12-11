@@ -401,6 +401,11 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
       // a seat higher or lower than the clip's: standing it is on the ground, seated on the seat, between as the hips go
       if (state.lift && shot && (shot.name === 'sit_down' || shot.name === 'stand_up') && (act === 2 || act === 10))
         obj.position.y = pos.y - state.lift * (1 - (cur === shot.name ? seated(shot.name) : shot.name === 'sit_down' ? 1 : 0));
+      // a body with shorter or longer legs than the clips' sits on the seat all the same (kit.js: seatUp), not in it
+      if (body.userData.seatUp && (act === 2 || act === 10)) {
+        const moving = shot && (shot.name === 'sit_down' || shot.name === 'stand_up');
+        obj.position.y += body.userData.seatUp * (!moving ? (act === 2 ? 1 : 0) : cur === shot.name ? seated(shot.name) : shot.name === 'sit_down' ? 1 : 0);
+      }
       obj.updateMatrixWorld(true);
       // set down this moment: it stays where the hands had it (the logs fall the last of the way)
       if (!housed && act === 14 && had && !inHand && had === carried) {
