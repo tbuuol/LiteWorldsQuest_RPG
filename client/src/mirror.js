@@ -19,17 +19,28 @@ export function createMirror(renderer, scene, camera, ground) {
   const plane = new THREE.Plane(), clip = new THREE.Vector4(), q = new THREE.Vector4(), p = new THREE.Vector3();
   const vp = new THREE.Matrix4(), hidden = [];
 
-  // is there water in the picture? Points of the sea's level all around, near to far: one that lies in the view and
-  // over water says yes (hills in between are not asked: then the mirror is drawn once too often, never too seldom)
+  // does the land hide that point of the water from the eye? The ground along the line of sight, sixteen places on
+  // it: where one of them is higher than the line, yes. (A ridge between two of them is missed, trees and houses are
+  // not asked: then the mirror is drawn once too often, never too seldom.)
+  function hiddenByLand(cx, cy, cz, x, z) {
+    for (let i = 1; i < 16; i++) {
+      const t = i / 16;
+      if (ground.height(cx + (x - cx) * t, cz + (z - cz) * t) > cy + (level - cy) * t + 0.3) return true;
+    }
+    return false;
+  }
+
+  // is there water in the picture? Points of the sea's level all around, near to far: one that lies in the view,
+  // over water, and is not behind the land says yes. (Near water is not asked for the land: a bank hides little.)
   function waterInView() {
     vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    const cx = camera.position.x, cz = camera.position.z;
+    const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
     for (let d = 5; d < 3200; d *= 1.5) {
       for (let a = 0; a < 40; a++) {
         const an = a / 40 * Math.PI * 2 + d, x = cx + Math.cos(an) * d, z = cz + Math.sin(an) * d;
         p.set(x, level, z).applyMatrix4(vp);
         if (p.z < -1 || p.z > 1 || Math.abs(p.x) > 1 || Math.abs(p.y) > 1) continue;
-        if (x < x0 || z < z0 || x > x1 || z > z1 || ground.height(x, z) < level) return true;
+        if ((x < x0 || z < z0 || x > x1 || z > z1 || ground.height(x, z) < level) && (d < 40 || !hiddenByLand(cx, cy, cz, x, z))) return true;
       }
     }
     return false;

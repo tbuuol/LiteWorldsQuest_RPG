@@ -203,7 +203,7 @@ function post(k, M, hgt) {   // from the floor up to the tie beam (its own frame
 }
 function rack(k, M) {   // weapons on a rack, against the wall (back at -z)
   for (const a of [-1, 1]) k.box(0.08, 1.5, 0.08, M.timber, a * 0.55, 0.75, -0.05);
-  for (const y of [0.35, 1.3]) k.box(1.2, 0.06, 0.08, M.timber, 0, y, -0.05);
+  for (const y of [0.35, 1.3]) k.box(1.2, 0.06, 0.06, M.timber, 0, y, -0.05);   // (the rails thinner than the posts they cross: not flush with them)
   for (let i = 0; i < 3; i++) { const x = -0.35 + i * 0.35; k.log(0.022, M.timber, x, 0.05, 0.05, x, 1.75, 0.0, 5); k.put(new THREE.ConeGeometry(0.04, 0.2, 4), M.iron, x, 1.85, 0.0); }
   k.box(0.06, 0.95, 0.015, M.iron, -0.17, 0.85, 0.08); k.box(0.2, 0.04, 0.04, M.iron, -0.17, 0.36, 0.08);
   k.box(0.04, 0.9, 0.04, M.timber, 0.18, 0.75, 0.08); k.box(0.2, 0.18, 0.02, M.iron, 0.25, 1.18, 0.08);
@@ -387,7 +387,7 @@ export function house(h, M, lights, seed) {
 
   // ---- the door: frame and lintel in the wall, one leaf or two on hinges (they open inwards)
   for (const a of [-1, 1]) k.box(0.16, DH + 0.1, 0.36, M.timber, a * (dw / 2 + 0.06), FLOOR + DH / 2, -hd + 0.17);
-  k.box(dw + 0.55, 0.22, 0.38, M.timber, 0, FLOOR + DH + 0.11, -hd + 0.17);
+  k.box(dw + 0.55, 0.232, 0.38, M.timber, 0, FLOOR + DH + 0.104, -hd + 0.17);   // (a finger below the opening's top: the wall's boards end there, their cut ends are not the lintel's underside)
   k.box(dw + 0.5, 0.12, 0.6, M.stone, 0, 0.06, -hd - 0.15);
   const door = { id: h.door && h.door.id, label: (h.door && h.door.label) || 'Door', leaves: [], open: false, t: 0, w: dw, mid: FLOOR + DH / 2, half: DH / 2 };
   const nLeaf = dw > 1.6 ? 2 : 1, LW = dw / nLeaf - (nLeaf > 1 ? 0.004 : 0.02);
