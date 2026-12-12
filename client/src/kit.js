@@ -351,11 +351,13 @@ let libHips = 0;   // how high the library's hips rest (known once its clips are
 function clips(base, hips) {
   const key = hips.toArray().map(x => x.toFixed(3)).join(',');
   if (!clipsFor.has(key)) {
-    clipsFor.set(key, Promise.all([gltf(`${K(base)}/anim.glb`), gltf(`${K(base)}/strafe.glb`), gltf(`${K(base)}/stand.glb`), gltf(`${K(base)}/sit.glb`), gltf(`${K(base)}/work.glb`)]).then(([anim, side, stand, sit, work]) => {
+    clipsFor.set(key, Promise.all([gltf(`${K(base)}/anim.glb`), gltf(`${K(base)}/strafe.glb`), gltf(`${K(base)}/stand.glb`), gltf(`${K(base)}/sit.glb`), gltf(`${K(base)}/work.glb`),
+      // blows, a flinch, a fall (tools/bake: fight.glb; fight.json: each clip's length and the moment of its impact): a kit without them shows none
+      gltf(`${K(base)}/fight.glb`).catch(() => null), json(`${K(base)}/fight.json`).catch(() => null)]).then(([anim, side, stand, sit, work, fight, fightMeta]) => {
       const ual = anim.scene.getObjectByName('pelvis')?.position || hips;
       const k = hips.length() / Math.max(1e-6, ual.length());
       libHips = ual.length();
-      return [...anim.animations, ...side.animations, ...stand.animations, ...sit.animations, ...work.animations].map(closed).map(c => new THREE.AnimationClip(c.name, c.duration, c.tracks
+      const all = [...[...anim.animations, ...side.animations, ...stand.animations, ...sit.animations, ...work.animations].map(closed), ...(fight ? fight.animations : [])].map(c => new THREE.AnimationClip(c.name, c.duration, c.tracks
         .filter(t => !t.name.endsWith('.scale') && (!t.name.endsWith('.position') || t.name.startsWith('pelvis.')))
         .map(t => {
           if (!t.name.endsWith('.position')) return t;
@@ -367,6 +369,8 @@ function clips(base, hips) {
           }
           return t2;
         })));
+      all.fight = (fightMeta && typeof fightMeta === 'object' && fightMeta) || {};
+      return all;
     }));
   }
   return clipsFor.get(key);

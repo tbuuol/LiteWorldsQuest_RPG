@@ -153,6 +153,8 @@ PROP = {'barrel': ((0, 0), 0.36, 0.36), 'crate': ((0, 0), 0.4, 0.4), 'bench': ((
         'haystack': ((0, 0), 1.15, 1.15), 'logpile': ((0, 0), 1.45, 0.9), 'lamppost': ((0.2, 0), 0.35, 0.12),
         'cart': ((0.95, 0), 2.1, 0.9)}
 
+DUMMY_R, DUMMY_ROOM, DUMMY_H = 0.35, 1.2, 1.7   # a practice dummy: its body's radius, the room round it, its height (m)
+
 def check_outside(p):
     """nothing outside stands in anything else, in a house (or its porch, its roof's eaves) or in the palisade"""
     things = []
@@ -171,6 +173,10 @@ def check_outside(p):
         if pr['kind'] not in PROP: continue
         (cx, cz), hx, hz = PROP[pr['kind']]; x, z = pr['pos']; r = pr.get('rot', 0); dx, dz = rot(cx, cz, r)
         things.append((f"{pr['kind']} {i} at ({x}, {z})", corners(x + dx, z + dz, hx, hz, r)))
+    # a practice dummy (a post with a straw body, DUMMY_R round): room to swing at it all round, so nothing stands
+    # within DUMMY_ROOM of it (a house's eaves are already 0.6 m wide here)
+    for dm in p.get('dummies', []):
+        x, z = dm['at']; things.append((f"dummy {dm['id']} at ({x}, {z})", corners(x, z, DUMMY_R + DUMMY_ROOM, DUMMY_R + DUMMY_ROOM, 0)))
     bad = []
     for i, (a, A) in enumerate(things):
         for b, B in things[i + 1:]:
@@ -181,6 +187,115 @@ def check_outside(p):
         x0, z0, x1, z1 = f['rect']
         for a, A in things:
             if any(cx < x0 + 0.5 or cx > x1 - 0.5 or cz < z0 + 0.5 or cz > z1 - 0.5 for cx, cz in A): bad.append(f'{a} in the palisade')
+    return bad
+
+RAID_FAR = (40.0, 55.0)        # the raiders come from this far outside the main gate's middle (m)
+RAID_FRONT = 4.0               # where they make for: this far outside the gate's middle
+RAID_BODY = 0.4                # a raider's room about its way
+RAID_TRUNK = 1.0               # no tree's middle nearer to the way than this (trunk, roots, the raider's own room)
+RAID_ROCK = {'boulder': 1.3, 'cliff': 2.0, 'log': 1.2, 'stone': 0.5}   # clutter the way keeps clear of, by size 1 (m, times its size)
+RAID_STEEP = 0.45              # the ground along the way rises or falls no more than this (m per m)
+
+_world = {}
+def world():
+    """the ground's heights and what grows and lies on it (content/core/world, flora): read once"""
+    if not _world:
+        from array import array
+        W, F = os.path.join(ROOT, 'content', 'core', 'world'), os.path.join(ROOT, 'content', 'core', 'flora')
+        g = json.load(open(os.path.join(W, 'ground.json')))
+        h = array('H'); h.fromfile(open(os.path.join(W, 'ground.bin'), 'rb'), g['nx'] * g['nz'])
+        fl = json.load(open(os.path.join(F, 'flora.json')))
+        import struct
+        t = open(os.path.join(F, fl['trees']['file']), 'rb').read()
+        trees = [(x / 10, z / 10) for x, z, _s, _k in struct.iter_unpack('<hhBB', t)]
+        c = open(os.path.join(F, fl['clutter']['file']), 'rb').read()
+        rocks = [(x / 10, z / 10, sz / 20 * RAID_ROCK[fl['clutter']['kinds'][k]]) for x, z, sz, k, _t in struct.iter_unpack('<hhBBB', c)
+                 if fl['clutter']['kinds'][k] in RAID_ROCK]
+        _world.update(g=g, h=h, trees=trees, rocks=rocks)
+    return _world
+
+def ground_at(x, z):
+    w = world(); g = w['g']; st = g['step']
+    fx, fz = (x - g['extent'][0]) / st, (z - g['extent'][1]) / st
+    ix, iz = min(max(int(fx), 0), g['nx'] - 2), min(max(int(fz), 0), g['nz'] - 2)
+    tx, tz = fx - ix, fz - iz
+    v = lambda i, j: g['base'] + w['h'][j * g['nx'] + i] / 100.0
+    return (v(ix, iz) * (1 - tx) + v(ix + 1, iz) * tx) * (1 - tz) + (v(ix, iz + 1) * (1 - tx) + v(ix + 1, iz + 1) * tx) * tz
+
+def gate_front(p):
+    """the point RAID_FRONT outside the middle of the place's main gate, and the gate's middle"""
+    x0, z0, x1, z1 = p['fence']['rect']
+    g = next(g for g in p['fence'].get('gates', []) if g.get('main'))
+    m = (g['at'][0] + g['at'][1]) / 2
+    mid, out = {'s': ((m, z1), (0, 1)), 'n': ((m, z0), (0, -1)), 'e': ((x1, m), (1, 0)), 'w': ((x0, m), (-1, 0))}[g['side']]
+    return [mid[0] + out[0] * RAID_FRONT, mid[1] + out[1] * RAID_FRONT], mid
+
+def way_blocked(a, b, solids):
+    """why nobody walks straight from a to b (place frame = the world's): a list of reasons, empty if the way is free"""
+    w = world(); sea = w['g']['sea']; why = []
+    (ax, az), (bx, bz) = a, b
+    L = math.hypot(bx - ax, bz - az); n = max(1, int(math.ceil(L / 0.5)))
+    last = None
+    for i in range(n + 1):
+        x, z = ax + (bx - ax) * i / n, az + (bz - az) * i / n
+        y = ground_at(x, z)
+        if y < sea + 0.3: why.append(f'water at ({x:.1f}, {z:.1f})'); break
+        if last is not None and abs(y - last) / (L / n) > RAID_STEEP: why.append(f'steep at ({x:.1f}, {z:.1f})'); break
+        last = y
+    def off(px, pz):   # how far a point is from the way
+        t = min(1, max(0, ((px - ax) * (bx - ax) + (pz - az) * (bz - az)) / (L * L)))
+        return math.hypot(px - ax - (bx - ax) * t, pz - az - (bz - az) * t)
+    lo_x, hi_x, lo_z, hi_z = min(ax, bx) - 3, max(ax, bx) + 3, min(az, bz) - 3, max(az, bz) + 3
+    for x, z in w['trees']:
+        if lo_x < x < hi_x and lo_z < z < hi_z and off(x, z) < RAID_TRUNK: why.append(f'a tree at ({x}, {z})'); break
+    for x, z, r in w['rocks']:
+        if lo_x < x < hi_x and lo_z < z < hi_z and off(x, z) < r + RAID_BODY: why.append(f'a rock at ({x}, {z})'); break
+    for cx, cz, hx, hz, deg, _h in solids:
+        if any(overlap(corners(cx, cz, hx + RAID_BODY, hz + RAID_BODY, deg),
+                       corners(ax + (bx - ax) * i / n, az + (bz - az) * i / n, 0.05, 0.05, 0)) for i in range(n + 1)):
+            why.append(f'a solid at ({cx}, {cz})'); break
+    return why
+
+ANVIL = (0.6, -0.9)           # the anvil's middle in the smithy's frame (client/src/places.js: forge)
+BENCH_REACH = 2.0             # one works at a bench from within this of its middle
+BODY = 0.32                   # the room a standing player takes about him
+
+
+def benches(p, solids):
+    """The work benches of the place (crafting, content/core/rules/recipes.json: stations): the smith's forge is his
+    anvil, which stands there already; nothing is built for it. A player must be able to stand at it: a free spot
+    within BENCH_REACH of its middle, clear of every solid by a body's room and not where the smith himself stands."""
+    out, bad = [], []
+    if p.get('forge'):
+        x, z = p['forge']['pos']; dx, dz = rot(*ANVIL, p['forge'].get('rot', 0))
+        ax, az = round(x + dx, 3), round(z + dz, 3)
+        smith = [s['at'] for n in p.get('npcs', []) for s in n.get('day', []) if s.get('do') == 'forge' and 'at' in s]
+
+        def free(px, pz):
+            for sx, sz, hx, hz, deg, _h in solids:
+                lx, lz = rot(px - sx, pz - sz, -deg)
+                if abs(lx) < hx + BODY and abs(lz) < hz + BODY: return False
+            return all(math.hypot(px - mx, pz - mz) >= 2 * BODY + 0.25 for mx, mz in smith)
+        spots = [(ax + d * math.sin(math.radians(a)), az + d * math.cos(math.radians(a))) for d in (1.0, 1.3, 1.6, 1.9) for a in range(0, 360, 15)]
+        ok = [q for q in spots if free(*q)]
+        if not ok: bad.append(f'bench forge1 at ({ax}, {az}): no free spot to stand within {BENCH_REACH} m of it')
+        else: print(f'bench forge1 at ({ax}, {az}): {len(ok)} of {len(spots)} spots to stand at are free, the nearest {min(math.hypot(qx - ax, qz - az) for qx, qz in ok):.1f} m off')
+        out.append({'id': 'forge1', 'kind': 'forge', 'at': [ax, az]})
+    return out, bad
+
+
+def check_raid(p, solids):
+    """the raid's points ("raid": {from: [[x, z]], front: [x, z]}): front lies RAID_FRONT outside the main gate, every
+    from point RAID_FAR outside on land, and the straight way from each to front is free"""
+    r = p.get('raid')
+    if not r: return []
+    bad = []
+    front, mid = gate_front(p)
+    if math.hypot(r['front'][0] - front[0], r['front'][1] - front[1]) > 0.01: bad.append(f"raid front {r['front']} is not {front}")
+    for a in r['from']:
+        d = math.hypot(a[0] - mid[0], a[1] - mid[1])
+        if not RAID_FAR[0] <= d <= RAID_FAR[1]: bad.append(f'raid from {a}: {d:.1f} m from the gate')
+        bad += [f'raid from {a}: {w}' for w in way_blocked(a, r['front'], solids)]
     return bad
 
 def bake():
@@ -260,7 +375,15 @@ def bake():
                 x, z = pr['pos']; S += round_solid(x, z, 0.3, 0.58)      # its trunk (the roots' flare at the ground is wider)
         if p.get('fire'):
             x, z = p['fire']['pos']; S += round_solid(x, z, 0.9, 0.3)    # the ring of stones (client/src/places.js: campfire())
+        for dm in p.get('dummies', []):                                  # a practice dummy: one walks round it, not through
+            S += round_solid(dm['at'][0], dm['at'][1], DUMMY_R, DUMMY_H)
         p['solids'] = S
+        bad = check_raid(p, S)
+        if bad:
+            print('\n'.join(bad)); raise SystemExit('the raiders have no free way: nothing baked')
+        p['benches'], bad = benches(p, S)
+        if bad:
+            print('\n'.join(bad)); raise SystemExit('a bench cannot be reached: nothing baked')
         p['doors'] = doors
         p['switches'] = switches
         json.dump(p, open(path, 'w'), indent=1)

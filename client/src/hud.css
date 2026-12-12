@@ -39,17 +39,20 @@ body { position: fixed; inset: 0; width: 100%; }
 #stick .knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%;
   background: rgba(240,198,106,.55); border: 2px solid rgba(255,255,255,.6); }
 #pad { position: absolute; right: max(18px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom));
-  display: grid; grid-template-columns: repeat(3, 64px); grid-template-rows: 48px 48px 84px; gap: 10px; pointer-events: none; }
+  display: grid; grid-template-columns: repeat(3, 64px); grid-template-rows: 48px 48px 48px 84px; gap: 10px; pointer-events: none; }
 #pad button { pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
   border-radius: 12px; border: 1px solid rgba(255,255,255,.35); background: rgba(10,12,16,.45); color: #f2ead8;
   font: 600 14px system-ui, sans-serif; text-shadow: 0 1px 2px #000; }
 #pad button:active, #pad button.on { background: rgba(201,163,90,.55); border-color: #f0c66a; }
-#pad .look { grid-column: 1; grid-row: 1; }
-#pad .chat { grid-column: 2 / 4; grid-row: 1; }
-#pad .talk { grid-column: 1 / 3; grid-row: 2; }
-#pad .talk.ready { border-color: #f0c66a; color: #ffe2a0; box-shadow: 0 0 12px rgba(240,198,106,.6); }
-#pad .run { grid-column: 3; grid-row: 2; }
-#pad .jump { grid-column: 1 / 4; grid-row: 3; border-radius: 42px; font-size: 17px; }
+#pad .look { grid-column: 1; grid-row: 2; }
+#pad .chat { grid-column: 2 / 4; grid-row: 2; }
+#pad .talk { grid-column: 1 / 3; grid-row: 3; }
+#pad .left { grid-column: 1; grid-row: 1; }
+#pad .draw { grid-column: 2; grid-row: 1; font-size: 12px; }
+#pad .right { grid-column: 3; grid-row: 1; }
+#pad .talk.ready, #pad .left.ready, #pad .right.ready { border-color: #f0c66a; color: #ffe2a0; box-shadow: 0 0 12px rgba(240,198,106,.6); }
+#pad .run { grid-column: 3; grid-row: 3; }
+#pad .jump { grid-column: 1 / 4; grid-row: 4; border-radius: 42px; font-size: 17px; }
 body.touch #chat { bottom: auto; top: 44px; }
 body.touch #chatlog { bottom: auto; top: 76px; max-height: 26vh; justify-content: flex-start; }
 /* desktop view on a tablet: the page is shown zoomed out, the interface is zoomed back in (touch.js sets --ui) */
@@ -119,3 +122,133 @@ body.touch #book .shut { padding: 10px 22px; }
 #book .skill .bar { grid-column: 1 / 3; height: 3px; border-radius: 2px; background: linear-gradient(90deg, #c9a35a calc(var(--k, 0) * 100%), rgba(255,255,255,.12) 0); }
 #book .shut { align-self: flex-start; margin-top: 12px; padding: 6px 14px; border-radius: 6px; border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.06);
   color: inherit; font: inherit; cursor: pointer; }
+/* a fight (fight.js, main.js): the numbers over what was struck, the own health */
+.floater { position: absolute; transform: translate(-50%, -100%); font: 700 18px system-ui, sans-serif; color: #ffe2a0; pointer-events: none;
+  text-shadow: 0 1px 2px #000, 0 0 5px #000; white-space: nowrap; }
+.floater.miss { color: #d8d8d8; font-size: 15px; font-weight: 600; }
+.floater.hurt { color: #ff8a70; }
+#hp { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); width: 220px; height: 16px; border-radius: 8px; display: none; overflow: hidden;
+  border: 1px solid rgba(255,255,255,.45); background: rgba(10,12,16,.55); pointer-events: none; }
+#hp i { position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--k, 1) * 100%); background: linear-gradient(#c8463a, #8e2a22); transition: width .25s; }
+#hp span { position: absolute; inset: 0; text-align: center; font: 600 11px/16px system-ui, sans-serif; color: #fff; text-shadow: 0 1px 2px #000; }
+/* phones and tablets: at the top, clear of the pad and of the thumb that walks */
+body.touch #hp { zoom: var(--ui, 1); bottom: auto; top: 12px; width: 180px; }
+#pad .strike { grid-column: 1 / 4; grid-row: 1; }
+#pad .strike.ready { border-color: #f0c66a; color: #ffe2a0; box-shadow: 0 0 12px rgba(240,198,106,.6); }
+/* a being's life under its name (remotes.js): a foe's always, anyone else's only while it is hurt */
+.nametag.foe { color: #ffb9a6; }
+.nametag .hpbar { display: none; width: 56px; height: 5px; margin: 2px auto 0; border-radius: 3px; overflow: hidden; background: rgba(0,0,0,.6); box-shadow: 0 0 0 1px rgba(0,0,0,.5); }
+.nametag .hpbar.on { display: block; }
+.nametag .hpbar b { display: block; height: 100%; width: calc(var(--k, 1) * 100%); background: linear-gradient(#d8503f, #9a2e24); transition: width .2s; }
+.floater.heal { color: #9fe08a; }
+/* the codex's choice (book.js): a rank reached, taken as points of one skill */
+#book .pick { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin: 4px 0 6px; }
+#book .pick span { flex-basis: 100%; color: #9fd08a; font-size: 12px; }
+#book .pick button { padding: 4px 9px; border-radius: 5px; border: 1px solid rgba(159,208,138,.5); background: rgba(159,208,138,.1); color: inherit; font: inherit; cursor: pointer; }
+#book .pick button:hover { border-color: #9fd08a; }
+body.touch #book .pick button { padding: 10px 12px; }
+/* the own work in progress (gathering): a thin bar over the hint */
+#work { position: absolute; left: 50%; top: calc(58% - 14px); transform: translateX(-50%); width: 160px; height: 5px; border-radius: 3px; display: none; overflow: hidden;
+  background: rgba(0,0,0,.5); border: 1px solid rgba(255,255,255,.35); pointer-events: none; }
+#work i { position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--k, 0) * 100%); background: #f0c66a; }
+body.touch #work { zoom: var(--ui, 1); }
+/* the craft panel (craft.js): what a bench makes, what can be taken apart */
+#craft { position: absolute; inset: 0; z-index: 45; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.35); }
+#craft.on { display: flex; }
+#craft .box { width: min(560px, 94vw); max-height: 92vh; display: flex; flex-direction: column; padding: 16px 18px; border-radius: 8px;
+  border: 1px solid rgba(201,163,90,.55); background: rgba(14,17,20,.92); color: #f2ead8; font: 13px/1.35 system-ui, sans-serif; }
+body.touch #craft .box { zoom: var(--ui, 1); width: min(560px, calc(96vw / var(--ui, 1))); max-height: calc(92vh / var(--ui, 1)); padding: 12px 12px; font-size: 15px; }
+#craft .head { font: 600 18px Georgia, 'Times New Roman', serif; letter-spacing: .06em; color: #f0c66a; }
+#craft .note { min-height: 18px; color: #e8a08a; }
+#craft .tabs { display: flex; gap: 6px; margin: 2px 0 8px; }
+#craft .tab, #craft .do, #craft .chip, #craft .shut { border-radius: 6px; border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.06); color: inherit; font: inherit; cursor: pointer; }
+#craft .tab { padding: 5px 14px; }
+#craft .tab.on { border-color: #f0c66a; background: rgba(201,163,90,.22); }
+#craft .bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.12); overflow: hidden; visibility: hidden; margin-bottom: 6px; }
+#craft .bar.on { visibility: visible; }
+#craft .bar i { display: block; height: 100%; width: 0; background: #f0c66a; }
+/* (the page itself takes no touch gestures: the list scrolls under a finger) */
+#craft .list { overflow-y: auto; min-height: 0; touch-action: pan-y; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+#craft .title { margin: 10px 0 4px; font: 600 13px Georgia, 'Times New Roman', serif; letter-spacing: .08em; text-transform: uppercase; color: #c9a35a; }
+#craft .list > .title:first-child { margin-top: 0; }
+#craft .recipe { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; align-items: center; margin-top: 4px; padding: 6px 8px; border-radius: 5px;
+  border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.04); }
+#craft .recipe b { grid-column: 1; }
+#craft .recipe .needs, #craft .recipe .prints { grid-column: 1; display: flex; flex-wrap: wrap; gap: 3px 10px; align-items: center; font-size: 12px; opacity: .9; }
+#craft .recipe .do, #craft .recipe .two { grid-column: 2; grid-row: 1 / span 3; align-self: center; }
+#craft .recipe .two { display: flex; gap: 6px; }
+#craft .short { color: #e8806a; }
+#craft .lvl { opacity: .7; }
+#craft .do { padding: 6px 14px; border-color: rgba(159,208,138,.6); background: rgba(159,208,138,.12); }
+#craft .do.plain { border-color: rgba(255,255,255,.3); background: rgba(255,255,255,.06); }
+#craft .do:disabled { opacity: .35; cursor: default; }
+#craft .chip { padding: 2px 8px; }
+#craft .chip.on { border-color: #f0c66a; background: rgba(201,163,90,.22); }
+#craft .stat { margin-top: 3px; opacity: .85; }
+#craft .log { margin-top: 8px; min-height: 18px; color: #9fd08a; }
+#craft .log .bad { color: #e8a08a; }
+#craft .log .find { color: #f0c66a; }
+#craft .shut { align-self: flex-start; margin-top: 10px; padding: 6px 14px; }
+body.touch #craft .tab { padding: 10px 18px; }
+body.touch #craft .recipe { padding: 10px 10px; margin-top: 6px; }
+body.touch #craft .recipe .needs, body.touch #craft .recipe .prints { font-size: 13px; }
+body.touch #craft .do { padding: 12px 16px; }
+body.touch #craft .chip { padding: 8px 12px; }
+body.touch #craft .shut { padding: 10px 22px; }
+#book .thing.print { cursor: default; }
+#book .thing.print:hover { border-color: rgba(255,255,255,.16); }
+/* a conversation with a villager (talk.js): at the bottom of the view, the middle stays free */
+#talk { position: absolute; left: 50%; bottom: 52px; transform: translateX(-50%); z-index: 44; display: none; width: min(560px, 92vw); max-height: 46vh; overflow-y: auto;
+  padding: 12px 16px; border-radius: 8px; border: 1px solid rgba(201,163,90,.55); background: rgba(14,17,20,.92); color: #f2ead8; font: 14px/1.4 system-ui, sans-serif;
+  touch-action: pan-y; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; box-sizing: border-box; }
+#talk.on { display: block; }
+#talk .head { font: 600 16px Georgia, 'Times New Roman', serif; letter-spacing: .06em; color: #f0c66a; }
+#talk .text { margin: 4px 0 10px; white-space: pre-wrap; }
+#talk .opts { display: flex; flex-direction: column; gap: 5px; }
+#talk .opt, #talk .leave { border-radius: 6px; border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.06); color: inherit; font: inherit; cursor: pointer; }
+#talk .opt { display: flex; gap: 8px; align-items: baseline; width: 100%; padding: 6px 10px; text-align: left; }
+#talk .opt:hover { border-color: rgba(255,255,255,.6); }
+#talk .opt i { flex: none; min-width: 16px; padding: 0 4px; border: 1px solid rgba(255,255,255,.4); border-radius: 3px; font-style: normal; font-size: 11px; text-align: center; opacity: .8; }
+#talk .leave { margin-top: 10px; padding: 5px 14px; opacity: .8; }
+body.touch #talk { zoom: var(--ui, 1); bottom: 10px; width: min(560px, calc(94vw / var(--ui, 1))); max-height: calc(60vh / var(--ui, 1)); font-size: 15px; }
+body.touch #talk .opt { padding: 12px 12px; }
+body.touch #talk .leave { padding: 10px 22px; }
+/* a villager with something to give (!) or to take (?): before its name */
+.nametag .mark { margin-right: 4px; font-style: normal; font-weight: 800; font-size: 15px; color: #f0c66a; text-shadow: 0 1px 2px #000; }
+.nametag .mark:empty { display: none; }
+/* the quests in the book */
+#book .quest { margin-top: 5px; padding: 5px 8px; border-radius: 5px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.04); }
+#book .quest span { display: block; opacity: .7; font-size: 12px; }
+#book .quest .goal { display: block; margin-top: 2px; }
+#book .quest .goal.met { color: #9fd08a; }
+body.touch #book .quest span { font-size: 13px; }
+/* the ability bar (bar.js): six runes; between the hint and the own health bar; on touch at the top under the health bar */
+#bar { position: absolute; left: 50%; bottom: 46px; transform: translateX(-50%); z-index: 30; display: none; flex-direction: column; align-items: center; gap: 3px; pointer-events: none; }
+#bar.has { display: flex; }
+#bar.off { display: none; }
+#bar .row { display: flex; gap: 5px; }
+#bar .place { position: relative; width: 40px; height: 40px; padding: 0; border-radius: 6px; border: 1px solid rgba(201,163,90,.7); background: rgba(14,17,20,.72); color: #f2ead8;
+  overflow: hidden; cursor: pointer; pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+#bar .place.empty { opacity: .3; border-color: rgba(255,255,255,.35); cursor: default; }
+#bar .place b { position: absolute; inset: 0; font: 400 22px/40px system-ui, 'Segoe UI Symbol', sans-serif; text-align: center; }
+#bar .place .rank { position: absolute; right: 3px; bottom: 1px; font: 600 10px system-ui, sans-serif; font-style: normal; color: #f0c66a; text-shadow: 0 1px 2px #000; }
+#bar .place .key { position: absolute; left: 3px; top: 1px; font: 600 10px system-ui, sans-serif; font-style: normal; opacity: .7; }
+#bar .place .shade { position: absolute; left: 0; right: 0; top: 0; height: 0; background: rgba(0,0,0,.72); }
+#bar .place.cool .shade { height: calc(var(--k, 0) * 100%); }
+#bar .place .left { position: absolute; inset: 0; font: 700 15px/40px system-ui, sans-serif; text-align: center; color: #fff; text-shadow: 0 1px 3px #000; }
+#bar .note { min-height: 16px; max-width: 80vw; padding: 0 8px; font: 600 12px system-ui, sans-serif; color: #ffd0c0; text-shadow: 0 1px 3px #000; text-align: center; }
+#bar .buff { order: 3; font: 600 12px system-ui, sans-serif; color: #f0c66a; text-shadow: 0 1px 3px #000; }
+#bar .buff:empty, #bar .note:empty { min-height: 0; }
+body.touch #bar { zoom: var(--ui, 1); bottom: auto; top: 34px; }
+body.touch #bar .note { order: 2; }
+body.touch #bar .place { width: 46px; height: 46px; }
+body.touch #bar .place b { line-height: 46px; } body.touch #bar .place .left { line-height: 46px; }
+/* a being that cannot act for a moment (the house: state.stun) */
+.nametag .stun { display: block; font: 600 10px system-ui, sans-serif; font-style: normal; color: #b8bcc2; }
+.nametag .stun:empty { display: none; }
+/* a rune in the character menu: its text, how far it is to the next rank, the six places of the bar */
+#book .thing.rune { cursor: default; }
+#book .thing.rune .slots { grid-column: 2 / 4; display: flex; gap: 4px; margin-top: 3px; }
+#book .thing.rune .slots button { min-width: 24px; padding: 2px 0; border-radius: 4px; border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.06); color: inherit; font: inherit; cursor: pointer; }
+#book .thing.rune .slots button.on { border-color: #f0c66a; background: rgba(201,163,90,.35); }
+body.touch #book .thing.rune .slots button { min-width: 38px; padding: 8px 0; }

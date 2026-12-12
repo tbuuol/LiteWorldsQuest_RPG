@@ -1,8 +1,16 @@
 //! The simulation: one task owns the world and steps it at a fixed tick. Connections only hand it events; it is
 //! the single place where anything about the game changes, so there are no locks around the game state.
 
+mod errand;
+mod gate;
+mod harvest;
+mod spells;
+mod workshop;
+mod wild;
+
 use crate::ground::Ground;
 use crate::book::{Book, Rules};
+use crate::fight::{self, Dice};
 use crate::look::Looks;
 use crate::pace::Heights;
 use crate::places::{self, Places};
@@ -24,6 +32,8 @@ const CELL: f32 = 32.0;
 const WALK: f32 = 4.6;
 const RUN: f32 = 7.8;
 const SLACK: f32 = 1.3;
+/// the land's solids count this much thinner for a player's step than the client has them (metres)
+const LAND_SLACK: f32 = 0.15;
 /// how high above the ground a player may be (a jump, a ledge)
 const AIR: f32 = 3.2;
 /// at most this many messages a second from one connection
@@ -92,6 +102,94 @@ struct Player {
     seat: Option<Sit>,
     /// it is getting up from its seat until this tick (0: it is not)
     rise: u32,
+    /// hit points now (they come back out of the fight) and the most the book gives
+    hp: f32,
+    max: i64,
+    /// what the player was last told of them
+    hp_told: (i64, i64),
+    hp_told_at: u32,
+    /// the tick from which the next blow may fall (the right hand's, `main`), and the tick something last hurt
+    blow_at: u32,
+    hurt_at: u32,
+    /// the tick from which the left hand's (`off`) next blow may fall: each hand has its own swing
+    blow_off: u32,
+    /// the weapons are drawn (else they are put away: the first blow or rune only draws them); not kept
+    drawn: bool,
+    /// the shield is held up: a blow from the front does half, and the right hand's blow is the shield's
+    blocking: bool,
+    /// struck down: it lies until this tick, then stands in the hall again (0: it is up)
+    down_until: u32,
+    /// the book changed by learning and the owner was not told yet; when it was last told
+    learnt: bool,
+    rec_at: u32,
+    /// what it is gathering from (world/harvest.rs)
+    work: Option<harvest::Work>,
+    /// what it is making at a bench (world/workshop.rs)
+    crafting: Option<workshop::Crafting>,
+    /// the villager it speaks with about a quest (world/errand.rs), and the marks it was last told
+    talking: Option<u32>,
+    marks_told: Option<String>,
+    /// a battle cry runs: every blow times this, until this tick (world/spells.rs)
+    boost: (f32, u32),
+    /// the runes' cooldowns: a rune's key -> the tick from which it can be used again (not kept)
+    cds: HashMap<String, u32>,
+}
+
+/// The blow a hit is: which hand's numbers count (`main`, `off`, or `fist`: a shield's blow), which hand is seen
+/// swinging, and whether it is the shield's.
+#[derive(Clone, Copy)]
+struct Arm {
+    stat: &'static str,
+    wire: &'static str,
+    bash: bool,
+}
+
+impl Arm {
+    /// the blow's kind as it is told: the weapon's, a shield's blow 'bash'
+    fn skill<'a>(&self, of: &'a str) -> &'a str {
+        if self.bash {
+            "bash"
+        } else {
+            of
+        }
+    }
+}
+
+impl Player {
+    /// The blow a hit with this hand ('off': the left; anything else: the right) would be, if one can fall now: the
+    /// player up and not seated, that hand's swing over. A shield does not strike by a plain hit; while it is held
+    /// up the right hand's hit is the shield's blow instead (a fist's, on the left hand's time).
+    fn arm(&self, rules: &Rules, hand: &str, tick: u32) -> Option<Arm> {
+        if self.down_until != 0 || self.seat.is_some() {
+            return None;
+        }
+        let arm = match hand {
+            "off" if rules.shield(&self.book) => return None,
+            "off" => Arm { stat: "off", wire: "off", bash: false },
+            _ if self.blocking => Arm { stat: "fist", wire: "off", bash: true },
+            _ => Arm { stat: "main", wire: "main", bash: false },
+        };
+        (tick >= if arm.wire == "off" { self.blow_off } else { self.blow_at }).then_some(arm)
+    }
+
+    /// that hand swung: its next blow after the swing
+    fn swung(&mut self, arm: Arm, tick: u32) {
+        let next = tick + (fight::SWING * HZ as f32).ceil() as u32;
+        if arm.wire == "off" {
+            self.blow_off = next;
+        } else {
+            self.blow_at = next;
+        }
+    }
+
+    /// A blow of `dmg` (after the armour) that landed, from `from`: with the shield up and the striker in the half
+    /// before the player it is blocked: half of it, at least 1. How it is told, and what it takes.
+    fn blocked(&self, from: Option<[f32; 3]>, dmg: i64) -> (&'static str, i64) {
+        match from {
+            Some(f) if self.blocking && fight::before(self.pos, self.yaw, f[0], f[2], std::f32::consts::FRAC_PI_2) => ("block", (dmg / 2).max(1)),
+            _ => ("hit", dmg),
+        }
+    }
 }
 
 struct Sit {
@@ -132,6 +230,23 @@ pub struct World {
     clock_shift: f64,
     /// the hour of the last tick (what grows and burns at an hour happens when the clock passes it)
     last_hour: f32,
+    /// the dice every blow is rolled with
+    dice: Box<dyn Dice + Send>,
+    /// the fight at the gate (world/gate.rs); none: no raids
+    gate: Option<gate::Gate>,
+    /// the creatures of the land (world/wild.rs); none: there are none
+    wild: Option<wild::Wild>,
+    /// what grows and lies on the land (land.rs); none: the land is bare
+    land: Option<crate::land::Land>,
+    /// gathering (world/harvest.rs); none: nothing is gathered
+    harvest: Option<harvest::Harvest>,
+    /// crafting (world/workshop.rs); none: nothing is crafted
+    craft: Option<crate::craft::Craft>,
+    /// the quests (world/errand.rs); none: villagers only say their lines
+    quests: Option<crate::quests::Quests>,
+    /// the runes' rules (content/core/rules/runes.json; none: no abilities), and the poisons that run
+    runes: Option<crate::runes::Runes>,
+    dots: Vec<spells::Dot>,
 }
 
 fn cell_of(x: f32, z: f32) -> (i32, i32) {
@@ -159,9 +274,30 @@ impl World {
             npc_changed: HashSet::new(),
             clock_shift: 0.0,
             last_hour: 0.0,
+            dice: Box::new(fight::Rolls::new()),
+            gate: None,
+            wild: None,
+            land: None,
+            harvest: None,
+            craft: None,
+            quests: None,
+            runes: None,
+            dots: Vec::new(),
         };
         w.replay_things();
         w
+    }
+
+    /// The land's trees, rocks and flowers (land.rs), or none. What lies in something solid of a place (in a house's
+    /// wall, a well) is not there: the client does not draw it either.
+    pub fn set_land(&mut self, land: Option<crate::land::Land>) {
+        self.land = land;
+        if let Some(l) = self.land.as_mut() {
+            let n = l.mask(|x, z| self.places.is_inside(x, z));
+            if n > 0 {
+                eprintln!("land: {n} things lie in something of a place and are left out");
+            }
+        }
     }
 
     /// What lies about is what the day so far left there (the house starts; (dev) the clock was set). What to tell
@@ -238,6 +374,11 @@ impl World {
                     }
                     return;
                 }
+                if self.dev && v["t"] == "raid" {
+                    // (dev) a wave of raiders now
+                    self.raid_now();
+                    return;
+                }
                 if self.dev && v["t"] == "hour" {
                     // (dev) make it this hour of the day now
                     let want = v["h"].as_f64().unwrap_or(12.0);
@@ -257,6 +398,57 @@ impl World {
                 }
                 if v["t"] == "look" {
                     self.set_look(conn, &v["look"]);
+                    return;
+                }
+                if v["t"] == "hit" {
+                    self.hit(conn, &v["on"], if v["hand"] == "off" { "off" } else { "main" });
+                    return;
+                }
+                if v["t"] == "draw" {
+                    self.draw(conn, v["on"] != false);
+                    return;
+                }
+                if v["t"] == "block" {
+                    self.block(conn, v["on"] != false);
+                    return;
+                }
+                if v["t"] == "slot" {
+                    self.slot(conn, &v);
+                    return;
+                }
+                if v["t"] == "cast" {
+                    self.cast(conn, &v);
+                    return;
+                }
+                if v["t"] == "gather" {
+                    self.gather(conn, &v);
+                    return;
+                }
+                if v["t"] == "craft" {
+                    self.craft(conn, &v);
+                    return;
+                }
+                if v["t"] == "salvage" {
+                    self.salvage(conn, &v);
+                    return;
+                }
+                if self.dev && v["t"] == "give" {
+                    self.give(conn, &v);
+                    return;
+                }
+                if v["t"] == "codex" {
+                    self.codex(conn, v["kind"].as_str().unwrap_or(""), v["skill"].as_str().unwrap_or(""));
+                    return;
+                }
+                if self.dev && v["t"] == "beast" {
+                    // (dev) a creature of this kind before oneself
+                    self.beast_now(conn, v["kind"].as_str().unwrap_or(""), v["mat"].as_u64().map(|m| m as usize));
+                    return;
+                }
+                if self.dev && v["t"] == "hurt" {
+                    // (dev) take hit points from oneself: to see falling and coming back
+                    let n = v["n"].as_f64().unwrap_or(0.0).clamp(0.0, 10000.0) as f32;
+                    self.hurt(conn, n);
                     return;
                 }
                 if v["t"] == "wear" || v["t"] == "unwear" {
@@ -288,7 +480,18 @@ impl World {
                 }
                 if v["t"] == "talk" {
                     let id = v["id"].as_u64().unwrap_or(0) as u32;
-                    self.talk(conn, id);
+                    // a villager with a quest's matter for this player speaks of it (world/errand.rs); else its line
+                    if !self.converse(conn, id) {
+                        self.talk(conn, id);
+                    }
+                    return;
+                }
+                if v["t"] == "choose" {
+                    self.choose(conn, v["id"].as_u64().unwrap_or(0) as u32, v["k"].as_str().unwrap_or(""));
+                    return;
+                }
+                if self.dev && v["t"] == "quest" {
+                    self.quest_set(conn, v["id"].as_str().unwrap_or(""), v["set"].as_str().unwrap_or(""));
                     return;
                 }
                 if v["t"] == "say" {
@@ -338,6 +541,8 @@ impl World {
         // the book: a new one for a new player and for one from before there were books; the clothes of the look
         // become things once, and from then on the figure wears what the book says is worn
         let mut book = saved.as_ref().and_then(|s| s.book.clone()).unwrap_or_else(|| self.rules.fresh());
+        // (one from before the newest starter kit is given what it lacks of it, once: the tools)
+        self.rules.starter_kit(&mut book);
         if let Some(l) = look.as_mut() {
             self.rules.dress(&mut book, &l["wear"]);
             l["wear"] = Value::Object(self.rules.wear(&book));
@@ -353,6 +558,8 @@ impl World {
         let id = self.next_id;
         self.next_id += 1;
         let now = Instant::now();
+        // (hit points are not kept yet: one comes in whole)
+        let max = self.rules.max_hp(&book);
         let p = Player {
             id,
             conn,
@@ -375,11 +582,203 @@ impl World {
             pace,
             seat: None,
             rise: 0,
+            hp: max as f32,
+            max,
+            hp_told: (max, max),
+            hp_told_at: 0,
+            blow_at: 0,
+            hurt_at: 0,
+            blow_off: 0,
+            drawn: false,
+            blocking: false,
+            down_until: 0,
+            learnt: false,
+            rec_at: 0,
+            work: None,
+            crafting: None,
+            talking: None,
+            marks_told: None,
+            boost: (1.0, 0),
+            cds: HashMap::new(),
         };
-        p.send_text(json!({"t": "welcome", "id": id, "tag": p.tag, "zone": "world", "pos": pos, "yaw": yaw, "hz": HZ, "look": p.look, "hold": self.rules.hold(&p.book), "doors": self.places.door_states(), "switches": self.places.switch_states(), "things": self.places.things.list()}));
+        p.send_text(json!({"t": "welcome", "id": id, "tag": p.tag, "zone": "world", "pos": pos, "yaw": yaw, "hz": HZ, "look": p.look, "hold": self.rules.hold(&p.book), "hp": [max, max], "drawn": false, "spent": self.spent_now(), "gone": self.gone_now(), "doors": self.places.door_states(), "switches": self.places.switch_states(), "things": self.places.things.list()}));
         p.send_text(json!({"t": "rec", "rec": self.rules.view(&p.book)}));
         eprintln!("join {} ({}), {} playing", if p.tag.is_empty() { "guest" } else { &p.tag }, ident.address, self.players.len() + 1);
         self.players.insert(conn, p);
+    }
+
+    /// A player strikes ({"t": "hit", "on"}): a thing of the place by its name (a practice dummy; beings, by number, come
+    /// later). It counts if the player is up, the thing within reach and before the player, and the last blow long
+    /// enough ago; else nothing happens. The dice decide (fight.rs); the striker and all who see it are told the blow.
+    /// Each hand strikes with what it holds ({"hand": "main" | "off"}: the right, the left; a hand without a weapon
+    /// with the fist) and has its own swing. With the weapons put away a hit only draws them.
+    fn hit(&mut self, conn: u64, on: &Value, hand: &str) {
+        if !self.ready(conn) {
+            return;
+        }
+        if let Some(id) = on.as_u64() {
+            // a being: a creature (world/wild.rs) or a raider (world/gate.rs)
+            if id as u32 >= wild::BEAST_ID0 {
+                self.hit_beast(conn, id as u32, hand);
+            } else {
+                self.hit_foe(conn, id as u32, hand);
+            }
+            return;
+        }
+        let Some(name) = on.as_str() else { return };
+        let Some((_, x, z)) = self.places.dummies.iter().find(|d| d.0 == name) else { return };
+        let tick = self.tick;
+        let Some(p) = self.players.get_mut(&conn) else { return };
+        let Some(arm) = p.arm(&self.rules, hand, tick) else { return };
+        if (p.pos[0] - x).hypot(p.pos[2] - z) > fight::REACH || !fight::faces(p.pos, p.yaw, *x, *z) {
+            return;
+        }
+        p.swung(arm, tick);
+        // a dummy: no armour, no level; it never falls, and teaches little
+        let boost = if tick < p.boost.1 { p.boost.0 as f64 } else { 1.0 };
+        let b = fight::strike_hand(&self.rules, &mut p.book, arm.stat, 0, 0.0, fight::DUMMY_GAIN, boost, self.dice.as_mut());
+        p.learnt = true;
+        p.max = self.rules.max_hp(&p.book);
+        let id = p.id;
+        let msg = json!({"t": "blow", "by": id, "on": name, "how": b.how, "dmg": b.dmg, "hp": null, "max": null, "skill": arm.skill(&b.skill), "hand": arm.wire});
+        for q in self.players.values() {
+            if q.id == id || q.known.contains(&id) {
+                q.send_text(msg.clone());
+            }
+        }
+    }
+
+    /// Whether the player's weapons are drawn. If not, and it is up and not seated, they are drawn now (told to all
+    /// who see it), and that is all the asking does.
+    fn ready(&mut self, conn: u64) -> bool {
+        match self.players.get(&conn) {
+            Some(p) if p.drawn => true,
+            Some(p) if p.down_until == 0 && p.seat.is_none() => {
+                self.draw(conn, true);
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// The player draws its weapons or puts them away ({"t": "draw", "on"}): told to it and all who see it
+    /// ({"t": "drawn", "id", "on"}). Putting away lets a shield held up down first.
+    fn draw(&mut self, conn: u64, on: bool) {
+        let Some(p) = self.players.get(&conn) else { return };
+        if p.down_until != 0 || p.drawn == on {
+            return;
+        }
+        if !on {
+            self.unblock(conn);
+        }
+        let Some(p) = self.players.get_mut(&conn) else { return };
+        p.drawn = on;
+        let id = p.id;
+        self.tell_seeing(&[id], &json!({"t": "drawn", "id": id, "on": on}));
+    }
+
+    /// The player holds its shield up or lets it down ({"t": "block", "on"}): up only with a shield in the left hand,
+    /// the weapons drawn, standing, not at work. Told to it and all who see it ({"t": "block", "id", "on"}).
+    fn block(&mut self, conn: u64, on: bool) {
+        if !on {
+            return self.unblock(conn);
+        }
+        let Some(p) = self.players.get_mut(&conn) else { return };
+        if p.blocking || !p.drawn || p.down_until != 0 || p.seat.is_some() || p.work.is_some() || p.crafting.is_some() || !self.rules.shield(&p.book) {
+            return;
+        }
+        p.blocking = true;
+        let id = p.id;
+        self.tell_seeing(&[id], &json!({"t": "block", "id": id, "on": true}));
+    }
+
+    /// The shield comes down, if it was up (putting the weapons away, falling, sitting down, work, the shield taken off).
+    fn unblock(&mut self, conn: u64) {
+        let Some(p) = self.players.get_mut(&conn).filter(|p| p.blocking) else { return };
+        p.blocking = false;
+        let id = p.id;
+        self.tell_seeing(&[id], &json!({"t": "block", "id": id, "on": false}));
+    }
+
+    /// Something takes `d` hit points from a player. At none left it is struck down: it lies, and everyone who sees it
+    /// is told; after a while it stands in the hall again (fights()).
+    fn hurt(&mut self, conn: u64, d: f32) {
+        let tick = self.tick;
+        let Some(p) = self.players.get_mut(&conn) else { return };
+        if p.down_until != 0 || !(d > 0.0) {
+            return;
+        }
+        p.hp = (p.hp - d).max(0.0);
+        p.hurt_at = tick;
+        p.hp_told = (p.hp.ceil() as i64, p.max);
+        p.hp_told_at = tick;
+        p.send_text(json!({"t": "hp", "hp": p.hp_told.0, "max": p.max}));
+        if p.hp > 0.0 {
+            return;
+        }
+        p.down_until = tick + (fight::RESPAWN * HZ as f32).ceil() as u32;
+        (p.seat, p.rise, p.anim) = (None, 0, 0);
+        p.changed = true;
+        // who falls lets go: the shield is down, the weapons put away (told after the fall, to whom it was told drawn)
+        let (id, was) = (p.id, (p.blocking, p.drawn));
+        (p.blocking, p.drawn) = (false, false);
+        for q in self.players.values() {
+            if q.id == id || q.known.contains(&id) {
+                q.send_text(json!({"t": "down", "id": id}));
+                if was.0 {
+                    q.send_text(json!({"t": "block", "id": id, "on": false}));
+                }
+                if was.1 {
+                    q.send_text(json!({"t": "drawn", "id": id, "on": false}));
+                }
+            }
+        }
+    }
+
+    /// Each tick: who lay long enough stands in the hall again, whole; out of the fight hit points come back; what
+    /// was learnt is told (the book anew, now and then).
+    fn fights(&mut self) {
+        let tick = self.tick;
+        let [sx, sz, syaw] = self.spawn;
+        let hall = [sx, self.ground.height(sx, sz) + 0.05, sz];
+        let mut said: Vec<(u32, Value)> = Vec::new();
+        for p in self.players.values_mut() {
+            if p.down_until != 0 {
+                if tick < p.down_until {
+                    continue;
+                }
+                p.down_until = 0;
+                p.hp = p.max as f32;
+                p.pos = hall;
+                p.yaw = ((syaw * proto::TURN).rem_euclid(65536.0)) as u16;
+                p.anim = 0;
+                p.moved_at = Instant::now();
+                p.changed = true;
+                let _ = p.out.send(Out::Bin(proto::fix(0, hall[0], hall[1], hall[2])));
+                said.push((p.id, json!({"t": "up", "id": p.id, "pos": hall, "yaw": syaw})));
+            } else if p.hp < p.max as f32 && tick.wrapping_sub(p.hurt_at) as f32 >= fight::CALM * HZ as f32 {
+                p.hp = (p.hp + fight::REGEN / HZ as f32).min(p.max as f32);
+            }
+            // the hit points as the player was told them: anew when they differ, once a second at most
+            let now = (p.hp.ceil() as i64, p.max);
+            if now != p.hp_told && (tick.wrapping_sub(p.hp_told_at) >= HZ || now.0 >= now.1) {
+                p.hp_told = now;
+                p.hp_told_at = tick;
+                p.send_text(json!({"t": "hp", "hp": now.0, "max": now.1}));
+            }
+            if p.learnt && tick.wrapping_sub(p.rec_at) >= 2 * HZ {
+                p.learnt = false;
+                p.rec_at = tick;
+                p.send_text(json!({"t": "rec", "rec": self.rules.view(&p.book)}));
+            }
+        }
+        for (id, msg) in said {
+            for q in self.players.values() {
+                if q.id == id || q.known.contains(&id) {
+                    q.send_text(msg.clone());
+                }
+            }
+        }
     }
 
     /// The player puts a thing of the bag on ({"t": "wear", "uid"}) or takes off what is worn at a place ({"t":
@@ -407,17 +806,25 @@ impl World {
                 said.push(json!({"t": "look", "id": id, "look": l}));
             }
         }
+        // (a ring of stamina: more hit points to have; taken off, no more than the book gives)
+        p.max = self.rules.max_hp(&p.book);
+        p.hp = p.hp.min(p.max as f32);
         let hold = self.rules.hold(&p.book);
         if hold != held {
             said.push(json!({"t": "hold", "id": id, "hold": hold}));
         }
         self.store.save(&key, &tag, p.saved());
+        let shield = p.blocking && !self.rules.shield(&p.book);
         for q in self.players.values() {
             if q.id == id || q.known.contains(&id) {
                 for m in &said {
                     q.send_text(m.clone());
                 }
             }
+        }
+        // (the shield taken off while it was held up)
+        if shield {
+            self.unblock(conn);
         }
     }
 
@@ -462,6 +869,11 @@ impl World {
         let ground = self.ground.clone();
         let Some(p) = self.players.get_mut(&conn) else { return };
         let now = Instant::now();
+        if p.down_until != 0 {
+            // struck down: it lies where it fell
+            p.moved_at = now;
+            return;
+        }
         if p.seat.is_some() {
             // sitting or getting up: the head turns, the body stays where it is
             if (p.yaw, p.pitch) != (m.yaw, m.pitch) {
@@ -481,7 +893,9 @@ impl World {
             && horiz <= reach
             && m.y >= floor - 0.4
             && m.y <= floor + AIR
-            && self.places.path_free(p.pos[0], p.pos[2], m.x, m.z);
+            && self.places.path_free(p.pos[0], p.pos[2], m.x, m.z)
+            // trunks and rocks, a little thinner than the client has them: nobody is pulled back for a hair's breadth
+            && self.land.as_ref().is_none_or(|l| l.path_free(p.pos[0], p.pos[2], m.x, m.z, -LAND_SLACK));
         if ok {
             p.pos = [m.x, m.y.max(floor), m.z];
             p.yaw = m.yaw;
@@ -504,7 +918,7 @@ impl World {
         let Some(p) = self.players.get(&conn) else { return };
         let [sx, sz] = seat.at;
         let near = |x: f32, z: f32| (x - sx).hypot(z - sz) <= SEAT_NEAR;
-        if !seat.open || p.seat.is_some() || (p.pos[0] - sx).hypot(p.pos[2] - sz) > SEAT_REACH {
+        if !seat.open || p.seat.is_some() || p.down_until != 0 || (p.pos[0] - sx).hypot(p.pos[2] - sz) > SEAT_REACH {
             return;
         }
         if self.players.values().any(|q| q.conn != conn && near(q.pos[0], q.pos[2])) {
@@ -532,6 +946,7 @@ impl World {
         p.moved_at = Instant::now();
         p.changed = true;
         p.send_text(msg);
+        self.unblock(conn);
     }
 
     /// A player gets up from its seat: it rises for as long as the clip takes (the tick sees to the rest).
@@ -602,6 +1017,10 @@ impl World {
         let mut claimed: Vec<[f32; 2]> = Vec::new();
         let people: Vec<[f32; 2]> = self.players.values().map(|p| [p.pos[0], p.pos[2]]).collect();
         for n in npcs.iter_mut() {
+            // one who fights at the gate (or lies struck down there): its day waits (world/gate.rs)
+            if n.fight {
+                continue;
+            }
             // what it sets down is there, what it takes up is gone, a moment after it began to
             if let Some((due, store, d)) = n.op {
                 if due != 0 && tick >= due {
@@ -802,7 +1221,14 @@ impl World {
             self.tell_all(said);
         }
         self.villagers();
+        self.gate_tick();
+        self.wild_tick();
+        self.spell_tick();
+        self.harvest_tick();
+        self.craft_tick();
         self.risen();
+        self.fights();
+        self.errand_tick();
         let full = self.tick % HZ == 0; // once a second everything visible, also what did not move
         let mut grid: HashMap<(i32, i32), Vec<u64>> = HashMap::new();
         for p in self.players.values() {
@@ -831,7 +1257,7 @@ impl World {
                         seen.insert(q.id);
                         let new = !p.known.contains(&q.id);
                         if new {
-                            texts.push(json!({"t": "spawn", "id": q.id, "kind": "player", "tag": q.tag, "look": q.look, "hold": self.rules.hold(&q.book)}));
+                            texts.push(json!({"t": "spawn", "id": q.id, "kind": "player", "tag": q.tag, "look": q.look, "hold": self.rules.hold(&q.book), "down": q.down_until != 0, "drawn": q.drawn, "block": q.blocking}));
                         }
                         if new || full || q.changed {
                             snap.push(SnapEntry { id: q.id, x: q.pos[0], y: q.pos[1], z: q.pos[2], yaw: q.yaw, pitch: q.pitch, anim: q.anim });
@@ -847,10 +1273,35 @@ impl World {
                 let new = !p.known.contains(&n.id);
                 if new {
                     let since = (self.tick.wrapping_sub(n.anim_tick) as f32 / HZ as f32 * 100.0).round() / 100.0;
-                    texts.push(json!({"t": "spawn", "id": n.id, "kind": "npc", "name": n.name, "figure": n.figure, "since": since}));
+                    let mut v = json!({"t": "spawn", "id": n.id, "kind": "npc", "name": n.name, "figure": n.figure, "since": since});
+                    if let Some(g) = &self.gate {
+                        g.npc_extra(n, &mut v);
+                    }
+                    texts.push(v);
                 }
                 if new || full || self.npc_changed.contains(&n.id) {
                     snap.push(SnapEntry { id: n.id, x: n.pos[0], y: n.pos[1], z: n.pos[2], yaw: n.yaw, pitch: 0, anim: n.anim });
+                }
+            }
+            for f in self.gate.iter().flat_map(|g| g.foes.iter().map(move |f| (g, f))).filter(|(_, f)| (f.pos[0] - p.pos[0]).hypot(f.pos[2] - p.pos[2]) <= VIEW) {
+                let (g, f) = f;
+                seen.insert(f.id);
+                let new = !p.known.contains(&f.id);
+                if new {
+                    texts.push(g.spawn_text(f));
+                }
+                if new || full || f.changed {
+                    snap.push(SnapEntry { id: f.id, x: f.pos[0], y: f.pos[1], z: f.pos[2], yaw: f.yaw, pitch: 0, anim: f.anim });
+                }
+            }
+            for (wl, b) in self.wild.iter().flat_map(|wl| wl.beasts.iter().map(move |b| (wl, b))).filter(|(_, b)| (b.pos[0] - p.pos[0]).hypot(b.pos[2] - p.pos[2]) <= VIEW) {
+                seen.insert(b.id);
+                let new = !p.known.contains(&b.id);
+                if new {
+                    texts.push(wl.spawn_text(b));
+                }
+                if new || full || b.changed {
+                    snap.push(SnapEntry { id: b.id, x: b.pos[0], y: b.pos[1], z: b.pos[2], yaw: b.yaw, pitch: 0, anim: b.anim });
                 }
             }
             for gone in p.known.difference(&seen) {
@@ -871,6 +1322,12 @@ impl World {
             }
         }
         self.npc_changed.clear();
+        for f in self.gate.iter_mut().flat_map(|g| g.foes.iter_mut()) {
+            f.changed = false;
+        }
+        for b in self.wild.iter_mut().flat_map(|wl| wl.beasts.iter_mut()) {
+            b.changed = false;
+        }
         // a villager that turned to someone looks back where it looked after a while
         if self.tick % (HZ * 12) == 0 {
             let tick = self.tick;
@@ -949,6 +1406,10 @@ mod tests {
     fn join(w: &mut World, conn: u64, name: &str) -> mpsc::UnboundedReceiver<Out> {
         let (tx, rx) = mpsc::unbounded_channel();
         w.event(Event::Join { conn, ident: Ident { key: format!("dev:{name}"), tag: name.into(), address: String::new() }, out: tx });
+        // (in these tests one comes in with the weapons drawn; the drawing itself: weapons_are_drawn_and_put_away)
+        if let Some(p) = w.players.get_mut(&conn) {
+            p.drawn = true;
+        }
         rx
     }
 
@@ -1005,6 +1466,1180 @@ mod tests {
         assert_eq!(back.iter().find(|m| m["t"] == "welcome").unwrap()["hold"]["main"]["model"], "sword");
         send(&mut w, 3, json!({"t": "unwear", "slot": "main"}));
         assert_eq!(texts(&mut a).iter().find(|m| m["t"] == "hold").unwrap()["hold"]["main"], Value::Null);
+    }
+
+    #[test]
+    fn a_blow_on_the_dummy_counts_from_where_it_can_land() {
+        let mut w = world(r#"{"id": "t", "dummies": [{"id": "dummy1", "at": [0, -2], "yaw": 0}]}"#, 12.0);
+        w.dice = Box::new(fight::Fixed(vec![0.1, 0.99, 0.9], 0));
+        let (mut a, mut b) = (join(&mut w, 1, "ann"), join(&mut w, 2, "bob"));
+        assert_eq!(texts(&mut a).iter().find(|m| m["t"] == "welcome").unwrap()["hp"], json!([90, 90]));
+        steps(&mut w, 2);
+        (texts(&mut a), texts(&mut b));
+        // ann stands at 0, 0 and looks along -z: the dummy is before her, two metres off
+        send(&mut w, 1, json!({"t": "hit", "on": "dummy1"}));
+        let blow = json!({"t": "blow", "by": 1, "on": "dummy1", "how": "hit", "dmg": 3, "hp": null, "max": null, "skill": "unarmed", "hand": "main"});
+        assert_eq!(texts(&mut a), vec![blow.clone()]);
+        assert_eq!(texts(&mut b), vec![blow]);
+        // the next blow only after the swing; then a miss (the third roll)
+        send(&mut w, 1, json!({"t": "hit", "on": "dummy1"}));
+        assert!(texts(&mut a).is_empty());
+        steps(&mut w, 11);
+        send(&mut w, 1, json!({"t": "hit", "on": "dummy1"}));
+        assert_eq!(texts(&mut a).iter().find(|m| m["t"] == "blow").unwrap()["how"], "miss");
+        // what was learnt is told with the book, after a while (here every blow teaches, the least there is: twice 0.002)
+        steps(&mut w, 40);
+        let rec = texts(&mut a).into_iter().find(|m| m["t"] == "rec").expect("the book anew");
+        assert!((rec["rec"]["sk"]["unarmed"].as_f64().unwrap() - 0.004).abs() < 1e-5);
+        // turned away, or too far, or no such thing, or a being (a number): nothing
+        let none = |a: &mut mpsc::UnboundedReceiver<Out>, b: &mut mpsc::UnboundedReceiver<Out>, why: &str| {
+            assert!(!texts(a).iter().chain(texts(b).iter()).any(|m| m["t"] == "blow"), "{why}");
+        };
+        texts(&mut b);
+        w.moved(1, mv(0.0, 0.0, 32768));
+        assert_eq!(w.players[&1].yaw, 32768);
+        send(&mut w, 1, json!({"t": "hit", "on": "dummy1"}));
+        none(&mut a, &mut b, "turned away");
+        w.moved(1, mv(0.0, 0.0, 0));
+        send(&mut w, 2, json!({"t": "tp", "x": 0.0, "z": 3.0}));
+        send(&mut w, 2, json!({"t": "hit", "on": "dummy1"}));
+        none(&mut a, &mut b, "too far");
+        send(&mut w, 1, json!({"t": "hit", "on": "dummy9"}));
+        send(&mut w, 1, json!({"t": "hit", "on": 2}));
+        none(&mut a, &mut b, "no such thing");
+        send(&mut w, 1, json!({"t": "hit", "on": "dummy1"}));
+        assert!(texts(&mut a).iter().any(|m| m["t"] == "blow"));
+    }
+
+    #[test]
+    fn struck_down_one_lies_then_stands_in_the_hall_whole() {
+        let mut w = world(r#"{"id": "t"}"#, 12.0);
+        w.spawn = [6.0, 4.0, 1.0];
+        let (mut a, mut b) = (join(&mut w, 1, "ann"), join(&mut w, 2, "bob"));
+        send(&mut w, 1, json!({"t": "tp", "x": 1.0, "z": 1.0}));
+        steps(&mut w, 2);
+        (texts(&mut a), texts(&mut b));
+        // hurt: told at once; nothing comes back while the hurt is fresh, then three a second
+        send(&mut w, 1, json!({"t": "hurt", "n": 30}));
+        assert_eq!(texts(&mut a), vec![json!({"t": "hp", "hp": 60, "max": 90})]);
+        steps(&mut w, 119);
+        assert!(!texts(&mut a).iter().any(|m| m["t"] == "hp"));
+        steps(&mut w, 40);
+        let hp: Vec<i64> = texts(&mut a).iter().filter(|m| m["t"] == "hp").map(|m| m["hp"].as_i64().unwrap()).collect();
+        assert_eq!(hp, vec![61, 64], "once a second at most");
+        steps(&mut w, 400);
+        assert_eq!(texts(&mut a).iter().filter(|m| m["t"] == "hp").last().unwrap()["hp"], 90);
+        // struck down: both are told; lying, it neither walks nor strikes nor sits
+        send(&mut w, 1, json!({"t": "hurt", "n": 500}));
+        assert!(texts(&mut a).contains(&json!({"t": "down", "id": 1})) && texts(&mut b).contains(&json!({"t": "down", "id": 1})));
+        w.moved(1, mv(1.5, 1.0, 0));
+        send(&mut w, 1, json!({"t": "hurt", "n": 5}));
+        steps(&mut w, 59);
+        assert!((w.players[&1].pos[0], w.players[&1].pos[2]) == (1.0, 1.0) && texts(&mut a).iter().all(|m| m["t"] != "up" && m["t"] != "hp"));
+        // after three seconds: in the hall, whole, and everyone who saw it fall is told
+        steps(&mut w, 2);
+        let up = texts(&mut a);
+        let m = up.iter().find(|m| m["t"] == "up").expect("up again");
+        assert_eq!((m["id"].as_i64(), m["pos"][0].as_f64(), m["pos"][2].as_f64(), m["yaw"].as_f64()), (Some(1), Some(6.0), Some(4.0), Some(1.0)));
+        assert!(up.contains(&json!({"t": "hp", "hp": 90, "max": 90})) && texts(&mut b).iter().any(|m| m["t"] == "up"));
+        assert_eq!((w.players[&1].pos[0], w.players[&1].pos[2], w.players[&1].down_until), (6.0, 4.0, 0));
+    }
+
+    // --- hands, drawing, the shield, tools, the starter kit ---
+
+    const DUMMY: &str = r#"{"id": "t", "dummies": [{"id": "dummy1", "at": [0, -2], "yaw": 0}]}"#;
+
+    #[test]
+    fn weapons_are_drawn_and_put_away_and_a_hit_while_they_are_away_only_draws() {
+        let mut w = world(DUMMY, 12.0);
+        w.dice = Box::new(fight::Fixed(vec![0.1, 0.99], 0));
+        let (mut a, mut b) = (join(&mut w, 1, "ann"), join(&mut w, 2, "bob"));
+        // one comes in with the weapons put away (the join of these tests draws them: undone here)
+        w.players.get_mut(&1).unwrap().drawn = false;
+        assert_eq!(texts(&mut a).iter().find(|m| m["t"] == "welcome").unwrap()["drawn"], false);
+        steps(&mut w, 2);
+        let seen = texts(&mut b);
+        let ann = seen.iter().find(|m| m["t"] == "spawn" && m["id"] == 1).expect("ann");
+        assert_eq!((&ann["drawn"], &ann["block"]), (&json!(false), &json!(false)));
+        texts(&mut a);
+        // a hit: only the drawing, told to both; the next one strikes
+        let hit = json!({"t": "hit", "on": "dummy1"});
+        send(&mut w, 1, hit.clone());
+        let drawn = json!({"t": "drawn", "id": 1, "on": true});
+        assert_eq!((texts(&mut a), texts(&mut b)), (vec![drawn.clone()], vec![drawn.clone()]));
+        send(&mut w, 1, hit.clone());
+        assert_eq!(texts(&mut a)[0]["t"], "blow");
+        // put away and drawn by asking; asked twice, told once
+        texts(&mut b);
+        send(&mut w, 1, json!({"t": "draw", "on": false}));
+        send(&mut w, 1, json!({"t": "draw", "on": false}));
+        let away = json!({"t": "drawn", "id": 1, "on": false});
+        assert_eq!((texts(&mut a), texts(&mut b)), (vec![away.clone()], vec![away.clone()]));
+        send(&mut w, 1, json!({"t": "draw", "on": true}));
+        assert_eq!(texts(&mut a), vec![drawn]);
+        // who comes by later sees them drawn
+        let mut c = join(&mut w, 3, "cat");
+        steps(&mut w, 2);
+        assert_eq!(texts(&mut c).iter().find(|m| m["t"] == "spawn" && m["id"] == 1).expect("ann")["drawn"], true);
+        // who falls puts them away
+        texts(&mut a);
+        send(&mut w, 1, json!({"t": "hurt", "n": 500}));
+        let told = texts(&mut a);
+        let at = |m: &Value| told.iter().position(|x| x == m).expect("told");
+        assert!(at(&json!({"t": "down", "id": 1})) < at(&away) && !w.players[&1].drawn);
+    }
+
+    #[test]
+    fn each_hand_strikes_with_what_it_holds_in_its_own_time() {
+        let mut w = world(DUMMY, 12.0);
+        w.dice = Box::new(fight::Fixed(vec![0.1, 0.99], 0));
+        let mut a = join(&mut w, 1, "ann");
+        // the sword in the right hand, a hatchet in the left
+        send(&mut w, 1, json!({"t": "wear", "uid": 1}));
+        let hatchet = given(&mut w, 1, "old_hatchet");
+        send(&mut w, 1, json!({"t": "wear", "uid": hatchet}));
+        assert_eq!(w.players[&1].book.eq, [("main".to_string(), 1), ("off".to_string(), hatchet)].into_iter().collect());
+        steps(&mut w, 2);
+        texts(&mut a);
+        let blows = |rx: &mut mpsc::UnboundedReceiver<Out>| -> Vec<Value> { texts(rx).into_iter().filter(|m| m["t"] == "blow").collect() };
+        let blow = |dmg: i64, skill: &str, hand: &str| json!({"t": "blow", "by": 1, "on": "dummy1", "how": "hit", "dmg": dmg, "hp": null, "max": null, "skill": skill, "hand": hand});
+        // the right: the sword's 7 (8 less 15 %); the left at once after it: the hatchet's 2. No hand named: the right
+        send(&mut w, 1, json!({"t": "hit", "on": "dummy1", "hand": "main"}));
+        send(&mut w, 1, json!({"t": "hit", "on": "dummy1", "hand": "off"}));
+        assert_eq!(blows(&mut a), vec![blow(7, "sword", "main"), blow(2, "sword", "off")]);
+        // each waits for its own swing: the left, struck later, is ready later
+        send(&mut w, 1, json!({"t": "hit", "on": "dummy1"}));
+        send(&mut w, 1, json!({"t": "hit", "on": "dummy1", "hand": "off"}));
+        assert!(blows(&mut a).is_empty());
+        steps(&mut w, 5);
+        w.players.get_mut(&1).unwrap().blow_at = 0;
+        send(&mut w, 1, json!({"t": "hit", "on": "dummy1"}));
+        send(&mut w, 1, json!({"t": "hit", "on": "dummy1", "hand": "off"}));
+        assert_eq!(blows(&mut a), vec![blow(7, "sword", "main")], "the right is free, the left still swings");
+        steps(&mut w, 11);
+        // an empty left hand strikes with the fist
+        send(&mut w, 1, json!({"t": "unwear", "slot": "off"}));
+        send(&mut w, 1, json!({"t": "hit", "on": "dummy1", "hand": "off"}));
+        assert_eq!(blows(&mut a), vec![blow(3, "unarmed", "off")]);
+        // a shield in it does not strike by a plain hit
+        let shield = given(&mut w, 1, "oak_shield");
+        send(&mut w, 1, json!({"t": "wear", "uid": shield}));
+        steps(&mut w, 11);
+        send(&mut w, 1, json!({"t": "hit", "on": "dummy1", "hand": "off"}));
+        assert!(blows(&mut a).is_empty());
+    }
+
+    #[test]
+    fn a_shield_held_up_halves_a_blow_from_the_front_and_strikes_itself() {
+        let mut w = world(r#"{"id": "t", "spawn": [0, 0, 0], "raid": {"from": [[0, 6]], "front": [0, 3]}}"#, 12.0);
+        w.dice = Box::new(fight::Fixed(vec![0.5], 0));
+        w.set_foes(Some(foes(500.0, 15, 0)));
+        let (mut a, mut b) = (join(&mut w, 1, "ann"), join(&mut w, 2, "bob"));
+        send(&mut w, 2, json!({"t": "tp", "x": 60.0, "z": 0.0}));
+        w.moved(1, mv(0.0, 0.0, 32768));
+        steps(&mut w, 2);
+        // no shield: nothing to hold up; with one, but the weapons put away: neither
+        let none = |w: &mut World, rx: &mut mpsc::UnboundedReceiver<Out>, why: &str| {
+            send(w, 1, json!({"t": "block", "on": true}));
+            assert!(!texts(rx).iter().any(|m| m["t"] == "block"), "{why}");
+        };
+        none(&mut w, &mut a, "no shield");
+        let shield = given(&mut w, 1, "oak_shield");
+        send(&mut w, 1, json!({"t": "wear", "uid": shield}));
+        w.players.get_mut(&1).unwrap().drawn = false;
+        none(&mut w, &mut a, "put away");
+        send(&mut w, 1, json!({"t": "draw", "on": true}));
+        (texts(&mut a), texts(&mut b));
+        // held up: told to both, once
+        send(&mut w, 1, json!({"t": "block", "on": true}));
+        send(&mut w, 1, json!({"t": "block", "on": true}));
+        let up = json!({"t": "block", "id": 1, "on": true});
+        assert_eq!((texts(&mut a), texts(&mut b)), (vec![up.clone()], vec![up]));
+        // the raider before her strikes: 16, less the shield's 4, half of it
+        let (told, _) = until(&mut w, &mut a, 400, |m| m["t"] == "blow" && m["by"] == FOE);
+        assert!(told.contains(&json!({"t": "blow", "by": FOE, "on": 1, "how": "block", "dmg": 6, "hp": 84, "max": 90, "skill": "axe"})), "{told:?}");
+        // her right hand's hit is the shield's blow now: a fist's 3, on the left hand's time; the shield's own hand has no plain hit
+        send(&mut w, 1, json!({"t": "hit", "on": FOE}));
+        assert_eq!(by_me(&texts(&mut a), "blow"), vec![json!({"t": "blow", "by": 1, "on": FOE, "how": "hit", "dmg": 3, "hp": 497, "max": 500, "skill": "bash", "hand": "off"})]);
+        let p = &w.players[&1];
+        assert!(p.blow_off > w.tick && p.blow_at <= w.tick);
+        send(&mut w, 1, json!({"t": "hit", "on": FOE}));
+        send(&mut w, 1, json!({"t": "hit", "on": FOE, "hand": "off"}));
+        assert!(by_me(&texts(&mut a), "blow").is_empty());
+        // her back to it: the blow is whole
+        w.moved(1, mv(0.0, 0.0, 0));
+        let (told, _) = until(&mut w, &mut a, 60, |m| m["t"] == "blow" && m["by"] == FOE);
+        assert!(told.contains(&json!({"t": "blow", "by": FOE, "on": 1, "how": "hit", "dmg": 12, "hp": 72, "max": 90, "skill": "axe"})), "{told:?}");
+        // the weapons put away: the shield comes down first; so it does for work, and with the shield taken off
+        send(&mut w, 1, json!({"t": "draw", "on": false}));
+        let told = texts(&mut a);
+        let at = |m: Value| told.iter().position(|x| *x == m).expect("told");
+        assert!(at(json!({"t": "block", "id": 1, "on": false})) < at(json!({"t": "drawn", "id": 1, "on": false})));
+        send(&mut w, 1, json!({"t": "draw", "on": true}));
+        send(&mut w, 1, json!({"t": "block", "on": true}));
+        assert!(w.players[&1].blocking);
+        send(&mut w, 1, json!({"t": "unwear", "slot": "off"}));
+        assert!(!w.players[&1].blocking && texts(&mut a).contains(&json!({"t": "block", "id": 1, "on": false})));
+    }
+
+    #[test]
+    fn a_tree_wants_an_axe_in_a_hand_and_a_tool_put_away_is_drawn() {
+        let mut w = world(r#"{"id": "t"}"#, 12.0);
+        w.dice = Box::new(fight::Fixed(vec![0.5], 0));
+        let rules = crate::gather::tests::RULES.replace("\"tool\": null", "\"tool\": \"axe\"").replace("\"tool\": \"sword\"", "\"tool\": \"pick\"");
+        w.set_gather(Some(crate::gather::Gather::of(&rules, Some(crate::gather::tests::VEINS)).unwrap()));
+        w.set_land(Some(the_land()));
+        let mut a = join(&mut w, 1, "ann");
+        steps(&mut w, 1);
+        let why = |rx: &mut mpsc::UnboundedReceiver<Out>| texts(rx).iter().find(|m| m["t"] == "no").map(|m| m["why"].as_str().unwrap_or("").to_string());
+        let tree = json!({"t": "gather", "tree": 0});
+        // empty hands, and a sword: no axe
+        send(&mut w, 1, tree.clone());
+        assert_eq!(why(&mut a).as_deref(), Some("you need an axe in your hand for that"));
+        send(&mut w, 1, json!({"t": "wear", "uid": 1}));
+        send(&mut w, 1, tree.clone());
+        assert_eq!(why(&mut a).as_deref(), Some("you need an axe in your hand for that"));
+        // a vein wants the pickaxe
+        w.players.get_mut(&1).unwrap().pos = [7.0, 2.0, 0.0];
+        send(&mut w, 1, json!({"t": "gather", "on": "v1"}));
+        assert_eq!(why(&mut a).as_deref(), Some("you need a pickaxe in your hand for that"));
+        w.players.get_mut(&1).unwrap().pos = [0.0, 2.0, 0.0];
+        // the hatchet in the left hand, put away: it is drawn, and the work begins
+        let hatchet = given(&mut w, 1, "old_hatchet");
+        send(&mut w, 1, json!({"t": "wear", "uid": hatchet}));
+        assert_eq!(w.players[&1].book.eq["off"], hatchet);
+        w.players.get_mut(&1).unwrap().drawn = false;
+        texts(&mut a);
+        send(&mut w, 1, tree);
+        assert_eq!(texts(&mut a), vec![json!({"t": "drawn", "id": 1, "on": true}), json!({"t": "work", "id": 1, "do": "chop", "dur": 2.0, "at": [1.5, 1.5], "tree": 0})]);
+        steps(&mut w, 41);
+        assert!(texts(&mut a).contains(&json!({"t": "loot", "got": [["scrap_iron", 1]]})));
+    }
+
+    #[test]
+    fn one_from_before_the_tools_is_given_the_starter_things_on_coming_in() {
+        let mut w = world(r#"{"id": "t"}"#, 12.0);
+        let _a = join(&mut w, 1, "ann");
+        let p = w.players.get_mut(&1).unwrap();
+        (p.book.kit, p.book.bag) = (0, Vec::new());
+        w.event(Event::Leave { conn: 1 });
+        w.store.flush();   // the write runs on its own thread
+        let mut a = join(&mut w, 2, "ann");
+        let rec = texts(&mut a).into_iter().find(|m| m["t"] == "rec").expect("the book");
+        assert_eq!((&rec["rec"]["bag"], &rec["rec"]["eq"]), (&json!([[2, "training_sword", null]]), &json!({})));
+        assert_eq!(w.players[&2].book.kit, 1);
+        // once: lost again, it stays lost
+        w.players.get_mut(&2).unwrap().book.bag.clear();
+        w.event(Event::Leave { conn: 2 });
+        w.store.flush();
+        let _a = join(&mut w, 3, "ann");
+        assert!(w.players[&3].book.bag.is_empty());
+    }
+
+    #[test]
+    fn raiders_come_only_at_night_fight_on_after_dawn_and_are_not_all_alike() {
+        let mut f = foes(500.0, 5, 0);
+        f.raid.hours = [20.0, 6.0];
+        f.raider.wear = vec![json!([{"piece": "tunic", "color": "#5b3a2a"}]), json!([{"piece": "robe", "color": "#222222"}])];
+        f.raider.holds = vec![json!({"main": {"model": "axe"}, "off": null}), json!({"main": {"model": "sword"}, "off": {"model": "shield"}, "skill": "sword"})];
+        let mut w = world(r#"{"id": "t", "spawn": [0, 0, 0], "raid": {"from": [[0, 6]], "front": [0, 3]}}"#, 12.0);
+        // a wave's rolls: the pause, the size, the point, then each raider's clothes and weapons
+        w.dice = Box::new(fight::Fixed(vec![0.0, 0.0, 0.0, 0.9, 0.9, 0.0, 0.0, 0.0, 0.1, 0.1], 0));
+        w.set_foes(Some(f));
+        let mut a = join(&mut w, 1, "ann");
+        send(&mut w, 1, json!({"t": "tp", "x": 40.0, "z": 0.0}));
+        // by day nobody comes, however long she waits
+        steps(&mut w, 400);
+        assert!(w.gate.as_ref().unwrap().foes.is_empty());
+        texts(&mut a);
+        // night falls: five seconds later the first, five more the second; each as the dice dressed and armed it
+        hour_passes(&mut w, 20.01);
+        let (told, n) = until(&mut w, &mut a, 110, |m| m["t"] == "spawn" && m["id"] == FOE);
+        assert!((99..=103).contains(&n), "{n}");
+        let r = told.iter().find(|m| m["id"] == FOE).unwrap();
+        assert_eq!((&r["wear"][0]["piece"], &r["hold"]), (&json!("robe"), &json!({"main": {"model": "sword"}, "off": {"model": "shield"}})));
+        let (told, _) = until(&mut w, &mut a, 110, |m| m["t"] == "spawn" && m["id"] == FOE + 1);
+        let r = told.iter().find(|m| m["id"] == FOE + 1).unwrap();
+        assert_eq!((&r["wear"][0]["piece"], &r["hold"]), (&json!("tunic"), &json!({"main": {"model": "axe"}, "off": null})));
+        // dawn: no more come, and those who are there stay and fight on
+        hour_passes(&mut w, 6.01);
+        let n = w.gate.as_ref().unwrap().foes.len();
+        steps(&mut w, 400);
+        assert_eq!(w.gate.as_ref().unwrap().foes.len(), n);
+        send(&mut w, 1, json!({"t": "tp", "x": 0.0, "z": 0.0}));
+        let (mut told, _) = until(&mut w, &mut a, 600, |m| m["t"] == "blow" && m["by"] == FOE + 1 && m["on"] == 1);
+        if !told.iter().any(|m| m["t"] == "blow" && m["by"] == FOE) {
+            told.extend(until(&mut w, &mut a, 100, |m| m["t"] == "blow" && m["by"] == FOE && m["on"] == 1).0);
+        }
+        assert!(told.iter().any(|m| m["t"] == "blow" && m["by"] == FOE && m["on"] == 1 && m["skill"] == "sword"), "the one with the sword swings a sword");
+        assert_eq!(told.iter().find(|m| m["by"] == FOE + 1 && m["t"] == "blow").unwrap()["skill"], "axe");
+    }
+
+    // --- the fight at the gate (world/gate.rs) ---
+
+    /// the rules of a small gate fight: one raider a wave, every five seconds
+    fn foes(raider_hp: f32, raider_dmg: i64, guard_dmg: i64) -> crate::foes::Foes {
+        crate::foes::Foes::of(
+            &json!({
+                "raider": {"name": "Raider", "hp": raider_hp, "def": 0, "dmg": [raider_dmg, raider_dmg + 2], "speed": 2.3, "swing": 1.45, "reach": 1.4, "level": 3, "skill": "axe",
+                           "hold": {"main": {"model": "axe"}, "off": null}, "wear": [[{"piece": "tunic", "color": "#5b3a2a"}]],
+                           "loot": [["scrap_iron", 1.0], ["oak_shield", 1.0], ["no_such_thing", 1.0]]},
+                "guard": {"name": "Guard", "hp": 140, "dmg": [guard_dmg, guard_dmg], "speed": 3.2, "swing": 1.0, "reach": 1.7, "skill": "sword",
+                          "hold": {"main": {"model": "sword"}, "off": {"model": "shield"}}, "rise": 6},
+                "raid": {"first": 5, "every": [5, 5], "size": [1, 1], "max": 8, "hours": [0, 24]}
+            })
+            .to_string(),
+        )
+        .unwrap()
+    }
+
+    const GATE: &str = r#"{"id": "t", "spawn": [0, 0, 0],
+        "guards": [{"id": "g1", "name": "Hilda the Guard", "pos": [0, 10], "face": [0, 40]}],
+        "raid": {"from": [[0, 30]], "front": [0, 12]}}"#;
+    const GUARD_ID: u32 = places::NPC_ID0;
+    const FOE: u32 = gate::FOE_ID0;
+
+    /// step until a message like this comes (at most `most` ticks): everything told until then, and the ticks it took
+    fn until(w: &mut World, rx: &mut mpsc::UnboundedReceiver<Out>, most: u32, what: impl Fn(&Value) -> bool) -> (Vec<Value>, u32) {
+        let mut all = Vec::new();
+        for n in 1..=most {
+            w.step();
+            all.extend(texts(rx));
+            if all.iter().any(&what) {
+                return (all, n);
+            }
+        }
+        panic!("it never came; told: {all:?}");
+    }
+
+    #[test]
+    fn a_wave_comes_the_guard_fights_it_and_goes_back_to_its_day() {
+        let mut w = world(GATE, 12.0);
+        w.dice = Box::new(fight::Fixed(vec![0.5], 0));
+        w.set_foes(Some(foes(20.0, 5, 17)));
+        let mut a = join(&mut w, 1, "ann");
+        steps(&mut w, 2);
+        let first = texts(&mut a);
+        // the guard as a newcomer is told it: whole, nothing in its hands
+        let g = first.iter().find(|m| m["t"] == "spawn" && m["id"] == GUARD_ID).expect("the guard");
+        assert_eq!((&g["hp"], g.get("hold")), (&json!([140, 140]), None));
+        let (home, yaw, anim) = (w.places.npcs[0].pos, w.places.npcs[0].yaw, w.places.npcs[0].anim);
+        // five seconds after someone is there: a raider, outside, on its way to the gate
+        let (told, n) = until(&mut w, &mut a, 110, |m| m["t"] == "spawn" && m["foe"] == true);
+        assert!((96..=101).contains(&n), "{n}");
+        let r = told.iter().find(|m| m["foe"] == true).unwrap();
+        assert_eq!((&r["id"], &r["kind"], &r["name"], &r["hp"], &r["hold"]["main"]["model"], &r["wear"][0]["piece"]), (&json!(FOE), &json!("npc"), &json!("Raider"), &json!([20, 20]), &json!("axe"), &json!("tunic")));
+        let z0 = w.gate.as_ref().unwrap().foes[0].pos[2];
+        assert!(z0 > 30.0);
+        steps(&mut w, 40);
+        assert!(w.gate.as_ref().unwrap().foes[0].pos[2] < z0 - 4.0 && w.gate.as_ref().unwrap().foes[0].anim == 1, "it walks to the gate");
+        assert!(!w.places.npcs[0].fight);
+        // within eight metres of the guard: the guard takes its weapons and goes for it; they exchange blows; two of the
+        // guard's fell it; it lies two seconds and is gone
+        let (told, _) = until(&mut w, &mut a, 600, |m| m["t"] == "despawn" && m["id"] == FOE);
+        let at = |what: &dyn Fn(&Value) -> bool| told.iter().position(what).expect("told");
+        let hold = at(&|m| m["t"] == "hold" && m["id"] == GUARD_ID && m["hold"]["main"]["model"] == "sword");
+        let blow = at(&|m| m["t"] == "blow" && m["by"] == GUARD_ID && m["on"] == FOE);
+        assert_eq!(told[blow], json!({"t": "blow", "by": GUARD_ID, "on": FOE, "how": "hit", "dmg": 17, "hp": 3, "max": 20, "skill": "sword"}));
+        assert!(told.contains(&json!({"t": "blow", "by": FOE, "on": GUARD_ID, "how": "hit", "dmg": 6, "hp": 134, "max": 140, "skill": "axe"})));
+        let down = at(&|m| m["t"] == "down" && m["id"] == FOE);
+        assert!(hold < blow && blow < down);
+        assert!(w.places.npcs[0].fight || w.places.npcs[0].pos == home);
+        // no raider near: the guard walks back to where its day had it, puts its weapons away, and its day goes on
+        let (told, _) = until(&mut w, &mut a, 400, |m| m["t"] == "hold" && m["id"] == GUARD_ID && m["hold"]["main"].is_null());
+        assert!(!told.iter().any(|m| m["t"] == "down" && m["id"] == GUARD_ID));
+        let n = &w.places.npcs[0];
+        assert_eq!((n.fight, n.pos, n.yaw, n.anim), (false, home, yaw, anim));
+        // nobody at the gate any more: no raiders
+        w.event(Event::Leave { conn: 1 });
+        steps(&mut w, 2);
+        assert!(w.gate.as_ref().unwrap().foes.is_empty());
+    }
+
+    #[test]
+    fn a_guard_struck_down_gets_up_again_with_half() {
+        let mut w = world(GATE, 12.0);
+        w.dice = Box::new(fight::Fixed(vec![0.5], 0));
+        w.set_foes(Some(foes(500.0, 200, 0)));
+        let mut a = join(&mut w, 1, "ann");
+        send(&mut w, 1, json!({"t": "tp", "x": 40.0, "z": 0.0}));
+        send(&mut w, 1, json!({"t": "raid"}));
+        let (told, _) = until(&mut w, &mut a, 600, |m| m["t"] == "down" && m["id"] == GUARD_ID);
+        assert!(told.iter().any(|m| m["t"] == "blow" && m["on"] == GUARD_ID && m["hp"] == 0));
+        assert!(w.places.npcs[0].fight);
+        // it never dies: six seconds later it is up, with half its hit points
+        let (told, n) = until(&mut w, &mut a, 200, |m| m["t"] == "up" && m["id"] == GUARD_ID);
+        assert!((119..=121).contains(&n), "{n}");
+        assert_eq!(told.iter().find(|m| m["t"] == "up").unwrap()["hp"], json!([70, 140]));
+        // one who comes by while it lies is told so
+        until(&mut w, &mut a, 200, |m| m["t"] == "down" && m["id"] == GUARD_ID);
+        let mut b = join(&mut w, 2, "bob");
+        steps(&mut w, 1);
+        let g = texts(&mut b).into_iter().find(|m| m["t"] == "spawn" && m["id"] == GUARD_ID).unwrap();
+        assert_eq!((&g["down"], &g["hp"], &g["hold"]["main"]["model"]), (&json!(true), &json!([0, 140]), &json!("sword")));
+    }
+
+    #[test]
+    fn the_priest_heals_who_needs_it_and_calls_the_blessing_down() {
+        let place = r#"{"id": "t", "spawn": [0, 0, 0],
+            "guards": [{"id": "g1", "name": "Hilda the Guard", "pos": [0, 10], "face": [0, 40]}],
+            "priest": {"id": "pr", "name": "Brother Anselm", "pos": [0, 5], "face": [0, 40], "ae": {"radius": 10, "min": 1, "every": 10, "heal": 40, "dmg": 35}},
+            "raid": {"from": [[0, 30]], "front": [0, 12]}}"#;
+        let mut w = world(place, 12.0);
+        w.dice = Box::new(fight::Fixed(vec![0.5], 0));
+        w.set_foes(Some(foes(68.0, 5, 0)));
+        let priest = GUARD_ID + 1;
+        let mut a = join(&mut w, 1, "ann");
+        steps(&mut w, 2);
+        assert_eq!(texts(&mut a).iter().find(|m| m["t"] == "spawn" && m["id"] == priest).unwrap()["hp"], json!([80, 80]));
+        // hurt, near him: he blesses her, sixteen at a time, until she is whole
+        send(&mut w, 1, json!({"t": "hurt", "n": 30}));
+        let (told, _) = until(&mut w, &mut a, 5, |m| m["t"] == "heal");
+        assert!(told.contains(&json!({"t": "heal", "by": priest, "on": [1], "n": 16})));
+        assert_eq!(w.players[&1].hp, 76.0);
+        steps(&mut w, 60);
+        assert_eq!(w.players[&1].hp, 90.0);
+        assert_eq!(texts(&mut a).iter().filter(|m| m["t"] == "heal").count(), 1);
+        // raiders round him (here: one is enough): the blessing of the gate burns them and heals his friends
+        let (told, _) = until(&mut w, &mut a, 600, |m| m["t"] == "heal" && m["all"] == true);
+        assert!(told.contains(&json!({"t": "blow", "by": priest, "on": FOE, "how": "hit", "dmg": 35, "hp": 33, "max": 68, "skill": "blessing"})));
+        assert!(told.iter().any(|m| m["t"] == "heal" && m["all"] == true && m["n"] == 40 && m["on"].as_array().unwrap().contains(&json!(1))));
+        // ten seconds later again: that fells it (33 left, 35 burn; the guard's blows do nothing here)
+        let (_, n) = until(&mut w, &mut a, 300, |m| m["t"] == "down" && m["id"] == FOE);
+        assert!((195..=205).contains(&n), "{n}");
+    }
+
+    #[test]
+    fn a_player_fells_a_raider_for_its_material_and_is_struck_down_by_the_next() {
+        let mut w = world(r#"{"id": "t", "spawn": [0, 0, 0], "raid": {"from": [[0, 6]], "front": [0, 3]}}"#, 12.0);
+        w.dice = Box::new(fight::Fixed(vec![0.5], 0));
+        w.set_foes(Some(foes(5.0, 5, 0)));
+        let (mut a, mut b) = (join(&mut w, 1, "ann"), join(&mut w, 2, "bob"));
+        send(&mut w, 2, json!({"t": "tp", "x": 60.0, "z": 0.0}));
+        w.moved(1, mv(0.0, 0.0, 32768));
+        // the raider comes for the player near it, stops at arm's length and strikes: 6, nothing dodged, no armour
+        let (told, _) = until(&mut w, &mut a, 400, |m| m["t"] == "blow" && m["by"] == FOE);
+        assert!(told.contains(&json!({"t": "blow", "by": FOE, "on": 1, "how": "hit", "dmg": 6, "hp": 84, "max": 90, "skill": "axe"})));
+        assert!(told.contains(&json!({"t": "hp", "hp": 84, "max": 90})));
+        let far = (w.gate.as_ref().unwrap().foes[0].pos[2] - w.players[&1].pos[2]).abs();
+        assert!(far > 2.0 && far <= 2.12, "{far}");
+        assert!(texts(&mut b).iter().any(|m| m["t"] == "blow" && m["on"] == 1), "who sees it is told");
+        // her fists: 3 a blow; the second fells it. It leaves her what is counted, not what is worn; the book anew
+        send(&mut w, 1, json!({"t": "hit", "on": FOE}));
+        assert_eq!(texts(&mut a), vec![json!({"t": "blow", "by": 1, "on": FOE, "how": "hit", "dmg": 3, "hp": 2, "max": 5, "skill": "unarmed", "hand": "main"})]);
+        send(&mut w, 1, json!({"t": "hit", "on": FOE}));
+        assert!(texts(&mut a).is_empty(), "not before the swing is over");
+        steps(&mut w, 11);
+        texts(&mut a);
+        send(&mut w, 1, json!({"t": "hit", "on": FOE}));
+        let told = texts(&mut a);
+        assert_eq!(told[0]["hp"], 0);
+        assert_eq!(told[1], json!({"t": "down", "id": FOE}));
+        assert_eq!(told[2], json!({"t": "loot", "got": [["scrap_iron", 1]]}));
+        assert_eq!((&told[3]["t"], &told[3]["rec"]["mat"]), (&json!("rec"), &json!({"scrap_iron": 1})));
+        assert_eq!(w.players[&1].book.bag.len(), 1, "no shield in the bag");
+        send(&mut w, 1, json!({"t": "hit", "on": FOE}));
+        let (told, n) = until(&mut w, &mut a, 60, |m| m["t"] == "despawn" && m["id"] == FOE);
+        assert!((39..=41).contains(&n) && !told.iter().any(|m| m["t"] == "blow" && m["by"] == 1), "{n}");
+        // the next one finds her nearly spent: struck down, she lies, then stands in the hall, whole
+        w.players.get_mut(&1).unwrap().hp = 5.0;
+        let (told, _) = until(&mut w, &mut a, 600, |m| m["t"] == "up" && m["id"] == 1);
+        let down = told.iter().position(|m| *m == json!({"t": "down", "id": 1})).expect("down");
+        assert!(told[..down].iter().any(|m| m["t"] == "blow" && m["on"] == 1 && m["hp"] == 0));
+        assert_eq!((w.players[&1].hp, w.players[&1].pos[0], w.players[&1].pos[2]), (90.0, 0.0, 0.0));
+        // a villager or another player is no foe: nothing
+        send(&mut w, 1, json!({"t": "hit", "on": 2}));
+        assert!(!texts(&mut a).iter().any(|m| m["t"] == "blow" && m["by"] == 1));
+    }
+
+    // --- the creatures of the land (world/wild.rs) ---
+
+    /// boars: 10 hit points, 6 a blow, walk 1, run 3; `n` of them in 10 m round the middle; codex ranks at 1 and 3 kills
+    fn creatures(aggro: f32, n: usize) -> crate::creatures::Creatures {
+        crate::creatures::Creatures::of(
+            &json!({
+                "kinds": {"boar": {"name": "Boar", "model": "boar", "hp": 10, "def": 0, "dmg": [6, 6], "speed": 1.0, "run": 3.0, "swing": 1.6, "reach": 1.5, "level": 2,
+                                   "aggro": aggro, "leash": 20, "respawn": 25, "codex": ["sword"], "loot": [["scrap_iron", 1.0], ["oak_shield", 1.0], ["no_such_thing", 1.0]]}},
+                "maturity": [{"name": "Young", "hp": 0.7, "dmg": 0.75, "level": -1, "scale": 0.85, "share": 0.4}, {"name": "Mature", "share": 0.35},
+                             {"name": "Old", "hp": 1.35, "dmg": 1.2, "level": 1, "scale": 1.12, "share": 0.18}, {"name": "Elder", "hp": 1.8, "dmg": 1.45, "level": 2, "scale": 1.25, "share": 0.07}],
+                "codex": {"ranks": [1, 3], "bonus": 8, "reward": [8, 15], "skills": ["sword", "mace"]},
+                "areas": [{"kind": "boar", "at": [0, 0], "r": 10, "n": n}]
+            })
+            .to_string(),
+        )
+        .unwrap()
+    }
+    const BEAST: u32 = wild::BEAST_ID0;
+    fn beasts(w: &World) -> &Vec<wild::Beast> {
+        &w.wild.as_ref().unwrap().beasts
+    }
+
+    #[test]
+    fn creatures_are_there_once_someone_is_near_and_rest_when_nobody_is() {
+        let mut w = world(r#"{"id": "t"}"#, 12.0);
+        w.dice = Box::new(fight::Fixed(vec![0.5, 0.25, 0.8, 0.1], 0));
+        w.set_creatures(Some(creatures(0.0, 2)));
+        let mut a = join(&mut w, 1, "ann");
+        // far off: the area is empty
+        w.players.get_mut(&1).unwrap().pos = [-175.0, 2.0, 0.0];
+        steps(&mut w, 5);
+        assert!(beasts(&w).is_empty());
+        // within 150 m of its edge: its two boars are there, and the player is told of them
+        w.players.get_mut(&1).unwrap().pos = [-100.0, 2.0, 0.0];
+        steps(&mut w, 2);
+        assert_eq!(beasts(&w).len(), 2);
+        let told = texts(&mut a);
+        let s = told.iter().find(|m| m["t"] == "spawn" && m["id"] == BEAST).expect("the boar");
+        assert_eq!((&s["kind"], &s["beast"], &s["model"], &s["down"]), (&json!("beast"), &json!("boar"), &json!("boar"), &json!(false)));
+        assert!(s["name"].as_str().unwrap().ends_with(" Boar") && s["hp"][0] == s["hp"][1] && s["scale"].is_number());
+        // they wander in their land, at a walk
+        let start: Vec<[f32; 3]> = beasts(&w).iter().map(|b| b.pos).collect();
+        let mut walked = false;
+        for _ in 0..400 {
+            w.step();
+            walked |= beasts(&w).iter().any(|b| b.anim == 1);
+            assert!(beasts(&w).iter().all(|b| b.pos[0].hypot(b.pos[2]) <= 10.01));
+        }
+        assert!(walked && beasts(&w).iter().zip(&start).any(|(b, s)| (b.pos[0] - s[0]).hypot(b.pos[2] - s[2]) > 0.5));
+        // nobody within 150 m: they stand where they are
+        w.players.get_mut(&1).unwrap().pos = [-175.0, 2.0, 0.0];
+        steps(&mut w, 1);
+        let rest: Vec<[f32; 3]> = beasts(&w).iter().map(|b| b.pos).collect();
+        steps(&mut w, 200);
+        assert!(beasts(&w).iter().zip(&rest).all(|(b, r)| b.pos == *r && b.anim == 0));
+    }
+
+    #[test]
+    fn an_aggressive_creature_goes_for_who_comes_near_and_gives_up_at_its_leash() {
+        let mut w = world(r#"{"id": "t"}"#, 12.0);
+        w.dice = Box::new(fight::Fixed(vec![0.5], 0));
+        w.set_creatures(Some(creatures(7.0, 1)));
+        let mut a = join(&mut w, 1, "ann");
+        // (the dice put it 7.07 m north of the middle) the player 7 m off and more: it does not care
+        steps(&mut w, 40);
+        assert!((beasts(&w)[0].pos[2] + 7.07).abs() < 0.01 && texts(&mut a).iter().all(|m| m["t"] != "blow"));
+        // nearer than 7 m: it runs up, stops at arm's length and strikes (6; nothing dodged, no armour)
+        w.players.get_mut(&1).unwrap().pos = [0.0, 2.0, -2.0];
+        let mut ran = false;
+        let mut told = Vec::new();
+        for _ in 0..100 {
+            w.step();
+            ran |= beasts(&w)[0].anim == 2;
+            told.extend(texts(&mut a));
+            if told.iter().any(|m| m["t"] == "blow") {
+                break;
+            }
+        }
+        assert!(ran && told.contains(&json!({"t": "blow", "by": BEAST, "on": 1, "how": "hit", "dmg": 6, "hp": 84, "max": 90, "skill": "bite"})));
+        assert!(((beasts(&w)[0].pos[2] + 2.0).abs() - 2.1).abs() < 0.05, "at arm's length: {:?}", beasts(&w)[0].pos);
+        // hurt, it follows the player out of its land, 20 m beyond it and no further (seen here a step into its way
+        // back): home at a run, whole again
+        w.wild.as_mut().unwrap().beasts[0].hp = 5.0;
+        let mut gave_up = None;
+        for _ in 0..600 {
+            let z = beasts(&w)[0].pos[2];
+            w.players.get_mut(&1).unwrap().pos = [0.0, 2.0, z - 23.0];
+            w.step();
+            if beasts(&w)[0].evade {
+                gave_up = Some(beasts(&w)[0].pos[2]);
+                break;
+            }
+        }
+        let z = gave_up.expect("it gives up");
+        assert!((-30.3..=-29.7).contains(&z), "{z}");
+        assert_eq!(beasts(&w)[0].hp, 10.0);
+        steps(&mut w, 300);
+        let b = &beasts(&w)[0];
+        assert!(!b.evade && b.pos[0].hypot(b.pos[2]) <= 10.01 && b.hp == 10.0);
+    }
+
+    #[test]
+    fn a_creature_goes_round_a_boulder_to_its_prey() {
+        let mut w = world(r#"{"id": "t"}"#, 12.0);
+        w.dice = Box::new(fight::Fixed(vec![0.5], 0));
+        w.set_creatures(Some(creatures(7.0, 1)));
+        // a boulder of 1 m between the boar (7.07 m north of the middle) and the player
+        w.set_land(Some(crate::land::tests::land(&[], &[(0.0, -4.3, 2.0, 1, 0)], &[])));
+        let mut a = join(&mut w, 1, "ann");
+        w.players.get_mut(&1).unwrap().pos = [0.0, 2.0, -1.5];
+        let (mut aside, mut struck) = (0.0f32, false);
+        for _ in 0..300 {
+            w.step();
+            let b = &beasts(&w)[0];
+            aside = aside.max(b.pos[0].abs());
+            assert!(b.pos[0].hypot(b.pos[2] + 4.3) >= 1.04, "in the boulder: {:?}", b.pos);
+            struck |= texts(&mut a).iter().any(|m| m["t"] == "blow" && m["by"] == BEAST);
+            if struck {
+                break;
+            }
+        }
+        assert!(struck && aside > 1.0, "struck {struck}, aside {aside}");
+    }
+
+    #[test]
+    fn a_creature_that_finds_no_way_gives_up() {
+        let mut w = world(r#"{"id": "t"}"#, 12.0);
+        w.dice = Box::new(fight::Fixed(vec![0.5], 0));
+        w.set_creatures(Some(creatures(7.0, 1)));
+        // the player stands in a ring of boulders
+        let ring: Vec<(f32, f32, f32, u8, u8)> = (0..8).map(|i| { let a = i as f32 * std::f32::consts::TAU / 8.0; (a.sin() * 3.0, -1.5 + a.cos() * 3.0, 2.0, 1, 0) }).collect();
+        w.set_land(Some(crate::land::tests::land(&[], &ring, &[])));
+        let mut a = join(&mut w, 1, "ann");
+        w.players.get_mut(&1).unwrap().pos = [0.0, 2.0, -1.5];
+        let (mut after, mut gave_up) = (false, false);
+        for _ in 0..600 {
+            w.step();
+            let b = &beasts(&w)[0];
+            after |= b.aggro.is_some();
+            gave_up |= b.evade;
+            assert!(b.pos[0].hypot(b.pos[2] + 1.5) > 2.4, "through the ring: {:?}", b.pos);
+            assert!(texts(&mut a).iter().all(|m| m["t"] != "blow"));
+        }
+        assert!(after && gave_up);
+    }
+
+    /// what the creatures cost: 40 of them after a player in a wood of 400 trees
+    #[test]
+    fn forty_creatures_in_a_wood_cost_little() {
+        let mut w = world(r#"{"id": "t"}"#, 12.0);
+        w.dice = Box::new(fight::Fixed(vec![0.1, 0.7, 0.3, 0.9, 0.5, 0.2, 0.8], 0));
+        w.set_creatures(Some(creatures(30.0, 40)));
+        let mut seed = 7u32;
+        let mut rnd = || { seed = seed.wrapping_mul(1664525).wrapping_add(1013904223); (seed >> 8) as f32 / 16777216.0 };
+        let trees: Vec<(f32, f32, f32, u8)> = (0..400).map(|_| (rnd() * 40.0 - 20.0, rnd() * 40.0 - 20.0, 1.0 + rnd(), 0)).filter(|t| t.0.hypot(t.1 + 2.0) > 1.5).collect();
+        w.set_land(Some(crate::land::tests::land(&trees, &[], &[])));
+        let _a = join(&mut w, 1, "ann");
+        w.players.get_mut(&1).unwrap().pos = [0.0, 2.0, -2.0];
+        steps(&mut w, 2);
+        assert_eq!(beasts(&w).len(), 40);
+        let t = std::time::Instant::now();
+        let mut most = std::time::Duration::ZERO;
+        for i in 0..400 {
+            // (the player is kept on its feet and moves about, so ways are searched all the time)
+            let p = w.players.get_mut(&1).unwrap();
+            (p.hp, p.down_until) = (90.0, 0);
+            p.pos = [((i / 40) as f32 * 1.7).sin() * 8.0, 2.0, -2.0 + ((i / 40) as f32 * 1.1).cos() * 8.0];
+            let t1 = std::time::Instant::now();
+            w.step();
+            most = most.max(t1.elapsed());
+        }
+        let each = t.elapsed() / 400;
+        println!("40 creatures in a wood: {each:?} a tick, at most {most:?}");
+        assert!(each < std::time::Duration::from_millis(5), "{each:?} a tick");
+    }
+
+    #[test]
+    fn a_peaceful_creature_fights_back_and_its_death_counts_and_it_comes_back() {
+        let mut w = world(r#"{"id": "t"}"#, 12.0);
+        w.dice = Box::new(fight::Fixed(vec![0.5], 0));
+        w.set_creatures(Some(creatures(0.0, 1)));
+        let mut a = join(&mut w, 1, "ann");
+        // right before it (it stands 7.07 m north of the middle; a player looks north at yaw 0): it does nothing
+        w.players.get_mut(&1).unwrap().pos = [0.0, 2.0, -5.5];
+        w.players.get_mut(&1).unwrap().yaw = 0;
+        steps(&mut w, 60);
+        assert!(texts(&mut a).iter().all(|m| m["t"] != "blow"));
+        // struck (fists: 3), it strikes back
+        send(&mut w, 1, json!({"t": "hit", "on": BEAST}));
+        assert!(texts(&mut a).contains(&json!({"t": "blow", "by": 1, "on": BEAST, "how": "hit", "dmg": 3, "hp": 7, "max": 10, "skill": "unarmed", "hand": "main"})));
+        let (told, _) = until(&mut w, &mut a, 40, |m| m["t"] == "blow" && m["by"] == BEAST);
+        assert!(told.iter().any(|m| m["t"] == "blow" && m["by"] == BEAST && m["on"] == 1 && m["dmg"] == 6));
+        // three more blows fell it: it lies, counts in the codex and leaves its material (not what is worn, not what is unknown)
+        let mut told = Vec::new();
+        for _ in 0..3 {
+            steps(&mut w, 12);
+            send(&mut w, 1, json!({"t": "hit", "on": BEAST}));
+            told.extend(texts(&mut a));
+        }
+        assert!(told.contains(&json!({"t": "down", "id": BEAST})));
+        assert!(told.contains(&json!({"t": "loot", "got": [["scrap_iron", 1]]})));
+        let rec = told.iter().rev().find(|m| m["t"] == "rec").expect("the book anew");
+        assert_eq!((&rec["rec"]["cx"], &rec["rec"]["mat"]), (&json!({"boar": [1, 0]}), &json!({"scrap_iron": 1})));
+        // a fallen one is struck no more
+        steps(&mut w, 12);
+        send(&mut w, 1, json!({"t": "hit", "on": BEAST}));
+        assert!(texts(&mut a).iter().all(|m| m["t"] != "blow" || m["by"] != 1));
+        // the first rank's reward waits: into a skill the codex allows, once
+        send(&mut w, 1, json!({"t": "codex", "kind": "boar", "skill": "mace"}));
+        send(&mut w, 1, json!({"t": "codex", "kind": "boar", "skill": "sword"}));
+        send(&mut w, 1, json!({"t": "codex", "kind": "boar", "skill": "sword"}));
+        send(&mut w, 1, json!({"t": "codex", "kind": "wolf", "skill": "sword"}));
+        let told = texts(&mut a);
+        assert_eq!(told.iter().filter(|m| m["t"] == "no").map(|m| m["why"].as_str().unwrap()).collect::<Vec<_>>(),
+            vec!["that skill is not taught by this creature", "no codex reward is waiting there", "no codex reward is waiting there"]);
+        let rec = told.iter().find(|m| m["t"] == "rec").expect("the book anew");
+        assert_eq!((&rec["rec"]["cx"], &rec["rec"]["sk"]["sword"]), (&json!({"boar": [1, 1]}), &json!(8.0)));
+        // it lies two seconds and is gone; 25 seconds later another one is there
+        let (_, n) = until(&mut w, &mut a, 60, |m| m["t"] == "despawn" && m["id"] == BEAST);
+        assert!(n <= 41, "{n}");
+        assert!(beasts(&w).is_empty());
+        let (_, n) = until(&mut w, &mut a, 600, |m| m["t"] == "spawn" && m["kind"] == "beast");
+        assert!((495..=505).contains(&n), "{n}");
+        assert_eq!(beasts(&w)[0].id, BEAST + 1);
+    }
+
+    #[test]
+    fn a_creatures_maturity_makes_it_stronger() {
+        let mut w = world(r#"{"id": "t"}"#, 12.0);
+        w.dice = Box::new(fight::Fixed(vec![0.5], 0));
+        w.set_creatures(Some(creatures(0.0, 0)));
+        let mut a = join(&mut w, 1, "ann");
+        w.players.get_mut(&1).unwrap().yaw = 0;
+        // (dev) a young one and an elder, each 6 m before the player
+        send(&mut w, 1, json!({"t": "beast", "kind": "boar", "mat": 0}));
+        send(&mut w, 1, json!({"t": "beast", "kind": "boar", "mat": 3}));
+        send(&mut w, 1, json!({"t": "beast", "kind": "dragon"}));
+        steps(&mut w, 2);
+        let told = texts(&mut a);
+        let of = |id: u32| told.iter().find(|m| m["t"] == "spawn" && m["id"] == id).expect("a boar");
+        assert_eq!((&of(BEAST)["name"], &of(BEAST)["hp"], &of(BEAST)["scale"]), (&json!("Young Boar"), &json!([7, 7]), &json!(0.85)));
+        assert_eq!((&of(BEAST + 1)["name"], &of(BEAST + 1)["hp"], &of(BEAST + 1)["scale"]), (&json!("Elder Boar"), &json!([18, 18]), &json!(1.25)));
+        assert_eq!(beasts(&w).len(), 2);
+        // struck, the elder strikes back: 6 times 1.45
+        let y = w.players[&1].pos[1];
+        w.players.get_mut(&1).unwrap().pos = [0.0, y, -4.0];
+        send(&mut w, 1, json!({"t": "hit", "on": BEAST + 1}));
+        let (told, _) = until(&mut w, &mut a, 40, |m| m["t"] == "blow" && m["by"] == BEAST + 1);
+        assert!(told.iter().any(|m| m["t"] == "blow" && m["by"] == BEAST + 1 && m["dmg"] == 9));
+    }
+
+
+    // --- crafting (world/workshop.rs) ---
+
+    fn workshop(hour: f64) -> World {
+        let mut w = world(r#"{"id": "t", "benches": [{"id": "forge1", "kind": "forge", "at": [2, 1]}, {"id": "bench1", "kind": "bench", "at": [2, -1]}, {"id": "forge2", "kind": "forge", "at": [30, 0]}]}"#, hour);
+        w.rules = crate::craft::tests::rules();
+        w.set_craft(Some(crate::craft::Craft::of(crate::craft::tests::RULES).unwrap()));
+        w.dev = true;
+        w
+    }
+
+    fn why(rx: &mut mpsc::UnboundedReceiver<Out>) -> Option<String> {
+        texts(rx).iter().find(|m| m["t"] == "no").and_then(|m| m["why"].as_str().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn a_bar_is_made_at_the_forge_and_nowhere_else() {
+        let mut w = workshop(12.0);
+        w.rules.set_luck(vec![0.0]);
+        w.dice = Box::new(fight::Fixed(vec![0.2, 0.9], 0));
+        let (mut a, mut b) = (join(&mut w, 1, "ann"), join(&mut w, 2, "bob"));
+        steps(&mut w, 2);
+        (texts(&mut a), texts(&mut b));
+        // nothing to make it of; then the dev house gives the ore
+        send(&mut w, 1, json!({"t": "craft", "bench": "forge1", "recipe": "copper_bar", "bp": null}));
+        assert_eq!(why(&mut a).as_deref(), Some("not enough Copper Ore"));
+        send(&mut w, 1, json!({"t": "give", "item": "copper_ore", "n": 4}));
+        assert_eq!(texts(&mut a)[0]["rec"]["mat"]["copper_ore"], 4);
+        // the wrong bench, a bench too far, no such bench, no such recipe
+        for (bench, recipe, say) in [("bench1", "copper_bar", "you need a forge for that"), ("forge2", "copper_bar", "you are too far from the bench"),
+                                     ("anvil9", "copper_bar", "you need a forge for that"), ("forge1", "moon_blade", "there is no such recipe")] {
+            send(&mut w, 1, json!({"t": "craft", "bench": bench, "recipe": recipe}));
+            assert_eq!(why(&mut a).as_deref(), Some(say));
+        }
+        // begun: both see the work; while it lasts nothing else is begun
+        send(&mut w, 1, json!({"t": "craft", "bench": "forge1", "recipe": "copper_bar", "bp": null}));
+        let work = json!({"t": "work", "id": 1, "do": "forge", "dur": 2.0, "at": [2.0, 1.0]});
+        assert!(texts(&mut a).contains(&work) && texts(&mut b).contains(&work));
+        send(&mut w, 1, json!({"t": "craft", "bench": "forge1", "recipe": "copper_bar"}));
+        assert_eq!(why(&mut a).as_deref(), Some("you are already at it"));
+        steps(&mut w, 41);
+        let told = texts(&mut a);
+        let made = told.iter().find(|m| m["t"] == "made").expect("made");
+        assert_eq!(*made, json!({"t": "made", "recipe": "copper_bar", "ok": true, "item": null, "mat": ["copper_bar", 1], "q": null, "bp": null, "lost": [], "qr": null}));
+        let rec = &told.iter().find(|m| m["t"] == "rec").expect("the book anew")["rec"];
+        assert_eq!((rec["mat"]["copper_ore"].as_i64(), rec["mat"]["copper_bar"].as_i64(), rec["sk"]["smithing"].as_f64()), (Some(2), Some(1), Some(0.002)));
+        // a step away breaks it off: nothing is used up
+        send(&mut w, 1, json!({"t": "craft", "bench": "forge1", "recipe": "copper_bar"}));
+        steps(&mut w, 5);
+        w.players.get_mut(&1).unwrap().pos[0] += 0.8;
+        steps(&mut w, 60);
+        let told = texts(&mut a);
+        assert!(told.contains(&json!({"t": "work", "id": 1, "do": null})) && told.iter().all(|m| m["t"] != "made"));
+        assert_eq!(w.players[&1].book.mat["copper_ore"], 2);
+    }
+
+    #[test]
+    fn a_thing_is_made_with_its_blueprint_and_taken_apart_at_its_bench() {
+        let mut w = workshop(12.0);
+        let mut a = join(&mut w, 1, "ann");
+        steps(&mut w, 2);
+        for (item, n) in [("copper_bar", 4), ("oak_plank", 1)] {
+            send(&mut w, 1, json!({"t": "give", "item": item, "n": n}));
+        }
+        send(&mut w, 1, json!({"t": "craft", "bench": "forge1", "recipe": "copper_sword"}));
+        assert_eq!(why(&mut a).as_deref(), Some("you have no blueprint for it in your bag"));
+        send(&mut w, 1, json!({"t": "give", "item": "bp:copper_sword"}));
+        send(&mut w, 1, json!({"t": "give", "item": "bp:moon_blade"}));
+        let told = texts(&mut a);
+        assert_eq!(told.iter().filter(|m| m["t"] == "no").count(), 1);
+        let bp = told.iter().rev().find(|m| m["t"] == "rec").unwrap()["rec"]["bag"][1].clone();
+        assert_eq!(bp, json!([2, "bp:copper_sword", {"qr": 0}]));
+        // the rating rises (0.1, by 0.05 + 0.5 x 0.15), it succeeds (0.2), quality roll 0.5 at grade 0, no blueprint turns up
+        w.dice = Box::new(fight::Fixed(vec![0.1, 0.5, 0.2, 0.5, 0.9], 0));
+        send(&mut w, 1, json!({"t": "craft", "bench": "forge1", "recipe": "copper_sword", "bp": 2}));
+        steps(&mut w, 61);
+        let told = texts(&mut a);
+        let made = told.iter().find(|m| m["t"] == "made").expect("made");
+        assert_eq!(*made, json!({"t": "made", "recipe": "copper_sword", "ok": true, "item": [3, "copper_sword", {"q": 35.0}], "mat": null, "q": 35.0, "bp": null, "lost": [], "qr": 0.13}));
+        // taken apart: not while worn, not at the carpenter's, then half comes back
+        send(&mut w, 1, json!({"t": "wear", "uid": 3}));
+        send(&mut w, 1, json!({"t": "salvage", "bench": "forge1", "uid": 3}));
+        assert_eq!(why(&mut a).as_deref(), Some("take it off first"));
+        send(&mut w, 1, json!({"t": "unwear", "slot": "main"}));
+        send(&mut w, 1, json!({"t": "salvage", "bench": "bench1", "uid": 3}));
+        assert_eq!(why(&mut a).as_deref(), Some("you need a forge for that"));
+        send(&mut w, 1, json!({"t": "salvage", "bench": "forge1", "uid": 3}));
+        let told = texts(&mut a);
+        assert!(told.contains(&json!({"t": "loot", "got": [["copper_bar", 2], ["oak_plank", 1]]})));
+        let rec = &told.iter().find(|m| m["t"] == "rec").unwrap()["rec"];
+        assert_eq!((rec["mat"]["copper_bar"].as_i64(), rec["bag"].as_array().unwrap().len()), (Some(2), 2));
+        send(&mut w, 1, json!({"t": "salvage", "bench": "forge1", "uid": 3}));
+        assert_eq!(why(&mut a).as_deref(), Some("it is not in your bag"));
+    }
+
+    // --- gathering (world/harvest.rs) ---
+
+    /// a small land: an oak (0) by the spawn and a pine (1) far off; a boulder (0), a fern (1) and a pebble (2); a
+    /// tuft of daisies (0) and one of poppies (1)
+    fn the_land() -> crate::land::Land {
+        crate::land::tests::land(&[(1.5, 1.5, 1.0, 0), (30.0, 30.0, 1.0, 1)], &[(-3.0, 0.0, 1.0, 1, 0), (0.0, -2.0, 1.0, 2, 0), (0.0, 2.0, 0.2, 0, 0)], &[(0.5, -1.0, 0), (1.0, -1.0, 1)])
+    }
+
+    fn gathering(w: &mut World) {
+        w.set_gather(Some(crate::gather::Gather::of(crate::gather::tests::RULES, Some(crate::gather::tests::VEINS)).unwrap()));
+        w.set_land(Some(the_land()));
+    }
+
+    #[test]
+    fn a_tree_gives_its_wood_blow_by_blow_falls_at_the_last_and_stands_again() {
+        let mut w = world(r#"{"id": "t"}"#, 12.0);
+        w.dice = Box::new(fight::Fixed(vec![0.5], 0));
+        gathering(&mut w);
+        let (mut a, mut b) = (join(&mut w, 1, "ann"), join(&mut w, 2, "bob"));
+        let welcome = texts(&mut a).into_iter().find(|m| m["t"] == "welcome").unwrap();
+        assert_eq!((&welcome["spent"], &welcome["gone"]), (&json!([]), &json!({"tree": [], "plant": [], "clutter": []})));
+        steps(&mut w, 2);
+        texts(&mut b);
+        // begun: both see the work; while it lasts nothing is gained, and a second asking is refused
+        send(&mut w, 1, json!({"t": "gather", "tree": 0}));
+        let work = json!({"t": "work", "id": 1, "do": "chop", "dur": 2.0, "at": [1.5, 1.5], "tree": 0});
+        assert!(texts(&mut a).contains(&work));
+        assert!(texts(&mut b).contains(&work));
+        send(&mut w, 1, json!({"t": "gather", "tree": 0}));
+        steps(&mut w, 38);
+        let told = texts(&mut a);
+        assert_eq!(told.iter().filter(|m| m["t"] == "no").count(), 1);
+        assert!(told.iter().all(|m| m["t"] != "loot"));
+        // done after its 2 s: the wood (here: iron) in the book, the skill and the attributes learnt; the tree stands
+        steps(&mut w, 3);
+        let told = texts(&mut a);
+        assert!(told.contains(&json!({"t": "loot", "got": [["scrap_iron", 1]]})));
+        let rec = &told.iter().find(|m| m["t"] == "rec").expect("the book anew")["rec"];
+        assert_eq!((rec["mat"]["scrap_iron"].as_i64(), rec["sk"]["woodcutting"].as_f64(), rec["at"]["str"].as_f64()), (Some(1), Some(0.002), Some(0.0006)));
+        assert!(told.iter().all(|m| m["t"] != "gone" && m["t"] != "spent"));
+        // the blows are the tree's, whoever strikes: bob's two fell it, away from him; everyone is told
+        for round in 0..2 {
+            send(&mut w, 2, json!({"t": "gather", "tree": 0}));
+            steps(&mut w, 41);
+            assert!(texts(&mut b).contains(&json!({"t": "loot", "got": [["scrap_iron", 1]]})), "round {round}");
+            let gone = json!({"t": "gone", "what": "tree", "ids": [0], "fall": 0.785});
+            assert_eq!(texts(&mut a).contains(&gone), round == 1);
+        }
+        // felled: nothing to gather, nothing in the way, and a newcomer is told
+        send(&mut w, 1, json!({"t": "gather", "tree": 0}));
+        assert_eq!(why(&mut a).as_deref(), Some("there is nothing there"));
+        assert!(!w.land.as_ref().unwrap().hit(1.5, 1.5, 0.0));
+        let mut c = join(&mut w, 3, "cat");
+        assert_eq!(texts(&mut c).iter().find(|m| m["t"] == "welcome").unwrap()["gone"], json!({"tree": [0], "plant": [], "clutter": []}));
+        // after its 5 s it stands again, in the way as before, and gives
+        let (told, n) = until(&mut w, &mut c, 110, |m| m["t"] == "back");
+        assert!(told.contains(&json!({"t": "back", "what": "tree", "ids": [0]})) && n >= 55, "{n}");
+        assert!(w.land.as_ref().unwrap().hit(1.5, 1.5, 0.0));
+        send(&mut w, 2, json!({"t": "gather", "tree": 0}));
+        assert!(texts(&mut b).iter().any(|m| m["t"] == "work" && m["id"] == 2));
+    }
+
+    #[test]
+    fn nobody_walks_through_a_trunk_but_out_of_one() {
+        let mut w = world(r#"{"id": "t"}"#, 12.0);
+        gathering(&mut w);
+        let _a = join(&mut w, 1, "ann");
+        let at = |w: &World| [w.players[&1].pos[0], w.players[&1].pos[2]];
+        // the oak's trunk is 0.4 m round (0.25 m for the house): a step into it is not taken, one past it is
+        w.players.get_mut(&1).unwrap().pos = [1.5, 2.0, 2.0];
+        w.moved(1, mv(1.5, 1.7, 0));
+        assert_eq!(at(&w), [1.5, 2.0]);
+        w.moved(1, mv(1.8, 1.9, 0));
+        assert_eq!(at(&w), [1.8, 1.9]);
+        // one who stands in it (it grew again) walks out
+        w.players.get_mut(&1).unwrap().pos = [1.5, 2.0, 1.5];
+        w.moved(1, mv(1.5, 1.8, 0));
+        assert_eq!(at(&w), [1.5, 1.8]);
+        // felled, it is in nobody's way; a pebble and a fern never are
+        w.land.as_mut().unwrap().fell(0);
+        w.moved(1, mv(1.5, 1.5, 0));
+        assert_eq!(at(&w), [1.5, 1.5]);
+        w.players.get_mut(&1).unwrap().pos = [0.0, 2.0, 1.8];
+        w.moved(1, mv(0.0, 2.0, 0));
+        w.players.get_mut(&1).unwrap().pos = [0.0, 2.0, -1.8];
+        w.moved(1, mv(0.0, -2.0, 0));
+        assert_eq!(at(&w), [0.0, -2.0]);
+        // the boulder (0.5 m; 0.35 m for the house)
+        w.players.get_mut(&1).unwrap().pos = [-2.5, 2.0, 0.0];
+        w.moved(1, mv(-2.7, 0.0, 0));
+        assert_eq!(at(&w), [-2.5, 0.0]);
+    }
+
+    #[test]
+    fn flowers_and_ferns_are_picked_and_grow_again_and_a_rock_is_worked_out() {
+        let mut w = world(r#"{"id": "t"}"#, 12.0);
+        w.dice = Box::new(fight::Fixed(vec![0.5], 0));
+        gathering(&mut w);
+        let (mut a, mut b) = (join(&mut w, 1, "ann"), join(&mut w, 2, "bob"));
+        steps(&mut w, 1);
+        texts(&mut a);
+        // what is not there, the old way of asking, a thing too far: refused
+        for bad in [json!({"t": "gather", "tree": 7}), json!({"t": "gather", "plant": 9}), json!({"t": "gather", "clutter": 2}), json!({"t": "gather", "clutter": 99}), json!({"t": "gather", "kind": "tree", "at": [1.5, 1.5]})] {
+            send(&mut w, 1, bad.clone());
+            assert_eq!(why(&mut a).as_deref(), Some("there is nothing there"), "{bad}");
+        }
+        send(&mut w, 1, json!({"t": "gather", "tree": 1}));
+        assert_eq!(why(&mut a).as_deref(), Some("you are too far away to reach it"));
+        // the poppies want 20 herbalism, the pine 5 woodcutting
+        send(&mut w, 1, json!({"t": "gather", "plant": 1}));
+        assert_eq!(why(&mut a).as_deref(), Some("you need 20 herbalism for that"));
+        w.players.get_mut(&1).unwrap().pos = [29.0, 2.0, 30.0];
+        send(&mut w, 1, json!({"t": "gather", "tree": 1}));
+        assert_eq!(why(&mut a).as_deref(), Some("you need 5 woodcutting for that"));
+        w.players.get_mut(&1).unwrap().book.sk.insert("woodcutting".into(), 5.0);
+        send(&mut w, 1, json!({"t": "gather", "tree": 1}));
+        // (one blow fells the pine)
+        let (told, _) = until(&mut w, &mut a, 45, |m| m["t"] == "gone");
+        assert!(told.iter().any(|m| m["t"] == "loot") && told.contains(&json!({"t": "gone", "what": "tree", "ids": [1], "fall": 1.571})));
+        w.players.get_mut(&1).unwrap().pos = [0.0, 2.0, 0.0];
+        texts(&mut b);
+        // the daisies: picked once, gone for everyone, back after their 5 s
+        send(&mut w, 1, json!({"t": "gather", "plant": 0}));
+        assert!(texts(&mut a).contains(&json!({"t": "work", "id": 1, "do": "pick", "dur": 1.0, "at": [0.5, -1.0], "plant": 0})));
+        steps(&mut w, 21);
+        assert!(texts(&mut a).contains(&json!({"t": "loot", "got": [["scrap_iron", 1]]})));
+        assert!(texts(&mut b).contains(&json!({"t": "gone", "what": "plant", "ids": [0]})));
+        send(&mut w, 2, json!({"t": "gather", "plant": 0}));
+        assert_eq!(why(&mut b).as_deref(), Some("there is nothing there"));
+        // the fern: a thing of the clutter, back after its 4 s
+        send(&mut w, 2, json!({"t": "gather", "clutter": 1}));
+        steps(&mut w, 21);
+        let told = texts(&mut b);
+        assert!(told.contains(&json!({"t": "gone", "what": "clutter", "ids": [1]})) && told.iter().any(|m| m["t"] == "loot"));
+        assert_eq!(w.gone_now(), json!({"tree": [1], "plant": [0], "clutter": [1]}));
+        let (told, _) = until(&mut w, &mut b, 85, |m| m["t"] == "back" && m["what"] == "clutter");
+        assert!(told.contains(&json!({"t": "back", "what": "plant", "ids": [0]})));
+        // the boulder stays where it is: one take, then it is worked out for its 5 s (for everyone), then it gives again
+        w.players.get_mut(&1).unwrap().pos = [-1.5, 2.0, 0.0];
+        send(&mut w, 1, json!({"t": "gather", "clutter": 0}));
+        assert!(texts(&mut a).contains(&json!({"t": "work", "id": 1, "do": "mine", "dur": 1.0, "at": [-3.0, 0.0], "clutter": 0})));
+        steps(&mut w, 21);
+        let told = texts(&mut a);
+        assert!(told.contains(&json!({"t": "loot", "got": [["scrap_iron", 1]]})) && told.contains(&json!({"t": "spent", "clutter": 0, "for": 5.0})));
+        assert!(told.iter().all(|m| m["t"] != "gone") && w.land.as_ref().unwrap().hit(-3.0, 0.0, 0.0));
+        w.players.get_mut(&2).unwrap().pos = [-1.5, 2.0, 0.5];
+        send(&mut w, 2, json!({"t": "gather", "clutter": 0}));
+        let told = texts(&mut b);
+        assert!(told.iter().any(|m| m["t"] == "no" && m["why"] == "this rock is worked out for now") && told.iter().any(|m| m["t"] == "spent" && m["clutter"] == 0));
+        steps(&mut w, 101);
+        send(&mut w, 2, json!({"t": "gather", "clutter": 0}));
+        assert!(texts(&mut b).iter().any(|m| m["t"] == "work" && m["id"] == 2));
+    }
+
+    #[test]
+    fn a_step_away_or_a_blow_breaks_the_work_off() {
+        let mut w = world(r#"{"id": "t"}"#, 12.0);
+        w.dice = Box::new(fight::Fixed(vec![0.5], 0));
+        gathering(&mut w);
+        let mut a = join(&mut w, 1, "ann");
+        steps(&mut w, 1);
+        send(&mut w, 1, json!({"t": "gather", "tree": 0}));
+        steps(&mut w, 5);
+        w.players.get_mut(&1).unwrap().pos[0] += 0.8;
+        steps(&mut w, 60);
+        let told = texts(&mut a);
+        assert!(told.contains(&json!({"t": "work", "id": 1, "do": null})));
+        assert!(told.iter().all(|m| m["t"] != "loot" && m["t"] != "gone"));
+        // again, and struck meanwhile
+        send(&mut w, 1, json!({"t": "gather", "tree": 0}));
+        steps(&mut w, 5);
+        w.hurt(1, 5.0);
+        steps(&mut w, 60);
+        let told = texts(&mut a);
+        assert!(told.contains(&json!({"t": "work", "id": 1, "do": null})));
+        assert!(told.iter().all(|m| m["t"] != "loot"));
+        assert!(w.players[&1].book.mat.is_empty());
+    }
+
+    #[test]
+    fn a_vein_wants_one_near_the_tool_in_hand_and_its_skill() {
+        let mut w = world(r#"{"id": "t"}"#, 12.0);
+        w.dice = Box::new(fight::Fixed(vec![0.5], 0));
+        gathering(&mut w);
+        let mut a = join(&mut w, 1, "ann");
+        steps(&mut w, 1);
+        // the vein lies 10 m off: too far; a vein nobody knows, nothing named: nothing
+        send(&mut w, 1, json!({"t": "gather", "on": "v1"}));
+        assert_eq!(why(&mut a).as_deref(), Some("you are too far away to reach it"));
+        for bad in [json!({"t": "gather", "on": "v2"}), json!({"t": "gather"})] {
+            send(&mut w, 1, bad);
+            assert_eq!(why(&mut a).as_deref(), Some("there is nothing to gather"));
+        }
+        // by it, with empty hands: the tool is missing; with it in hand (here: the sword) the work begins and gives
+        w.players.get_mut(&1).unwrap().pos = [7.0, 2.0, 0.0];
+        send(&mut w, 1, json!({"t": "gather", "on": "v1"}));
+        assert!(why(&mut a).unwrap().contains("sword"));
+        send(&mut w, 1, json!({"t": "wear", "uid": 1}));
+        send(&mut w, 1, json!({"t": "gather", "on": "v1"}));
+        assert!(texts(&mut a).contains(&json!({"t": "work", "id": 1, "do": "mine", "dur": 2.0, "at": [10.0, 0.0]})));
+        steps(&mut w, 41);
+        let told = texts(&mut a);
+        assert!(told.contains(&json!({"t": "loot", "got": [["scrap_iron", 1]]})));
+        assert!(told.contains(&json!({"t": "spent", "kind": "copper", "at": null, "on": "v1", "for": 5.0})));
+        send(&mut w, 1, json!({"t": "gather", "on": "v1"}));
+        assert_eq!(why(&mut a).as_deref(), Some("there is nothing left here for now"));
+        // a vein that wants skill (`min`): refused until one has it
+        if let Some(h) = w.harvest.as_mut() {
+            h.min_of("copper", 10.0);
+        }
+        steps(&mut w, 101);
+        send(&mut w, 1, json!({"t": "gather", "on": "v1"}));
+        assert_eq!(why(&mut a).as_deref(), Some("you need 10 mining for that"));
+        w.players.get_mut(&1).unwrap().book.sk.insert("mining".into(), 10.0);
+        send(&mut w, 1, json!({"t": "gather", "on": "v1"}));
+        assert!(texts(&mut a).iter().any(|m| m["t"] == "work"));
+    }
+
+    const TALKERS: &str = r#"{"id": "t", "spawn": [0, 0, 0],
+        "npcs": [{"id": "sitter", "name": "Sitter", "pos": [3, 3], "lines": ["Fine day."], "body": {"gender": 1.0, "height": 0.5}, "day": [{"from": 0, "at": [3, 3]}]},
+                 {"id": "carrier", "name": "Carrier", "pos": [22, 0], "lines": ["Heavy, this."], "body": {"gender": 0.0, "height": 0.0}, "day": [{"from": 0, "at": [22, 0]}]}]}"#;
+    const ERRANDS: &str = r#"{"quests": {
+        "a_first": {"name": "A First Errand", "giver": "sitter", "offer": "Fetch wood and ask the carrier.", "wait": "Well?", "done": "Good.",
+            "goals": [{"type": "gather", "kind": "tree", "n": 1}, {"type": "talk", "to": "carrier", "say": "Tell her it is heavy."}],
+            "reward": {"mat": [["oak_log", 2]], "points": [["sword", 5]], "bp": [["copper_bar", 10]]}},
+        "b_second": {"name": "Iron for the Carrier", "giver": "sitter", "turnin": "carrier", "after": ["a_first"], "offer": "Bring him iron.", "wait": "Iron?", "done": "Thanks.",
+            "goals": [{"type": "have", "item": "scrap_iron", "n": 1, "take": true}], "reward": {"things": ["copper_sword"]}}
+    }}"#;
+
+    #[test]
+    fn a_villager_speaks_of_its_quest_and_it_is_taken_done_and_paid() {
+        const SITTER: u32 = places::NPC_ID0;
+        const CARRIER: u32 = places::NPC_ID0 + 1;
+        let mut w = world(TALKERS, 9.0);
+        w.rules = crate::craft::tests::rules();
+        w.dice = Box::new(fight::Fixed(vec![0.5], 0));
+        gathering(&mut w);
+        w.set_quests(Some(crate::quests::Quests::of(ERRANDS).unwrap()));
+        let mut a = join(&mut w, 1, "ann");
+        steps(&mut w, 1);
+        let marks = |told: &[Value]| told.iter().rev().find(|m| m["t"] == "marks").map(|m| m["marks"].clone());
+        let talk = |told: &[Value]| told.iter().rev().find(|m| m["t"] == "talk").cloned().expect("a talk");
+        let keys = |m: &Value| m["options"].as_array().map(|o| o.iter().map(|x| x["k"].as_str().unwrap().to_string()).collect::<Vec<_>>());
+        assert_eq!(marks(&texts(&mut a)), Some(json!({SITTER.to_string(): "!"})));
+        // the carrier has no matter: its line, as ever; too far from the sitter: nothing
+        send(&mut w, 1, json!({"t": "talk", "id": SITTER}));
+        assert!(texts(&mut a).is_empty());
+        send(&mut w, 1, json!({"t": "tp", "x": 22.0, "z": 1.0}));
+        send(&mut w, 1, json!({"t": "talk", "id": CARRIER}));
+        assert!(texts(&mut a).iter().any(|m| m["t"] == "say" && m["text"] == "Heavy, this."));
+        // the sitter offers; a choice out of turn is refused by closing; taken: told, the book anew, the mark gone
+        send(&mut w, 1, json!({"t": "tp", "x": 3.0, "z": 2.0}));
+        send(&mut w, 1, json!({"t": "choose", "id": SITTER, "k": "take:a_first"}));
+        assert!(texts(&mut a).iter().all(|m| m["t"] != "quest"), "not without the talk");
+        send(&mut w, 1, json!({"t": "talk", "id": SITTER}));
+        let m = talk(&texts(&mut a));
+        assert_eq!((m["name"].as_str(), m["text"].as_str(), keys(&m)), (Some("Sitter"), Some("Fetch wood and ask the carrier."), Some(vec!["take:a_first".into(), "bye".into()])));
+        send(&mut w, 1, json!({"t": "choose", "id": SITTER, "k": "in:a_first"}));
+        assert_eq!(talk(&texts(&mut a))["options"], Value::Null);
+        send(&mut w, 1, json!({"t": "talk", "id": SITTER}));
+        send(&mut w, 1, json!({"t": "choose", "id": SITTER, "k": "take:a_first"}));
+        let told = texts(&mut a);
+        assert!(told.contains(&json!({"t": "quest", "id": "a_first", "s": "on"})));
+        assert_eq!((talk(&told)["text"].as_str(), keys(&talk(&told))), (Some("Well?"), Some(vec!["bye".into()])));
+        assert_eq!(told.iter().rev().find(|m| m["t"] == "rec").unwrap()["rec"]["q"], json!({"a_first": {"s": "on", "p": [0, 0]}}));
+        assert_eq!(marks(&told), Some(json!({})));
+        send(&mut w, 1, json!({"t": "choose", "id": SITTER, "k": "bye"}));
+        assert_eq!(texts(&mut a), vec![json!({"t": "talk", "id": SITTER, "options": null})]);
+        // a take that gives counts; the word is still owed, so it is not ready
+        send(&mut w, 1, json!({"t": "gather", "tree": 0}));
+        let (told, _) = until(&mut w, &mut a, 60, |m| m["t"] == "loot");
+        assert!(told.iter().all(|m| m["t"] != "quest"));
+        assert_eq!(told.iter().rev().find(|m| m["t"] == "rec").unwrap()["rec"]["q"]["a_first"]["p"], json!([1, 0]));
+        // the carrier says its word: all is counted; walking away ends the talk; the sitter is marked
+        send(&mut w, 1, json!({"t": "tp", "x": 22.0, "z": 1.0}));
+        send(&mut w, 1, json!({"t": "talk", "id": CARRIER}));
+        let told = texts(&mut a);
+        assert!(told.contains(&json!({"t": "quest", "id": "a_first", "s": "ready"})));
+        assert_eq!((talk(&told)["text"].as_str(), keys(&talk(&told))), (Some("Tell her it is heavy."), Some(vec!["bye".into()])));
+        assert_eq!(marks(&told), Some(json!({SITTER.to_string(): "?"})));
+        send(&mut w, 1, json!({"t": "tp", "x": 3.0, "z": 2.0}));
+        steps(&mut w, 1);
+        assert!(texts(&mut a).contains(&json!({"t": "talk", "id": CARRIER, "options": null})));
+        // handed in: the reward of every kind, the next quest opens at the same villager
+        send(&mut w, 1, json!({"t": "talk", "id": SITTER}));
+        assert_eq!(keys(&talk(&texts(&mut a))), Some(vec!["in:a_first".into(), "bye".into()]));
+        send(&mut w, 1, json!({"t": "choose", "id": SITTER, "k": "in:a_first"}));
+        let told = texts(&mut a);
+        assert!(told.contains(&json!({"t": "quest", "id": "a_first", "s": "done", "got": {"things": [], "mat": [["oak_log", 2]], "bp": [["copper_bar", 10.0]], "points": [["sword", 5.0]]}})));
+        assert_eq!(talk(&told)["text"], "Good.");
+        let rec = &told.iter().rev().find(|m| m["t"] == "rec").unwrap()["rec"];
+        assert_eq!((rec["q"]["a_first"]["s"].as_str(), rec["mat"]["oak_log"].as_u64(), rec["sk"]["sword"].as_f64()), (Some("done"), Some(2), Some(5.0)));
+        assert!(rec["bag"].as_array().unwrap().iter().any(|e| e[1] == "bp:copper_bar" && e[2]["qr"] == 10.0));
+        assert_eq!(marks(&told), Some(json!({SITTER.to_string(): "!"})));
+        // the second: what is to be had is there already (the iron of the tree), handed in at the carrier, and taken
+        send(&mut w, 1, json!({"t": "choose", "id": SITTER, "k": "bye"}));
+        send(&mut w, 1, json!({"t": "talk", "id": SITTER}));
+        send(&mut w, 1, json!({"t": "choose", "id": SITTER, "k": "take:b_second"}));
+        assert_eq!(marks(&texts(&mut a)), Some(json!({CARRIER.to_string(): "?"})));
+        let iron = w.players[&1].book.mat["scrap_iron"];
+        send(&mut w, 1, json!({"t": "tp", "x": 22.0, "z": 1.0}));
+        steps(&mut w, 1);
+        send(&mut w, 1, json!({"t": "talk", "id": CARRIER}));
+        send(&mut w, 1, json!({"t": "choose", "id": CARRIER, "k": "in:b_second"}));
+        let told = texts(&mut a);
+        assert!(told.contains(&json!({"t": "quest", "id": "b_second", "s": "done", "got": {"things": ["copper_sword"], "mat": [], "bp": [], "points": []}})));
+        assert_eq!(w.players[&1].book.mat.get("scrap_iron").copied().unwrap_or(0), iron - 1);
+        assert_eq!(marks(&told), Some(json!({})));
+        // nothing more to speak of: the line again; gone and back, the book still knows
+        send(&mut w, 1, json!({"t": "choose", "id": CARRIER, "k": "bye"}));
+        send(&mut w, 1, json!({"t": "talk", "id": CARRIER}));
+        assert!(texts(&mut a).iter().any(|m| m["t"] == "say"));
+        w.event(Event::Leave { conn: 1 });
+        w.store.flush();
+        let mut a = join(&mut w, 2, "ann");
+        let q = texts(&mut a).iter().find(|m| m["t"] == "rec").unwrap()["rec"]["q"].clone();
+        assert_eq!((q["a_first"]["s"].as_str(), q["b_second"]["s"].as_str()), (Some("done"), Some("done")));
+        // (dev) a quest set back, and the marks with it
+        send(&mut w, 2, json!({"t": "quest", "id": "b_second", "set": "none"}));
+        assert_eq!(marks(&texts(&mut a)), Some(json!({SITTER.to_string(): "!"})));
+    }
+
+    #[test]
+    fn a_villager_with_two_matters_greets_and_lets_one_ask() {
+        const SITTER: u32 = places::NPC_ID0;
+        let mut w = world(TALKERS, 9.0);
+        w.rules = crate::craft::tests::rules();
+        w.set_quests(Some(crate::quests::Quests::of(&ERRANDS.replace(r#""after": ["a_first"], "#, "")).unwrap()));
+        let mut a = join(&mut w, 1, "ann");
+        send(&mut w, 1, json!({"t": "tp", "x": 3.0, "z": 2.0}));
+        texts(&mut a);
+        send(&mut w, 1, json!({"t": "talk", "id": SITTER}));
+        let told = texts(&mut a);
+        let m = told.iter().find(|m| m["t"] == "talk").unwrap();
+        assert_eq!(m["text"], "Fine day.");
+        assert_eq!(m["options"], json!([{"k": "ask:a_first", "label": "A First Errand"}, {"k": "ask:b_second", "label": "Iron for the Carrier"}, {"k": "bye", "label": "Farewell."}]));
+        send(&mut w, 1, json!({"t": "choose", "id": SITTER, "k": "ask:b_second"}));
+        let told = texts(&mut a);
+        let m = told.iter().find(|m| m["t"] == "talk").unwrap();
+        assert_eq!(m["text"], "Bring him iron.");
+        assert_eq!(m["options"][0], json!({"k": "take:b_second", "label": "I will do it."}));
+        assert!(told.iter().all(|m| m["t"] != "rec"), "asking changes nothing");
     }
 
     fn mv(x: f32, z: f32, yaw: u16) -> proto::Move {
@@ -1421,5 +3056,371 @@ mod tests {
         assert!(try_move(&mut w, 1.0));
         assert!(try_move(&mut w, 1.08));
         assert!(!try_move(&mut w, 0.88));
+    }
+
+    // --- the ability bar and the runes (world/spells.rs) ---
+
+    fn rune_world(place: &str) -> World {
+        let mut w = world(place, 12.0);
+        w.dice = Box::new(fight::Fixed(vec![0.5], 0));
+        w.set_runes(Some(crate::runes::Runes::of(crate::runes::tests::RUNES).unwrap()));
+        w.set_creatures(Some(creatures(0.0, 0)));
+        w
+    }
+
+    /// (dev) a thing given; its number in the bag
+    fn given(w: &mut World, conn: u64, id: &str) -> u32 {
+        send(w, conn, json!({"t": "give", "item": id}));
+        w.players[&conn].book.bag.iter().rev().find(|e| e.1 == id).expect("given").0
+    }
+
+    /// a rune given and put on a place of the bar
+    fn rune(w: &mut World, conn: u64, id: &str, i: usize) -> u32 {
+        let uid = given(w, conn, id);
+        send(w, conn, json!({"t": "slot", "i": i, "uid": uid}));
+        uid
+    }
+
+    /// a grown boar with so many hit points, standing at (x, z)
+    fn boar_at(w: &mut World, x: f32, z: f32, hp: f32) -> u32 {
+        send(w, 1, json!({"t": "beast", "kind": "boar", "mat": 1}));
+        let b = w.wild.as_mut().unwrap().beasts.last_mut().unwrap();
+        (b.pos[0], b.pos[2], b.hp, b.max) = (x, z, hp, hp);
+        b.id
+    }
+
+    fn by_me(told: &[Value], t: &str) -> Vec<Value> {
+        told.iter().filter(|m| m["t"] == t && m["by"] == 1).cloned().collect()
+    }
+
+    #[test]
+    fn a_rune_goes_on_a_place_of_the_bar_moves_and_comes_off() {
+        let mut w = rune_world(r#"{"id": "t"}"#);
+        let mut a = join(&mut w, 1, "ann");
+        let first = texts(&mut a);
+        let rec = first.iter().find(|m| m["t"] == "rec").expect("the book");
+        assert_eq!(rec["rec"]["bar"], json!([null, null, null, null, null, null]));
+        let (h, v) = (given(&mut w, 1, "rune_heavy"), given(&mut w, 1, "rune_venom"));
+        texts(&mut a);
+        let mut bar = |w: &mut World, i: Value, uid: Value| {
+            send(w, 1, json!({"t": "slot", "i": i, "uid": uid}));
+            texts(&mut a).pop().expect("an answer")
+        };
+        assert_eq!(bar(&mut w, json!(0), json!(h))["rec"]["bar"], json!([h, null, null, null, null, null]));
+        // onto another place: it leaves the first; another rune there is replaced; a place is emptied
+        assert_eq!(bar(&mut w, json!(2), json!(h))["rec"]["bar"], json!([null, null, h, null, null, null]));
+        assert_eq!(bar(&mut w, json!(0), json!(v))["rec"]["bar"], json!([v, null, h, null, null, null]));
+        assert_eq!(bar(&mut w, json!(2), json!(v))["rec"]["bar"], json!([null, null, v, null, null, null]));
+        assert_eq!(bar(&mut w, json!(2), Value::Null)["rec"]["bar"], json!([null, null, null, null, null, null]));
+        // no such place; a sword is no rune; nor is what one does not have
+        assert_eq!(bar(&mut w, json!(6), json!(h))["t"], "no");
+        assert_eq!(bar(&mut w, json!(0), json!(1)), json!({"t": "no", "why": "that is no rune of yours"}));
+        assert_eq!(bar(&mut w, json!(0), json!(999))["t"], "no");
+        // the bar is kept with the book
+        bar(&mut w, json!(5), json!(h));
+        assert_eq!(w.players[&1].saved().book.unwrap().bar, vec![None, None, None, None, None, Some(h)]);
+    }
+
+    #[test]
+    fn a_heavy_blow_does_more_waits_its_cooldown_and_runes_say_what_they_need() {
+        let mut w = rune_world(r#"{"id": "t"}"#);
+        let mut a = join(&mut w, 1, "ann");
+        w.moved(1, mv(0.0, 0.0, 0));
+        rune(&mut w, 1, "rune_heavy", 0);
+        rune(&mut w, 1, "rune_cleave", 1);
+        rune(&mut w, 1, "rune_bash", 2);
+        rune(&mut w, 1, "rune_salve", 4);
+        texts(&mut a);
+        let mut cast = |w: &mut World, i: u32| {
+            send(w, 1, json!({"t": "cast", "i": i}));
+            texts(&mut a)
+        };
+        let no = |why: &str| vec![json!({"t": "no", "why": why})];
+        assert_eq!(cast(&mut w, 3), no("no rune in that place"));
+        assert_eq!(cast(&mut w, 1), no("needs sword or axe"));
+        assert_eq!(cast(&mut w, 2), no("needs a shield in the left hand"));
+        assert_eq!(cast(&mut w, 4), no("needs Herbalist level 0.5"));
+        w.players.get_mut(&1).unwrap().book.sk.insert("herbalism".into(), 100.0);
+        assert_eq!(cast(&mut w, 4), no("needs a Wild Herb"));
+        send(&mut w, 1, json!({"t": "wear", "uid": 1}));
+        assert_eq!(cast(&mut w, 1).last().unwrap(), &no("needs Swordsman (damage) level 1")[0]);
+        w.players.get_mut(&1).unwrap().book.sk.insert("sword".into(), 300.0);
+        // nothing to strike: no blow, and no cooldown either
+        assert_eq!(cast(&mut w, 1), no("No foe in reach."));
+        assert_eq!(cast(&mut w, 0), no("No foe in reach."));
+        send(&mut w, 1, json!({"t": "unwear", "slot": "main"}));
+        assert_eq!(w.rules.stats(&w.players[&1].book)["weapon"], "Fists");
+        // a boar before her: her fists do 3, the heavy blow 3 * 1.7 = 5
+        let boar = boar_at(&mut w, 0.0, -2.0, 100.0);
+        cast(&mut w, 3);
+        let told = cast(&mut w, 0);
+        assert_eq!(told[0], json!({"t": "cast", "by": 1, "i": 0, "rune": "rune_heavy", "cd": 6.0, "on": [boar]}));
+        assert_eq!(told[1], json!({"t": "blow", "by": 1, "on": boar, "how": "hit", "dmg": 5, "hp": 95, "max": 100, "skill": "rune_heavy"}));
+        // while the cooldown runs a request is passed over without a word; 0.4 s before its end it is taken
+        assert!(cast(&mut w, 0).is_empty());
+        steps(&mut w, 100);
+        assert!(by_me(&cast(&mut w, 0), "cast").is_empty());
+        steps(&mut w, 13);
+        let told = cast(&mut w, 0);
+        assert_eq!(by_me(&told, "cast").len(), 1);
+        assert_eq!(by_me(&told, "blow")[0]["hp"], 90);
+        // one who is down uses none
+        w.players.get_mut(&1).unwrap().down_until = u32::MAX;
+        send(&mut w, 1, json!({"t": "cast", "i": 0, "on": boar}));
+        w.players.get_mut(&1).unwrap().down_until = 0;
+        steps(&mut w, 125);
+        assert_eq!(by_me(&cast(&mut w, 0), "cast").len(), 1, "the request while down started no cooldown");
+    }
+
+    #[test]
+    fn a_cleave_strikes_those_before_one_the_nearest_first() {
+        let mut w = rune_world(r#"{"id": "t"}"#);
+        let mut a = join(&mut w, 1, "ann");
+        w.moved(1, mv(0.0, 0.0, 0));
+        send(&mut w, 1, json!({"t": "wear", "uid": 1}));
+        w.players.get_mut(&1).unwrap().book.sk.insert("sword".into(), 300.0);
+        rune(&mut w, 1, "rune_cleave", 0);
+        let ahead = boar_at(&mut w, 0.0, -2.0, 100.0);
+        let aside = boar_at(&mut w, 1.0, -1.5, 100.0);
+        let behind = boar_at(&mut w, 0.0, 2.0, 100.0);
+        let far = boar_at(&mut w, 0.0, -5.0, 100.0);
+        texts(&mut a);
+        send(&mut w, 1, json!({"t": "cast", "i": 0}));
+        let told = texts(&mut a);
+        assert_eq!(told[0], json!({"t": "cast", "by": 1, "i": 0, "rune": "rune_cleave", "cd": 9.0, "on": [aside, ahead]}));
+        // the sword does 6 (4 to 7), a cleave 6 * 0.8 = 5 on each
+        let blows = by_me(&told, "blow");
+        assert_eq!(blows.len(), 2);
+        assert!(blows.iter().all(|b| b["dmg"] == 5 && b["hp"] == 95 && b["skill"] == "rune_cleave" && b["how"] == "hit"), "{blows:?}");
+        assert_eq!((&blows[0]["on"], &blows[1]["on"]), (&json!(aside), &json!(ahead)));
+        let hp = |id: u32| beasts(&w).iter().find(|b| b.id == id).unwrap().hp;
+        assert_eq!((hp(behind), hp(far)), (100.0, 100.0));
+    }
+
+    #[test]
+    fn a_stunned_creature_stands_and_does_not_bite_then_goes_on() {
+        let mut w = rune_world(r#"{"id": "t"}"#);
+        let mut a = join(&mut w, 1, "ann");
+        w.moved(1, mv(0.0, 0.0, 0));
+        let shield = given(&mut w, 1, "oak_shield");
+        send(&mut w, 1, json!({"t": "wear", "uid": shield}));
+        rune(&mut w, 1, "rune_bash", 0);
+        let boar = boar_at(&mut w, 0.0, -2.5, 100.0);
+        texts(&mut a);
+        // the bash: her fists' 3 * 0.6 = 2, and two seconds of doing nothing
+        send(&mut w, 1, json!({"t": "cast", "i": 0, "on": boar}));
+        let told = texts(&mut a);
+        assert_eq!(told[1], json!({"t": "blow", "by": 1, "on": boar, "how": "hit", "dmg": 2, "hp": 98, "max": 100, "skill": "rune_bash"}));
+        assert_eq!(told[2], json!({"t": "state", "id": boar, "stun": 2.0}));
+        let at = beasts(&w)[0].pos;
+        steps(&mut w, 39);
+        assert_eq!(beasts(&w)[0].pos, at);
+        assert!(!texts(&mut a).iter().any(|m| m["t"] == "blow" && m["by"] == boar), "it does not bite while stunned");
+        // then it comes for whoever struck it, and bites
+        let (_, n) = until(&mut w, &mut a, 30, |m| m["t"] == "blow" && m["by"] == boar && m["on"] == 1);
+        assert!(n <= 10, "{n}");
+        assert_ne!(beasts(&w)[0].pos, at);
+    }
+
+    #[test]
+    fn a_stunned_raider_stands_and_does_not_strike_then_goes_on() {
+        let mut w = rune_world(r#"{"id": "t", "spawn": [0, 0, 0], "raid": {"from": [[0, 6]], "front": [0, 3]}}"#);
+        w.set_foes(Some(foes(500.0, 5, 0)));
+        let mut a = join(&mut w, 1, "ann");
+        w.moved(1, mv(0.0, 0.0, 32768));
+        let shield = given(&mut w, 1, "oak_shield");
+        send(&mut w, 1, json!({"t": "wear", "uid": shield}));
+        rune(&mut w, 1, "rune_bash", 0);
+        // the raider comes and strikes; its next blow would fall 1.45 s later
+        until(&mut w, &mut a, 400, |m| m["t"] == "blow" && m["by"] == FOE);
+        send(&mut w, 1, json!({"t": "cast", "i": 0, "on": FOE}));
+        let told = texts(&mut a);
+        assert_eq!(by_me(&told, "blow")[0]["skill"], "rune_bash");
+        assert!(told.contains(&json!({"t": "state", "id": FOE, "stun": 2.0})));
+        let at = w.gate.as_ref().unwrap().foes[0].pos;
+        steps(&mut w, 39);
+        assert_eq!(w.gate.as_ref().unwrap().foes[0].pos, at);
+        assert!(!texts(&mut a).iter().any(|m| m["t"] == "blow" && m["by"] == FOE), "it does not strike while stunned");
+        let (_, n) = until(&mut w, &mut a, 30, |m| m["t"] == "blow" && m["by"] == FOE && m["on"] == 1);
+        assert!(n <= 3, "{n}");
+    }
+
+    #[test]
+    fn venom_ticks_four_times_and_can_fell() {
+        let mut w = rune_world(r#"{"id": "t"}"#);
+        let mut a = join(&mut w, 1, "ann");
+        w.moved(1, mv(0.0, 0.0, 0));
+        rune(&mut w, 1, "rune_venom", 0);
+        let boar = boar_at(&mut w, 0.0, -2.0, 100.0);
+        texts(&mut a);
+        // the blow does 3; the poison a third of it (1 at least) each second, four times, as her blows
+        send(&mut w, 1, json!({"t": "cast", "i": 0, "on": boar}));
+        let mut told = texts(&mut a);
+        assert_eq!(by_me(&told, "blow")[0]["hp"], 97);
+        told.clear();
+        let mut at = Vec::new();
+        for n in 1..=200 {
+            w.step();
+            for m in texts(&mut a) {
+                if m["skill"] == "poison" {
+                    at.push(n);
+                    told.push(m);
+                }
+            }
+        }
+        assert_eq!(at, vec![20, 40, 60, 80]);
+        assert_eq!(told[0], json!({"t": "blow", "by": 1, "on": boar, "how": "hit", "dmg": 1, "hp": 96, "max": 100, "skill": "poison"}));
+        assert_eq!(told[3]["hp"], 93);
+        // a boar nearly spent: the first tick fells it; it counts and leaves its material as any she felled
+        w.wild.as_mut().unwrap().beasts[0].hp = 4.0;
+        send(&mut w, 1, json!({"t": "cast", "i": 0, "on": boar}));
+        assert_eq!(by_me(&texts(&mut a), "blow")[0]["hp"], 1);
+        let (told, n) = until(&mut w, &mut a, 30, |m| m["t"] == "down" && m["id"] == boar);
+        assert_eq!(n, 20);
+        assert!(told.contains(&json!({"t": "blow", "by": 1, "on": boar, "how": "hit", "dmg": 1, "hp": 0, "max": 100, "skill": "poison"})));
+        assert!(told.contains(&json!({"t": "down", "id": boar})) && told.contains(&json!({"t": "loot", "got": [["scrap_iron", 1]]})));
+        assert_eq!(w.players[&1].book.cx["boar"][0], 1);
+        steps(&mut w, 100);
+        assert!(!texts(&mut a).iter().any(|m| m["skill"] == "poison"), "the poison ends with it");
+        assert!(w.dots.is_empty());
+    }
+
+    #[test]
+    fn a_battle_cry_makes_every_blow_more_for_its_time() {
+        let mut w = rune_world(r#"{"id": "t"}"#);
+        let mut a = join(&mut w, 1, "ann");
+        w.moved(1, mv(0.0, 0.0, 0));
+        rune(&mut w, 1, "rune_battlecry", 0);
+        rune(&mut w, 1, "rune_heavy", 1);
+        let boar = boar_at(&mut w, 0.0, -2.0, 100.0);
+        texts(&mut a);
+        send(&mut w, 1, json!({"t": "cast", "i": 0}));
+        assert_eq!(texts(&mut a), vec![json!({"t": "cast", "by": 1, "i": 0, "rune": "rune_battlecry", "cd": 30.0, "on": []}), json!({"t": "buff", "id": 1, "mul": 1.3, "for": 8.0})]);
+        // the plain blow: 3 * 1.3 = 4; the heavy one: 3 * 1.7 * 1.3 = 7
+        send(&mut w, 1, json!({"t": "hit", "on": boar}));
+        assert_eq!(by_me(&texts(&mut a), "blow")[0]["dmg"], 4);
+        send(&mut w, 1, json!({"t": "cast", "i": 1, "on": boar}));
+        assert_eq!(by_me(&texts(&mut a), "blow")[0]["dmg"], 7);
+        // eight seconds on it is over
+        steps(&mut w, 159);
+        texts(&mut a);
+        send(&mut w, 1, json!({"t": "hit", "on": boar}));
+        assert_eq!(by_me(&texts(&mut a), "blow")[0]["dmg"], 4);
+        steps(&mut w, 12);
+        texts(&mut a);
+        send(&mut w, 1, json!({"t": "hit", "on": boar}));
+        assert_eq!(by_me(&texts(&mut a), "blow")[0]["dmg"], 3);
+    }
+
+    #[test]
+    fn the_salve_heals_the_friend_before_one_or_oneself_and_uses_a_herb() {
+        let mut w = rune_world(r#"{"id": "t"}"#);
+        let (mut a, mut b) = (join(&mut w, 1, "ann"), join(&mut w, 2, "bob"));
+        w.moved(1, mv(0.0, 0.0, 0));
+        w.moved(2, mv(0.0, -3.0, 0));
+        rune(&mut w, 1, "rune_salve", 0);
+        send(&mut w, 1, json!({"t": "give", "item": "wild_herb", "n": 2}));
+        w.players.get_mut(&1).unwrap().book.sk.insert("herbalism".into(), 100.0);
+        w.players.get_mut(&2).unwrap().hp = 50.0;
+        steps(&mut w, 2);
+        (texts(&mut a), texts(&mut b));
+        // herbalist level 1: 20 + 4 = 24 for bob, who stands before her; a herb is gone, and she learns of herbs
+        send(&mut w, 1, json!({"t": "cast", "i": 0}));
+        let told = texts(&mut a);
+        assert_eq!(told[0], json!({"t": "cast", "by": 1, "i": 0, "rune": "rune_salve", "cd": 8.0, "on": [2]}));
+        assert_eq!(told[1], json!({"t": "heal", "by": 1, "on": [2], "n": 24}));
+        assert!(texts(&mut b).contains(&json!({"t": "heal", "by": 1, "on": [2], "n": 24})));
+        assert_eq!(w.players[&2].hp, 74.0);
+        let book = &w.players[&1].book;
+        assert_eq!(book.mat["wild_herb"], 1);
+        assert!(book.sk["herbalism"] > 100.0 && book.at["int"] > 0.0, "{:?} {:?}", book.sk, book.at);
+        // bob gone far off: naming him fails and costs nothing; with nobody before her she heals herself
+        steps(&mut w, 160);
+        send(&mut w, 2, json!({"t": "tp", "x": 60.0, "z": 0.0}));
+        w.players.get_mut(&1).unwrap().hp = 50.0;
+        texts(&mut a);
+        send(&mut w, 1, json!({"t": "cast", "i": 0, "on": 2}));
+        assert_eq!(texts(&mut a), vec![json!({"t": "no", "why": "too far away"})]);
+        send(&mut w, 1, json!({"t": "cast", "i": 0}));
+        let told = texts(&mut a);
+        assert_eq!(told[1], json!({"t": "heal", "by": 1, "on": [1], "n": 24}));
+        assert_eq!(w.players[&1].hp, 74.0);
+        assert!(!w.players[&1].book.mat.contains_key("wild_herb"));
+        steps(&mut w, 160);
+        texts(&mut a);
+        send(&mut w, 1, json!({"t": "cast", "i": 0}));
+        assert_eq!(texts(&mut a), vec![json!({"t": "no", "why": "needs a Wild Herb"})]);
+    }
+
+    #[test]
+    fn a_taunt_turns_the_foes_about_to_the_one_who_calls() {
+        let mut w = rune_world(GATE);
+        w.set_foes(Some(foes(500.0, 5, 0)));
+        let mut a = join(&mut w, 1, "ann");
+        w.moved(1, mv(4.0, 12.0, 0));
+        let shield = given(&mut w, 1, "oak_shield");
+        send(&mut w, 1, json!({"t": "wear", "uid": shield}));
+        rune(&mut w, 1, "rune_taunt", 0);
+        // the raider goes for the guard, not for her
+        until(&mut w, &mut a, 900, |m| m["t"] == "blow" && m["by"] == FOE && m["on"] == GUARD_ID);
+        // she steps up, three metres beside it (the guard went to meet it); a boar on its way home, six metres from her
+        let f = w.gate.as_ref().unwrap().foes[0].pos;
+        send(&mut w, 1, json!({"t": "tp", "x": f[0] + 3.0, "z": f[2]}));
+        let boar = boar_at(&mut w, f[0] + 3.0, f[2] - 6.0, 100.0);
+        w.wild.as_mut().unwrap().beasts[0].evade = true;
+        texts(&mut a);
+        send(&mut w, 1, json!({"t": "cast", "i": 0}));
+        let told = texts(&mut a);
+        assert_eq!((&told[0]["t"], &told[0]["rune"], &told[0]["cd"]), (&json!("cast"), &json!("rune_taunt"), &json!(12.0)));
+        let on = told[0]["on"].as_array().unwrap();
+        assert!(on.contains(&json!(FOE)) && on.contains(&json!(boar)), "{on:?}");
+        assert_eq!(w.gate.as_ref().unwrap().foes[0].aggro, Some(1));
+        assert_eq!((beasts(&w)[0].aggro, beasts(&w)[0].evade), (Some(1), false));
+        // both come for her
+        until(&mut w, &mut a, 200, |m| m["t"] == "blow" && m["by"] == FOE && m["on"] == 1);
+        until(&mut w, &mut a, 200, |m| m["t"] == "blow" && m["by"] == boar && m["on"] == 1);
+    }
+
+    #[test]
+    fn a_rune_gains_a_rank_by_use_and_then_does_more_and_comes_back_sooner() {
+        let mut w = rune_world(r#"{"id": "t"}"#);
+        let mut a = join(&mut w, 1, "ann");
+        w.moved(1, mv(0.0, 0.0, 0));
+        let uid = rune(&mut w, 1, "rune_heavy", 0);
+        let boar = boar_at(&mut w, 0.0, -20.0, 1000.0);
+        texts(&mut a);
+        let extra = |w: &World| w.players[&1].book.bag.iter().find(|e| e.0 == uid).unwrap().2.clone();
+        // a blow at a named foe out of reach goes into the air: a use all the same
+        send(&mut w, 1, json!({"t": "cast", "i": 0, "on": boar}));
+        assert_eq!(texts(&mut a), vec![json!({"t": "cast", "by": 1, "i": 0, "rune": "rune_heavy", "cd": 6.0, "on": []})]);
+        assert_eq!(extra(&w), json!({"rk": 1, "rx": 1}));
+        // the book is told anew by the usual rule
+        let (told, _) = until(&mut w, &mut a, 50, |m| m["t"] == "rec");
+        assert!(told.last().unwrap()["rec"]["bag"].as_array().unwrap().contains(&json!([uid, "rune_heavy", {"rk": 1, "rx": 1}])));
+        // the second use (this rule's number) makes it rank 2
+        let near = |w: &mut World| w.wild.as_mut().unwrap().beasts[0].pos = [0.0, 2.0, -2.0];
+        steps(&mut w, 120);
+        texts(&mut a);
+        near(&mut w);
+        send(&mut w, 1, json!({"t": "cast", "i": 0, "on": boar}));
+        let told = texts(&mut a);
+        assert_eq!(told[0]["cd"], 6.0);
+        assert!(told.contains(&json!({"t": "rank", "uid": uid, "rune": "rune_heavy", "rk": 2, "text": "Rune of the Heavy Blow is rank 2 now"})));
+        assert_eq!(extra(&w), json!({"rk": 2, "rx": 0}));
+        // rank 2 comes back in 6 * 0.97 = 5.8 s; rank 5 in 5.3 s and does 3 * 1.7 * 1.24 = 6
+        steps(&mut w, 120);
+        texts(&mut a);
+        near(&mut w);
+        send(&mut w, 1, json!({"t": "cast", "i": 0, "on": boar}));
+        assert_eq!(by_me(&texts(&mut a), "cast")[0]["cd"], 5.8);
+        w.players.get_mut(&1).unwrap().book.bag.iter_mut().find(|e| e.0 == uid).unwrap().2 = json!({"rk": 5, "rx": 0});
+        steps(&mut w, 120);
+        texts(&mut a);
+        near(&mut w);
+        send(&mut w, 1, json!({"t": "cast", "i": 0, "on": boar}));
+        let told = texts(&mut a);
+        assert_eq!(by_me(&told, "cast")[0]["cd"], 5.3);
+        assert_eq!(by_me(&told, "blow")[0]["dmg"], 6);
+        assert_eq!(extra(&w), json!({"rk": 5, "rx": 1}));
     }
 }

@@ -1,0 +1,313 @@
+{
+ "about": "What may be gathered and what it gives (the old game's GATHER, rpg.js; the house decides: server). yields: [item, chance, more per profession level]; a second piece comes with chance more*level. charges: how often a thing gives before it is spent; spent: seconds until it is back; reach: metres; at: attribute points learnt beside the skill.",
+ "kinds": {
+  "tree": {
+   "name": "Tree",
+   "prof": "woodcutter",
+   "skill": "woodcutting",
+   "do": "chop",
+   "time": 1.2,
+   "tool": "axe",
+   "level": 0,
+   "yields": [
+    [
+     "oak_log",
+     1,
+     0.15
+    ]
+   ],
+   "spent": 90,
+   "charges": 3,
+   "reach": 5,
+   "at": {
+    "str": 0.3,
+    "sta": 0.2
+   }
+  },
+  "herb": {
+   "name": "Wild Herbs",
+   "prof": "herbalist",
+   "skill": "herbalism",
+   "do": "pick",
+   "time": 1.2,
+   "tool": "sickle",
+   "level": 0,
+   "yields": [
+    [
+     "wild_herb",
+     1,
+     0.15
+    ],
+    [
+     "flax",
+     0.35,
+     0.05
+    ]
+   ],
+   "spent": 90,
+   "charges": 3,
+   "reach": 5,
+   "at": {
+    "dex": 0.3,
+    "int": 0.2
+   }
+  },
+  "flax": {
+   "name": "Flax",
+   "prof": "herbalist",
+   "skill": "herbalism",
+   "do": "pick",
+   "time": 1.2,
+   "tool": "sickle",
+   "level": 0,
+   "yields": [
+    [
+     "flax",
+     1,
+     0.15
+    ]
+   ],
+   "spent": 90,
+   "charges": 3,
+   "reach": 5,
+   "at": {
+    "dex": 0.3,
+    "int": 0.2
+   }
+  },
+  "copper": {
+   "name": "Copper Vein",
+   "prof": "miner",
+   "skill": "mining",
+   "do": "mine",
+   "time": 1.2,
+   "tool": "pick",
+   "yields": [
+    [
+     "copper_ore",
+     1,
+     0.1
+    ],
+    [
+     "stone_block",
+     0.3,
+     0.05
+    ]
+   ],
+   "spent": 90,
+   "charges": 3,
+   "reach": 5,
+   "at": {
+    "str": 0.4,
+    "sta": 0.2
+   },
+   "min": 10
+  },
+  "tin": {
+   "name": "Tin Vein",
+   "prof": "miner",
+   "skill": "mining",
+   "do": "mine",
+   "time": 1.2,
+   "tool": "pick",
+   "yields": [
+    [
+     "tin_ore",
+     1,
+     0.1
+    ],
+    [
+     "stone_block",
+     0.3,
+     0.05
+    ]
+   ],
+   "spent": 90,
+   "charges": 3,
+   "reach": 5,
+   "at": {
+    "str": 0.4,
+    "sta": 0.2
+   },
+   "min": 30
+  },
+  "iron": {
+   "name": "Iron Vein",
+   "prof": "miner",
+   "skill": "mining",
+   "do": "mine",
+   "time": 1.2,
+   "tool": "pick",
+   "yields": [
+    [
+     "iron_ore",
+     1,
+     0.08
+    ],
+    [
+     "stone_block",
+     0.3,
+     0.05
+    ]
+   ],
+   "spent": 90,
+   "charges": 3,
+   "reach": 5,
+   "at": {
+    "str": 0.5,
+    "sta": 0.2
+   },
+   "min": 60
+  },
+  "stone": {
+   "name": "Quarry Stone",
+   "prof": "miner",
+   "skill": "mining",
+   "do": "mine",
+   "time": 1.2,
+   "tool": "pick",
+   "yields": [
+    [
+     "stone_block",
+     1,
+     0.2
+    ]
+   ],
+   "spent": 90,
+   "charges": 3,
+   "reach": 5,
+   "at": {
+    "str": 0.4,
+    "sta": 0.2
+   },
+   "min": 0
+  }
+ },
+ "trees": {
+  "oak": {
+   "item": "oak_log",
+   "min": 0,
+   "hits": 3,
+   "back": 1800
+  },
+  "pine": {
+   "item": "pine_log",
+   "min": 5,
+   "hits": 3,
+   "back": 1800
+  },
+  "swamp": {
+   "item": "swamp_wood",
+   "min": 15,
+   "hits": 3,
+   "back": 1800
+  },
+  "dead": {
+   "item": "dead_wood",
+   "min": 30,
+   "hits": 3,
+   "back": 1800
+  },
+  "palm": {
+   "item": "palm_wood",
+   "min": 60,
+   "hits": 3,
+   "back": 1800
+  },
+  "fey": {
+   "item": "feywood",
+   "min": 100,
+   "hits": 3,
+   "back": 1800
+  }
+ },
+ "plants": {
+  "daisy": {
+   "item": "daisy",
+   "min": 0,
+   "back": 600
+  },
+  "chamomile": {
+   "item": "chamomile",
+   "min": 3,
+   "back": 600
+  },
+  "yarrow": {
+   "item": "yarrow",
+   "min": 6,
+   "back": 600
+  },
+  "flax": {
+   "item": "flax",
+   "min": 10,
+   "back": 600
+  },
+  "sage": {
+   "item": "sage",
+   "min": 15,
+   "back": 600
+  },
+  "poppy": {
+   "item": "poppy",
+   "min": 20,
+   "back": 600
+  },
+  "stjohns": {
+   "item": "stjohns",
+   "min": 30,
+   "back": 600
+  },
+  "comfrey": {
+   "item": "comfrey",
+   "min": 40,
+   "back": 600
+  },
+  "marigold": {
+   "item": "marigold",
+   "min": 50,
+   "back": 600
+  },
+  "fern": {
+   "item": "fern",
+   "min": 60,
+   "back": 600
+  },
+  "valerian": {
+   "item": "valerian",
+   "min": 75,
+   "back": 600
+  },
+  "foxglove": {
+   "item": "foxglove",
+   "min": 100,
+   "back": 600
+  },
+  "nightshade": {
+   "item": "nightshade",
+   "min": 150,
+   "back": 600
+  },
+  "flyagaric": {
+   "item": "flyagaric",
+   "min": 200,
+   "back": 600
+  }
+ },
+ "rocks": {
+  "boulder": {
+   "item": "rough_stone",
+   "min": 0,
+   "back": 600
+  },
+  "cliff": {
+   "item": "rough_stone",
+   "min": 0,
+   "back": 600
+  },
+  "stone": {
+   "item": "rough_stone",
+   "min": 0,
+   "back": 600
+  }
+ }
+}

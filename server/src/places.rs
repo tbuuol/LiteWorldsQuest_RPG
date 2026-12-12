@@ -60,7 +60,16 @@ pub struct Npc {
     /// its anim (without the talking) as last seen, and the tick it became that: for a newcomer's "since"
     pub anim_seen: u8,
     pub anim_tick: u32,
+    /// what it is at the gate: ROLE_GUARD, ROLE_PRIEST, or 0 (a villager like any other)
+    pub role: u8,
+    /// the priest's blessing, where the place gives it
+    pub ae: Option<Ae>,
+    /// it fights (or lies struck down): the gate fight moves it, its day waits (world/gate.rs)
+    pub fight: bool,
 }
+
+pub const ROLE_GUARD: u8 = 1;
+pub const ROLE_PRIEST: u8 = 2;
 
 /// how far before a seat one stands (where the feet are while sitting; metres), where no place file says it
 /// ("clips": {"sit_ahead": m}, the clips' own measure)
@@ -193,6 +202,40 @@ struct NpcFile {
     day: Vec<StageFile>,
     #[serde(default)]
     body: Option<BodyFile>,
+    /// the priest's blessing of the gate (the old game's numbers, kept in the place file)
+    #[serde(default)]
+    ae: Option<Ae>,
+}
+
+/// The blessing of the gate: with at least `min` raiders within `radius` of him the priest calls it down, every
+/// `every` seconds at most: friends there are healed by `heal`, raiders burn for `dmg`.
+#[derive(Deserialize, Clone, Copy)]
+pub struct Ae {
+    pub radius: f32,
+    pub min: usize,
+    pub every: f32,
+    pub heal: f32,
+    pub dmg: f32,
+}
+
+/// where raiders come from and what they make for ({from: [[x, z]], front: [x, z]})
+#[derive(Deserialize)]
+struct RaidFile {
+    from: Vec<[f32; 2]>,
+    front: [f32; 2],
+}
+
+#[derive(Deserialize)]
+struct BenchFile {
+    id: String,
+    kind: String,
+    at: [f32; 2],
+}
+
+#[derive(Deserialize)]
+struct DummyFile {
+    id: String,
+    at: [f32; 2],
 }
 
 #[derive(Deserialize)]
@@ -284,8 +327,17 @@ struct PlaceFile {
     stores: Vec<things::StoreFile>,
     #[serde(default)]
     seats: Vec<SeatFile>,
+    /// practice dummies: things one may strike ({id, at, yaw})
+    #[serde(default)]
+    dummies: Vec<DummyFile>,
+    /// benches things are made at ({id, kind: the station, at})
+    #[serde(default)]
+    benches: Vec<BenchFile>,
     #[serde(default)]
     clips: Option<ClipsFile>,
+    /// the gate fight: where raiders appear and the point before the main gate they make for
+    #[serde(default)]
+    raid: Option<RaidFile>,
 }
 
 /// ids of villagers start here, far above any player id
@@ -315,6 +367,12 @@ pub struct Places {
     /// what lies about (wood, buckets) in the places' stores
     pub things: Things,
     pub seats: Vec<Seat>,
+    /// practice dummies: (id, x, z)
+    pub dummies: Vec<(String, f32, f32)>,
+    /// benches things are made at: (id, kind, x, z)
+    pub benches: Vec<(String, String, f32, f32)>,
+    /// the gate fight: the points raiders appear at, and the point before the main gate they make for
+    pub raid: Option<(Vec<[f32; 2]>, [f32; 2])>,
     /// seconds it takes to get up from a seat (the clip's length)
     pub stand_up: f32,
     /// how far before a seat one stands (metres)
@@ -390,6 +448,9 @@ impl Places {
             npcs: Vec::new(),
             things: Things::default(),
             seats: Vec::new(),
+            dummies: Vec::new(),
+            benches: Vec::new(),
+            raid: None,
             stand_up: STAND_UP,
             sit_ahead: SIT_AHEAD,
         }
@@ -417,6 +478,12 @@ impl Places {
                 let (x, z) = (s.at[0] + ox, s.at[1] + oz);
                 out.things.add_store(s, [x, ground.height(x, z), z]);
             }
+            for d in p.dummies {
+                out.dummies.push((d.id, d.at[0] + ox, d.at[1] + oz));
+            }
+            for b in p.benches {
+                out.benches.push((b.id, b.kind, b.at[0] + ox, b.at[1] + oz));
+            }
             for s in p.seats {
                 out.seats.push(Seat { id: s.id, at: [s.at[0] + ox, s.at[1] + oz], yaw: s.yaw, lift: s.lift, open: s.open });
             }
@@ -438,7 +505,11 @@ impl Places {
             if let (None, Some([x, z, yaw])) = (out.spawn, p.spawn) {
                 out.spawn = Some([x + ox, z + oz, yaw]);
             }
-            for n in p.npcs.into_iter().chain(p.guards).chain(p.priest) {
+            if let Some(r) = p.raid.filter(|r| !r.from.is_empty() && out.raid.is_none()) {
+                out.raid = Some((r.from.iter().map(|[x, z]| [x + ox, z + oz]).collect(), [r.front[0] + ox, r.front[1] + oz]));
+            }
+            let all = p.npcs.into_iter().map(|n| (0, n)).chain(p.guards.into_iter().map(|n| (ROLE_GUARD, n))).chain(p.priest.map(|n| (ROLE_PRIEST, n)));
+            for (role, n) in all {
                 let (x, z) = (n.pos[0] + ox, n.pos[1] + oz);
                 let pos = [x, ground.height(x, z), z];
                 let yaw = match n.look_at.or(n.face) {
@@ -527,6 +598,9 @@ impl Places {
                     op_done: None,
                     anim_seen: u8::MAX,
                     anim_tick: 0,
+                    role,
+                    ae: n.ae,
+                    fight: false,
                 });
             }
         }
@@ -549,7 +623,7 @@ impl Places {
     }
 
     /// is the way grid's cell at (x, z) free? (beyond the grid everything is)
-    fn cell_free(&self, x: f32, z: f32) -> bool {
+    pub fn cell_free(&self, x: f32, z: f32) -> bool {
         let (cx, cz) = (((x - self.x0) / WAY_CELL).floor(), ((z - self.z0) / WAY_CELL).floor());
         if self.w == 0 || cx < 0.0 || cz < 0.0 || cx as usize >= self.w {
             return true;

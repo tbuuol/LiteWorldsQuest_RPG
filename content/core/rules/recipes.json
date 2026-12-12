@@ -1,0 +1,2268 @@
+{
+ "about": "Crafting, carried over from the old game (rpg.js at e467c82) by tools/bake/recipes.py. recipes: each makes n of 'makes' (a material or part: n into the materials; a thing to wear: one into the bag with its quality q; a rune ('rune'): one with rank 1 + floor(grade * 2.99)) at its station, from 'needs', by one whose profession 'prof' is at least 'level'. blueprint true: the maker must hold the bag entry 'bp:<recipe id>' ({qr: 0..100}); the best one held is used. Every recipe needs one (user 2026-12-12; the old table's mark 'known' is not carried over). 'time': seconds a craft takes (own choice; the old game made things at once). quality: master = recipe.master, else quality.master[level], else level + masterPlus. grade = skillShare * clamp((prof level - level) / (master - level), 0, 1) + qrShare * qr / 100. A craft succeeds if roll < successMin + successSpan * grade. A thing to wear gets q = round((min + span * grade * roll^power) * 10) / 10 (per cent; its dmg and def are scaled by q / 100, at least 1). A failure takes failLoss of each need (floor, at least 1) and teaches failLearn of the effort. A craft teaches learnBase + learnPerLevel * level points of the recipe's skill plus quality.at[skill] attribute points, by the effort of the recipe's level against one's own. blueprint: drop = chance that a successful craft finds a blueprint (qr 0): with chance 'own' of the craft's own profession, else of another one, its recipe's level drawn from tiers [[levels from the crafted recipe's, weight], ...] (only levels that profession has; none near: its nearest level below); one already held can drop too. qrChance: chance per use (success or failure) that the used blueprint's qr rises by qrStep[0] + roll * (qrStep[1] - qrStep[0]), up to qrMax, two decimals. salvage: a thing of the bag (not worn) is taken apart at its station: a thing a recipe makes gives 'back' of each need (floor, at least 1); a found thing gives salvage.found[item]; a rune gives salvage.runes[its ability] (each essence + floor(rank / 3)) and with chance runeBlueprint its blueprint. It teaches 'learn' points at effort 'effort' of the recipe's skill ('skill' for a found thing, runecraft for a rune). salvage.at: the station for a found thing by its slot or model ('rune' for runes; a made thing: its recipe's station).",
+ "stations": {
+  "forge": {
+   "name": "Forge",
+   "skill": "smithing"
+  },
+  "bench": {
+   "name": "Carpenter's Bench",
+   "skill": "woodworking"
+  },
+  "loom": {
+   "name": "Loom",
+   "skill": "tailoring"
+  },
+  "jewel": {
+   "name": "Jeweler's Bench",
+   "skill": "jewelcrafting"
+  },
+  "rune": {
+   "name": "Rune Table",
+   "skill": "runecraft"
+  }
+ },
+ "recipes": {
+  "copper_bar": {
+   "name": "Copper Bar",
+   "makes": "copper_bar",
+   "n": 1,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "copper_ore",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "refine"
+  },
+  "iron_bar": {
+   "name": "Iron Bar",
+   "makes": "iron_bar",
+   "n": 1,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "iron_ore",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "refine"
+  },
+  "tin_bar": {
+   "name": "Tin Bar",
+   "makes": "tin_bar",
+   "n": 1,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "tin_ore",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "refine"
+  },
+  "bronze_bar": {
+   "name": "Bronze Bar",
+   "makes": "bronze_bar",
+   "n": 2,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "copper_bar",
+     2
+    ],
+    [
+     "tin_bar",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "refine"
+  },
+  "oak_plank": {
+   "name": "Oak Plank",
+   "makes": "oak_plank",
+   "n": 2,
+   "station": "bench",
+   "prof": "carpenter",
+   "skill": "woodworking",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "oak_log",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "refine"
+  },
+  "deer_leather": {
+   "name": "Deer Leather",
+   "makes": "deer_leather",
+   "n": 1,
+   "station": "loom",
+   "prof": "tailor",
+   "skill": "tailoring",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "deer_hide",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "refine"
+  },
+  "boar_leather": {
+   "name": "Boar Leather",
+   "makes": "boar_leather",
+   "n": 1,
+   "station": "loom",
+   "prof": "tailor",
+   "skill": "tailoring",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "boar_hide",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "refine"
+  },
+  "linen_thread": {
+   "name": "Linen Thread",
+   "makes": "linen_thread",
+   "n": 2,
+   "station": "loom",
+   "prof": "tailor",
+   "skill": "tailoring",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "flax",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "refine"
+  },
+  "linen_cloth": {
+   "name": "Linen Cloth",
+   "makes": "linen_cloth",
+   "n": 1,
+   "station": "loom",
+   "prof": "tailor",
+   "skill": "tailoring",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "linen_thread",
+     3
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "refine"
+  },
+  "copper_wire": {
+   "name": "Copper Wire",
+   "makes": "copper_wire",
+   "n": 3,
+   "station": "jewel",
+   "prof": "jeweler",
+   "skill": "jewelcrafting",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "copper_bar",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "refine"
+  },
+  "copper_blade": {
+   "name": "Copper Blade",
+   "makes": "copper_blade",
+   "n": 1,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "copper_bar",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "part"
+  },
+  "sword_hilt": {
+   "name": "Sword Hilt",
+   "makes": "sword_hilt",
+   "n": 1,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "copper_bar",
+     1
+    ],
+    [
+     "leather_strap",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "part"
+  },
+  "rivets": {
+   "name": "Copper Rivets",
+   "makes": "rivets",
+   "n": 6,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "copper_bar",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "part"
+  },
+  "buckle": {
+   "name": "Buckle",
+   "makes": "buckle",
+   "n": 2,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "copper_bar",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "part"
+  },
+  "wooden_handle": {
+   "name": "Wooden Handle",
+   "makes": "wooden_handle",
+   "n": 2,
+   "station": "bench",
+   "prof": "carpenter",
+   "skill": "woodworking",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "oak_plank",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "part"
+  },
+  "shield_boards": {
+   "name": "Shield Boards",
+   "makes": "shield_boards",
+   "n": 1,
+   "station": "bench",
+   "prof": "carpenter",
+   "skill": "woodworking",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "oak_plank",
+     3
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "part"
+  },
+  "antler_buttons": {
+   "name": "Antler Buttons",
+   "makes": "antler_buttons",
+   "n": 4,
+   "station": "bench",
+   "prof": "carpenter",
+   "skill": "woodworking",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "antler",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "part"
+  },
+  "leather_strap": {
+   "name": "Leather Strap",
+   "makes": "leather_strap",
+   "n": 3,
+   "station": "loom",
+   "prof": "tailor",
+   "skill": "tailoring",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "deer_leather",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "part"
+  },
+  "fur_lining": {
+   "name": "Fur Lining",
+   "makes": "fur_lining",
+   "n": 1,
+   "station": "loom",
+   "prof": "tailor",
+   "skill": "tailoring",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "hare_pelt",
+     2
+    ],
+    [
+     "linen_thread",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "part"
+  },
+  "ring_setting": {
+   "name": "Ring Setting",
+   "makes": "ring_setting",
+   "n": 1,
+   "station": "jewel",
+   "prof": "jeweler",
+   "skill": "jewelcrafting",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "copper_wire",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "part"
+  },
+  "clasp": {
+   "name": "Clasp",
+   "makes": "clasp",
+   "n": 2,
+   "station": "jewel",
+   "prof": "jeweler",
+   "skill": "jewelcrafting",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "copper_wire",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "part"
+  },
+  "ring_mold": {
+   "name": "Ring Mould",
+   "makes": "ring_mold",
+   "n": 1,
+   "station": "jewel",
+   "prof": "jeweler",
+   "skill": "jewelcrafting",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "stone_block",
+     1
+    ],
+    [
+     "copper_bar",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "part"
+  },
+  "antler_beads": {
+   "name": "Antler Beads",
+   "makes": "antler_beads",
+   "n": 4,
+   "station": "jewel",
+   "prof": "jeweler",
+   "skill": "jewelcrafting",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "antler",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "part"
+  },
+  "polished_tusk": {
+   "name": "Polished Tusk",
+   "makes": "polished_tusk",
+   "n": 1,
+   "station": "jewel",
+   "prof": "jeweler",
+   "skill": "jewelcrafting",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "boar_tusk",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "part"
+  },
+  "bronze_blade": {
+   "name": "Bronze Blade",
+   "makes": "bronze_blade",
+   "n": 1,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "bronze_bar",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "part"
+  },
+  "bronze_rivets": {
+   "name": "Bronze Rivets",
+   "makes": "bronze_rivets",
+   "n": 6,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "bronze_bar",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "part"
+  },
+  "bronze_buckle": {
+   "name": "Bronze Buckle",
+   "makes": "bronze_buckle",
+   "n": 2,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "bronze_bar",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "part"
+  },
+  "bronze_sword": {
+   "name": "Bronze Sword",
+   "makes": "bronze_sword",
+   "n": 1,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "bronze_blade",
+     1
+    ],
+    [
+     "sword_hilt",
+     1
+    ],
+    [
+     "bronze_rivets",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "bronze_axe": {
+   "name": "Bronze Axe",
+   "makes": "bronze_axe",
+   "n": 1,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "bronze_bar",
+     2
+    ],
+    [
+     "wooden_handle",
+     1
+    ],
+    [
+     "bronze_rivets",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "bronze_mace": {
+   "name": "Bronze Mace",
+   "makes": "bronze_mace",
+   "n": 1,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "bronze_bar",
+     3
+    ],
+    [
+     "wooden_handle",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "bronze_helm": {
+   "name": "Bronze Helm",
+   "makes": "bronze_helm",
+   "n": 1,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "bronze_bar",
+     2
+    ],
+    [
+     "linen_cloth",
+     1
+    ],
+    [
+     "bronze_rivets",
+     4
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "bronze_bracers": {
+   "name": "Bronze Bracers",
+   "makes": "bronze_bracers",
+   "n": 1,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "bronze_bar",
+     2
+    ],
+    [
+     "leather_strap",
+     2
+    ],
+    [
+     "bronze_buckle",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "bronze_shield": {
+   "name": "Bronze-rimmed Shield",
+   "makes": "bronze_shield",
+   "n": 1,
+   "station": "bench",
+   "prof": "carpenter",
+   "skill": "woodworking",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "shield_boards",
+     1
+    ],
+    [
+     "bronze_bar",
+     1
+    ],
+    [
+     "bronze_rivets",
+     4
+    ],
+    [
+     "leather_strap",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "studded_vest": {
+   "name": "Studded Vest",
+   "makes": "studded_vest",
+   "n": 1,
+   "station": "loom",
+   "prof": "tailor",
+   "skill": "tailoring",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "boar_leather",
+     2
+    ],
+    [
+     "bronze_rivets",
+     6
+    ],
+    [
+     "linen_thread",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "bronze_wire": {
+   "name": "Bronze Wire",
+   "makes": "bronze_wire",
+   "n": 3,
+   "station": "jewel",
+   "prof": "jeweler",
+   "skill": "jewelcrafting",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "bronze_bar",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "part"
+  },
+  "bronze_setting": {
+   "name": "Bronze Setting",
+   "makes": "bronze_setting",
+   "n": 1,
+   "station": "jewel",
+   "prof": "jeweler",
+   "skill": "jewelcrafting",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "bronze_wire",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "part"
+  },
+  "bronze_ring": {
+   "name": "Bronze Ring",
+   "makes": "bronze_ring",
+   "n": 1,
+   "station": "jewel",
+   "prof": "jeweler",
+   "skill": "jewelcrafting",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "bronze_bar",
+     1
+    ],
+    [
+     "ring_mold",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "bronze_amulet": {
+   "name": "Bronze Tusk Amulet",
+   "makes": "bronze_amulet",
+   "n": 1,
+   "station": "jewel",
+   "prof": "jeweler",
+   "skill": "jewelcrafting",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "bronze_wire",
+     2
+    ],
+    [
+     "polished_tusk",
+     1
+    ],
+    [
+     "clasp",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "bronze_charm": {
+   "name": "Bronze Charm",
+   "makes": "bronze_charm",
+   "n": 1,
+   "station": "jewel",
+   "prof": "jeweler",
+   "skill": "jewelcrafting",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "bronze_setting",
+     1
+    ],
+    [
+     "antler_beads",
+     2
+    ],
+    [
+     "leather_strap",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "rune_blank": {
+   "name": "Blank Rune",
+   "makes": "rune_blank",
+   "n": 1,
+   "station": "jewel",
+   "prof": "jeweler",
+   "skill": "jewelcrafting",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "stone_block",
+     1
+    ],
+    [
+     "copper_wire",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "part"
+  },
+  "rune_heavy": {
+   "name": "Rune: Heavy Blow",
+   "makes": "rune_heavy",
+   "n": 1,
+   "station": "rune",
+   "prof": "runecrafter",
+   "skill": "runecraft",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "rune_blank",
+     1
+    ],
+    [
+     "glyph_strike",
+     1
+    ],
+    [
+     "essence_might",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item",
+   "rune": true
+  },
+  "rune_salve": {
+   "name": "Rune: Herbal Salve",
+   "makes": "rune_salve",
+   "n": 1,
+   "station": "rune",
+   "prof": "runecrafter",
+   "skill": "runecraft",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "rune_blank",
+     1
+    ],
+    [
+     "glyph_mend",
+     1
+    ],
+    [
+     "essence_life",
+     2
+    ],
+    [
+     "wild_herb",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item",
+   "rune": true
+  },
+  "rune_cleave": {
+   "name": "Rune: Cleave",
+   "makes": "rune_cleave",
+   "n": 1,
+   "station": "rune",
+   "prof": "runecrafter",
+   "skill": "runecraft",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "rune_blank",
+     1
+    ],
+    [
+     "glyph_sweep",
+     1
+    ],
+    [
+     "essence_might",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item",
+   "rune": true
+  },
+  "rune_crush": {
+   "name": "Rune: Crush",
+   "makes": "rune_crush",
+   "n": 1,
+   "station": "rune",
+   "prof": "runecrafter",
+   "skill": "runecraft",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "rune_blank",
+     1
+    ],
+    [
+     "glyph_strike",
+     1
+    ],
+    [
+     "essence_might",
+     1
+    ],
+    [
+     "essence_guard",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item",
+   "rune": true
+  },
+  "rune_bash": {
+   "name": "Rune: Shield Bash",
+   "makes": "rune_bash",
+   "n": 1,
+   "station": "rune",
+   "prof": "runecrafter",
+   "skill": "runecraft",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "rune_blank",
+     1
+    ],
+    [
+     "glyph_bind",
+     1
+    ],
+    [
+     "essence_guard",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item",
+   "rune": true
+  },
+  "rune_taunt": {
+   "name": "Rune: Taunt",
+   "makes": "rune_taunt",
+   "n": 1,
+   "station": "rune",
+   "prof": "runecrafter",
+   "skill": "runecraft",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "rune_blank",
+     1
+    ],
+    [
+     "glyph_call",
+     1
+    ],
+    [
+     "essence_guard",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item",
+   "rune": true
+  },
+  "rune_webshot": {
+   "name": "Rune: Web Shot",
+   "makes": "rune_webshot",
+   "n": 1,
+   "station": "rune",
+   "prof": "runecrafter",
+   "skill": "runecraft",
+   "level": 2,
+   "master": null,
+   "needs": [
+    [
+     "rune_blank",
+     1
+    ],
+    [
+     "glyph_bind",
+     1
+    ],
+    [
+     "essence_venom",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item",
+   "rune": true
+  },
+  "rune_venom": {
+   "name": "Rune: Venom Strike",
+   "makes": "rune_venom",
+   "n": 1,
+   "station": "rune",
+   "prof": "runecrafter",
+   "skill": "runecraft",
+   "level": 2,
+   "master": null,
+   "needs": [
+    [
+     "rune_blank",
+     1
+    ],
+    [
+     "glyph_strike",
+     1
+    ],
+    [
+     "essence_venom",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item",
+   "rune": true
+  },
+  "rune_battlecry": {
+   "name": "Rune: Battle Cry",
+   "makes": "rune_battlecry",
+   "n": 1,
+   "station": "rune",
+   "prof": "runecrafter",
+   "skill": "runecraft",
+   "level": 2,
+   "master": null,
+   "needs": [
+    [
+     "rune_blank",
+     1
+    ],
+    [
+     "glyph_call",
+     1
+    ],
+    [
+     "essence_might",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item",
+   "rune": true
+  },
+  "rune_whirlwind": {
+   "name": "Rune: Whirlwind",
+   "makes": "rune_whirlwind",
+   "n": 1,
+   "station": "rune",
+   "prof": "runecrafter",
+   "skill": "runecraft",
+   "level": 2,
+   "master": null,
+   "needs": [
+    [
+     "rune_blank",
+     1
+    ],
+    [
+     "glyph_sweep",
+     1
+    ],
+    [
+     "essence_might",
+     3
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item",
+   "rune": true
+  },
+  "copper_longknife": {
+   "name": "Copper Longknife",
+   "makes": "copper_longknife",
+   "n": 1,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "copper_blade",
+     1
+    ],
+    [
+     "sword_hilt",
+     1
+    ],
+    [
+     "rivets",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "hunters_jerkin": {
+   "name": "Hunter's Jerkin",
+   "makes": "hunters_jerkin",
+   "n": 1,
+   "station": "loom",
+   "prof": "tailor",
+   "skill": "tailoring",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "deer_leather",
+     2
+    ],
+    [
+     "leather_strap",
+     1
+    ],
+    [
+     "antler_buttons",
+     4
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "furlined_gloves": {
+   "name": "Fur-lined Gloves",
+   "makes": "furlined_gloves",
+   "n": 1,
+   "station": "loom",
+   "prof": "tailor",
+   "skill": "tailoring",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "fur_lining",
+     1
+    ],
+    [
+     "deer_leather",
+     1
+    ],
+    [
+     "linen_thread",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "linen_trousers": {
+   "name": "Linen Trousers",
+   "makes": "linen_trousers",
+   "n": 1,
+   "station": "loom",
+   "prof": "tailor",
+   "skill": "tailoring",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "linen_cloth",
+     2
+    ],
+    [
+     "buckle",
+     1
+    ],
+    [
+     "linen_thread",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "buckler_board": {
+   "name": "Board Buckler",
+   "makes": "buckler_board",
+   "n": 1,
+   "station": "bench",
+   "prof": "carpenter",
+   "skill": "woodworking",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "shield_boards",
+     1
+    ],
+    [
+     "leather_strap",
+     1
+    ],
+    [
+     "rivets",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "antler_pendant": {
+   "name": "Antler Pendant",
+   "makes": "antler_pendant",
+   "n": 1,
+   "station": "jewel",
+   "prof": "jeweler",
+   "skill": "jewelcrafting",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "antler_beads",
+     4
+    ],
+    [
+     "clasp",
+     1
+    ],
+    [
+     "leather_strap",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "hares_foot_charm": {
+   "name": "Hare's Foot Charm",
+   "makes": "hares_foot_charm",
+   "n": 1,
+   "station": "jewel",
+   "prof": "jeweler",
+   "skill": "jewelcrafting",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "hare_foot",
+     1
+    ],
+    [
+     "ring_setting",
+     1
+    ],
+    [
+     "leather_strap",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "copper_band": {
+   "name": "Copper Band",
+   "makes": "copper_band",
+   "n": 1,
+   "station": "jewel",
+   "prof": "jeweler",
+   "skill": "jewelcrafting",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "copper_bar",
+     1
+    ],
+    [
+     "ring_mold",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "copper_sword": {
+   "name": "Copper Sword",
+   "makes": "copper_sword",
+   "n": 1,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "copper_blade",
+     1
+    ],
+    [
+     "sword_hilt",
+     1
+    ],
+    [
+     "rivets",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "copper_axe": {
+   "name": "Copper Axe",
+   "makes": "copper_axe",
+   "n": 1,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "copper_bar",
+     2
+    ],
+    [
+     "wooden_handle",
+     1
+    ],
+    [
+     "rivets",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "copper_bracers": {
+   "name": "Copper Bracers",
+   "makes": "copper_bracers",
+   "n": 1,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "copper_bar",
+     2
+    ],
+    [
+     "leather_strap",
+     2
+    ],
+    [
+     "buckle",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "oak_shield": {
+   "name": "Oak Shield",
+   "makes": "oak_shield",
+   "n": 1,
+   "station": "bench",
+   "prof": "carpenter",
+   "skill": "woodworking",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "shield_boards",
+     1
+    ],
+    [
+     "leather_strap",
+     1
+    ],
+    [
+     "rivets",
+     4
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "oak_belt_charm": {
+   "name": "Oak Charm",
+   "makes": "oak_belt_charm",
+   "n": 1,
+   "station": "jewel",
+   "prof": "jeweler",
+   "skill": "jewelcrafting",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "oak_plank",
+     1
+    ],
+    [
+     "wild_herb",
+     1
+    ],
+    [
+     "clasp",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "flax_tunic": {
+   "name": "Flax Tunic",
+   "makes": "flax_tunic",
+   "n": 1,
+   "station": "loom",
+   "prof": "tailor",
+   "skill": "tailoring",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "linen_cloth",
+     2
+    ],
+    [
+     "linen_thread",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "leather_belt": {
+   "name": "Leather Belt",
+   "makes": "leather_belt",
+   "n": 1,
+   "station": "loom",
+   "prof": "tailor",
+   "skill": "tailoring",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "boar_leather",
+     1
+    ],
+    [
+     "buckle",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "iron_sword": {
+   "name": "Iron Sword",
+   "makes": "iron_sword",
+   "n": 1,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "iron_bar",
+     3
+    ],
+    [
+     "sword_hilt",
+     1
+    ],
+    [
+     "rivets",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "iron_mace": {
+   "name": "Iron Mace",
+   "makes": "iron_mace",
+   "n": 1,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "iron_bar",
+     3
+    ],
+    [
+     "wooden_handle",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "iron_helm": {
+   "name": "Iron Helm",
+   "makes": "iron_helm",
+   "n": 1,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "iron_bar",
+     2
+    ],
+    [
+     "linen_cloth",
+     1
+    ],
+    [
+     "rivets",
+     4
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "iron_ring": {
+   "name": "Iron Ring",
+   "makes": "iron_ring",
+   "n": 1,
+   "station": "jewel",
+   "prof": "jeweler",
+   "skill": "jewelcrafting",
+   "level": 2,
+   "master": null,
+   "needs": [
+    [
+     "iron_bar",
+     1
+    ],
+    [
+     "ring_mold",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "leather_boots": {
+   "name": "Leather Boots",
+   "makes": "leather_boots",
+   "n": 1,
+   "station": "loom",
+   "prof": "tailor",
+   "skill": "tailoring",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "boar_leather",
+     2
+    ],
+    [
+     "linen_thread",
+     1
+    ],
+    [
+     "buckle",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "herb_amulet": {
+   "name": "Herb Amulet",
+   "makes": "herb_amulet",
+   "n": 1,
+   "station": "jewel",
+   "prof": "jeweler",
+   "skill": "jewelcrafting",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "wild_herb",
+     3
+    ],
+    [
+     "copper_wire",
+     2
+    ],
+    [
+     "clasp",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "hide_jerkin": {
+   "name": "Hide Jerkin",
+   "makes": "hide_jerkin",
+   "n": 1,
+   "station": "loom",
+   "prof": "tailor",
+   "skill": "tailoring",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "boar_leather",
+     2
+    ],
+    [
+     "linen_thread",
+     1
+    ],
+    [
+     "leather_strap",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "tusk_amulet": {
+   "name": "Tusk Amulet",
+   "makes": "tusk_amulet",
+   "n": 1,
+   "station": "jewel",
+   "prof": "jeweler",
+   "skill": "jewelcrafting",
+   "level": 0,
+   "master": null,
+   "needs": [
+    [
+     "polished_tusk",
+     2
+    ],
+    [
+     "leather_strap",
+     1
+    ],
+    [
+     "clasp",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "wolfskin_mantle": {
+   "name": "Wolfskin Mantle",
+   "makes": "wolfskin_mantle",
+   "n": 1,
+   "station": "loom",
+   "prof": "tailor",
+   "skill": "tailoring",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "wolf_pelt",
+     3
+    ],
+    [
+     "boar_leather",
+     1
+    ],
+    [
+     "clasp",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "fang_ring": {
+   "name": "Fang Ring",
+   "makes": "fang_ring",
+   "n": 1,
+   "station": "jewel",
+   "prof": "jeweler",
+   "skill": "jewelcrafting",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "wolf_fang",
+     2
+    ],
+    [
+     "ring_setting",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "silk_gloves": {
+   "name": "Silk Gloves",
+   "makes": "silk_gloves",
+   "n": 1,
+   "station": "loom",
+   "prof": "tailor",
+   "skill": "tailoring",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "spider_silk",
+     4
+    ],
+    [
+     "linen_thread",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "shell_shield": {
+   "name": "Shell Shield",
+   "makes": "shell_shield",
+   "n": 1,
+   "station": "bench",
+   "prof": "carpenter",
+   "skill": "woodworking",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "shield_boards",
+     1
+    ],
+    [
+     "crab_shell",
+     4
+    ],
+    [
+     "rivets",
+     4
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "coral_ring": {
+   "name": "Coral Ring",
+   "makes": "coral_ring",
+   "n": 1,
+   "station": "jewel",
+   "prof": "jeweler",
+   "skill": "jewelcrafting",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "coral",
+     2
+    ],
+    [
+     "ring_setting",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "sea_boots": {
+   "name": "Sea Boots",
+   "makes": "sea_boots",
+   "n": 1,
+   "station": "loom",
+   "prof": "tailor",
+   "skill": "tailoring",
+   "level": 1,
+   "master": null,
+   "needs": [
+    [
+     "boar_leather",
+     2
+    ],
+    [
+     "siren_scale",
+     1
+    ],
+    [
+     "buckle",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "siren_charm": {
+   "name": "Siren Charm",
+   "makes": "siren_charm",
+   "n": 1,
+   "station": "jewel",
+   "prof": "jeweler",
+   "skill": "jewelcrafting",
+   "level": 2,
+   "master": null,
+   "needs": [
+    [
+     "siren_scale",
+     3
+    ],
+    [
+     "pearl",
+     1
+    ],
+    [
+     "clasp",
+     1
+    ],
+    [
+     "copper_wire",
+     2
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  },
+  "boarding_axe": {
+   "name": "Boarding Axe",
+   "makes": "boarding_axe",
+   "n": 1,
+   "station": "forge",
+   "prof": "smith",
+   "skill": "smithing",
+   "level": 2,
+   "master": null,
+   "needs": [
+    [
+     "iron_bar",
+     3
+    ],
+    [
+     "wooden_handle",
+     1
+    ],
+    [
+     "rivets",
+     2
+    ],
+    [
+     "sea_salt",
+     1
+    ]
+   ],
+   "time": 3.0,
+   "blueprint": true,
+   "kind": "item"
+  }
+ },
+ "quality": {
+  "master": {
+   "0": 5,
+   "1": 8,
+   "2": 10
+  },
+  "masterPlus": 6,
+  "skillShare": 0.75,
+  "qrShare": 0.25,
+  "successMin": 0.35,
+  "successSpan": 0.6,
+  "min": 35,
+  "span": 90,
+  "power": 1.8,
+  "failLoss": 0.5,
+  "failLearn": 0.4,
+  "learnBase": 6,
+  "learnPerLevel": 2,
+  "at": {
+   "smithing": {
+    "str": 0.5,
+    "int": 0.3
+   },
+   "woodworking": {
+    "dex": 0.3,
+    "str": 0.2
+   },
+   "tailoring": {
+    "dex": 0.4,
+    "int": 0.2
+   },
+   "jewelcrafting": {
+    "dex": 0.4,
+    "int": 0.3
+   },
+   "runecraft": {
+    "int": 0.5,
+    "dex": 0.2
+   }
+  }
+ },
+ "blueprint": {
+  "drop": 0.04,
+  "own": 0.75,
+  "tiers": [
+   [
+    -2,
+    10
+   ],
+   [
+    -1,
+    20
+   ],
+   [
+    0,
+    45
+   ],
+   [
+    1,
+    20
+   ],
+   [
+    2,
+    5
+   ]
+  ],
+  "qrChance": 0.42,
+  "qrStep": [
+   0.05,
+   0.2
+  ],
+  "qrMax": 100,
+  "prefix": "bp:"
+ },
+ "salvage": {
+  "back": 0.5,
+  "found": {
+   "training_sword": [
+    [
+     "oak_log",
+     1
+    ]
+   ],
+   "linen_shirt": [
+    [
+     "flax",
+     1
+    ]
+   ],
+   "worn_boots": [
+    [
+     "leather_scrap",
+     1
+    ]
+   ],
+   "rusty_sword": [
+    [
+     "scrap_iron",
+     2
+    ]
+   ],
+   "raider_axe": [
+    [
+     "scrap_iron",
+     2
+    ],
+    [
+     "oak_log",
+     1
+    ]
+   ],
+   "cudgel": [
+    [
+     "oak_log",
+     1
+    ]
+   ],
+   "wooden_buckler": [
+    [
+     "oak_log",
+     1
+    ],
+    [
+     "leather_scrap",
+     1
+    ]
+   ],
+   "leather_cap": [
+    [
+     "leather_scrap",
+     1
+    ]
+   ],
+   "padded_gloves": [
+    [
+     "torn_cloth",
+     1
+    ],
+    [
+     "leather_scrap",
+     1
+    ]
+   ],
+   "copper_ring": [
+    [
+     "copper_ore",
+     1
+    ]
+   ],
+   "bone_amulet": [
+    [
+     "boar_tusk",
+     1
+    ]
+   ],
+   "lucky_coin": [
+    [
+     "copper_ore",
+     1
+    ]
+   ],
+   "pirate_cutlass": [
+    [
+     "iron_ore",
+     2
+    ],
+    [
+     "sea_salt",
+     1
+    ]
+   ],
+   "tricorn_hat": [
+    [
+     "torn_cloth",
+     2
+    ],
+    [
+     "leather_scrap",
+     1
+    ]
+   ],
+   "captains_coat": [
+    [
+     "torn_cloth",
+     2
+    ],
+    [
+     "leather_scrap",
+     2
+    ],
+    [
+     "pearl",
+     1
+    ]
+   ],
+   "broodfang": [
+    [
+     "brood_carapace",
+     1
+    ],
+    [
+     "venom_sac",
+     1
+    ],
+    [
+     "spider_silk",
+     1
+    ]
+   ],
+   "silkweave_mantle": [
+    [
+     "spider_silk",
+     3
+    ]
+   ],
+   "venom_ring": [
+    [
+     "venom_sac",
+     2
+    ]
+   ],
+   "carapace_shield": [
+    [
+     "brood_carapace",
+     2
+    ]
+   ]
+  },
+  "runes": {
+   "heavy": {
+    "glyph_strike": 1,
+    "essence_might": 2
+   },
+   "cleave": {
+    "glyph_sweep": 1,
+    "essence_might": 2
+   },
+   "crush": {
+    "glyph_strike": 1,
+    "essence_might": 1,
+    "essence_guard": 1
+   },
+   "bash": {
+    "glyph_bind": 1,
+    "essence_guard": 2
+   },
+   "taunt": {
+    "glyph_call": 1,
+    "essence_guard": 2
+   },
+   "salve": {
+    "glyph_mend": 1,
+    "essence_life": 2
+   },
+   "webshot": {
+    "glyph_bind": 1,
+    "essence_venom": 2
+   },
+   "venom": {
+    "glyph_strike": 1,
+    "essence_venom": 2
+   },
+   "battlecry": {
+    "glyph_call": 1,
+    "essence_might": 2
+   },
+   "whirlwind": {
+    "glyph_sweep": 1,
+    "essence_might": 3
+   }
+  },
+  "runeBlueprint": 0.08,
+  "learn": 2,
+  "effort": 0.5,
+  "skill": "smithing",
+  "at": {
+   "ring": "jewel",
+   "amulet": "jewel",
+   "trinket": "jewel",
+   "shield": "bench",
+   "main": "forge",
+   "else": "loom"
+  }
+ }
+}

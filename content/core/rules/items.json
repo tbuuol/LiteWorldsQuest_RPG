@@ -110,7 +110,8 @@
 ],
 "req": {
 "str": 11
-}
+},
+"tool": "axe"
 },
 "cudgel": {
 "name": "Cudgel",
@@ -202,7 +203,8 @@
 6,
 12
 ],
-"look": "#c87533"
+"look": "#c87533",
+"tool": "axe"
 },
 "copper_bracers": {
 "name": "Copper Bracers",
@@ -471,7 +473,8 @@
 "req": {
 "axe_hit": 2
 },
-"look": "#8f9aa6"
+"look": "#8f9aa6",
+"tool": "axe"
 },
 "pirate_cutlass": {
 "name": "Pirate Cutlass",
@@ -658,7 +661,8 @@
 "req": {
 "axe_hit": 1
 },
-"look": "#b08d57"
+"look": "#b08d57",
+"tool": "axe"
 },
 "bronze_mace": {
 "name": "Bronze Mace",
@@ -941,5 +945,117 @@
 "defender": 2
 },
 "look": "#3a1e2e"
+},
+"old_hatchet": {
+"name": "Old Hatchet",
+"slot": "main",
+"skill": "axe",
+"model": "axe",
+"tool": "axe",
+"dmg": [
+3,
+6
+],
+"starter": true
+},
+"old_pickaxe": {
+"name": "Old Pickaxe",
+"slot": "main",
+"skill": "mace",
+"model": "pick",
+"tool": "pick",
+"dmg": [
+3,
+6
+],
+"starter": true
+},
+"old_sickle": {
+"name": "Old Sickle",
+"slot": "main",
+"skill": "sword",
+"model": "sickle",
+"tool": "sickle",
+"dmg": [
+2,
+5
+],
+"starter": true
+},
+"pine_log": {
+"name": "Pine Log",
+"material": true
+},
+"swamp_wood": {
+"name": "Swamp Wood",
+"material": true
+},
+"dead_wood": {
+"name": "Dead Wood",
+"material": true
+},
+"palm_wood": {
+"name": "Palm Wood",
+"material": true
+},
+"feywood": {
+"name": "Feywood",
+"material": true
+},
+"daisy": {
+"name": "Daisy",
+"material": true
+},
+"chamomile": {
+"name": "Chamomile",
+"material": true
+},
+"yarrow": {
+"name": "Yarrow",
+"material": true
+},
+"sage": {
+"name": "Meadow Sage",
+"material": true
+},
+"poppy": {
+"name": "Poppy",
+"material": true
+},
+"stjohns": {
+"name": "St John's Wort",
+"material": true
+},
+"comfrey": {
+"name": "Comfrey",
+"material": true
+},
+"marigold": {
+"name": "Marsh Marigold",
+"material": true
+},
+"fern": {
+"name": "Fern Frond",
+"material": true
+},
+"valerian": {
+"name": "Valerian",
+"material": true
+},
+"foxglove": {
+"name": "Foxglove",
+"material": true
+},
+"nightshade": {
+"name": "Deadly Nightshade",
+"material": true
+},
+"flyagaric": {
+"name": "Fly Agaric",
+"material": true
+},
+"rough_stone": {
+"name": "Fieldstone",
+"material": true
 }
 }

@@ -431,7 +431,7 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
     sack: tinted(plaster, new THREE.Color(1.25, 1.08, 0.82), { roughness: 1 }),                       // sackcloth, rope, leather
   };
   const group = new THREE.Group(); scene.add(group);
-  const lights = [], tickers = [], solids = [], npcs = [], doors = [], rooms = [], candles = [];   // rooms: the houses' insides
+  const lights = [], tickers = [], solids = [], npcs = [], doors = [], rooms = [], candles = [], dummies = [], benches = [];   // rooms: the houses' insides
   const seats = [], stores = [], clips = {};   // where one may sit; where things are set down; how long the clips of sitting take
   let fixed = [];   // the solids that never change; solids = these + the doors that are shut
   const bare = [];   // where no grass grows: [cx, cz, hx, hz, deg] boxes and [cx, cz, r] discs
@@ -488,6 +488,19 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
       const x = ox + s.at[0], z = oz + s.at[1], lift = s.lift || 0;
       seats.push({ id: s.id, x, z, yaw: s.yaw || 0, lift, open: !!s.open, y: ground.height(x, z) + lift + 0.5 });
     }
+    // practice dummies (fight.js draws them; they sway, so they are no part of the place's one fixed piece): each a
+    // post one walks round, bare earth about it
+    // benches: what stands in the place already (the smithy's anvil ...), marked as a place to craft at: only a target
+    for (const b of p.benches || []) if (b.at) {
+      const x = ox + b.at[0], z = oz + b.at[1];
+      benches.push({ id: b.id, kind: b.kind, x, z, y: ground.height(x, z) });
+    }
+    for (const d of p.dummies || []) if (d.at) {
+      const x = ox + d.at[0], z = oz + d.at[1];
+      dummies.push({ id: d.id, x, z, y: ground.height(x, z), yaw: d.yaw || 0 });
+      fixed.push([x, z, 0.2, 0.2, THREE.MathUtils.radToDeg(d.yaw || 0)]);
+      bare.push([x, z, 0.45]);
+    }
     for (const s of p.stores || []) if (s.at) stores.push({ id: s.id, kind: s.kind, x: ox + s.at[0], z: oz + s.at[1] });
     Object.assign(clips, p.clips || {});
   }
@@ -519,7 +532,37 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
   const refit = () => { solids.length = 0; solids.push(...fixed); for (const d of doors) if (!d.open) solids.push(d.solid); };
   refit();
   return {
-    solids, npcs, doors, seats, stores, clips, mask: grassMask(bare),
+    solids, npcs, doors, seats, stores, dummies, clips, mask: grassMask(bare),
+    /** the bench the camera looks at (the sight line within 0.6 m of a point 0.8 m above its place), within reach, or null */
+    benchAimed(cam, reach = 3.5) {
+      const f = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+      let best = null, bs = 0.6;
+      for (const b of benches) {
+        const vx = b.x - cam.position.x, vy = b.y + 0.8 - cam.position.y, vz = b.z - cam.position.z;
+        if (Math.hypot(vx, vz) > reach) continue;
+        const along = vx * f.x + vy * f.y + vz * f.z; if (along <= 0.1) continue;
+        const off = Math.sqrt(Math.max(0, vx * vx + vy * vy + vz * vz - along * along));
+        if (off < bs) { bs = off; best = b; }
+      }
+      return best;
+    },
+    /** the practice dummy the camera looks at (the crosshair on its body or head), within reach, or null */
+    dummyAimed(cam, reach = 3) {
+      const f = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+      let best = null, bs = 1;
+      for (const d of dummies) {
+        const vx = d.x - cam.position.x, vz = d.z - cam.position.z;
+        if (Math.hypot(vx, vz) > reach) continue;
+        // how far the line of sight passes its post between waist and head (0.78 .. 1.74 m), in its widths (0.22 m)
+        const fh = Math.hypot(f.x, f.z); if (fh < 1e-3) continue;
+        const along = (vx * f.x + vz * f.z) / fh; if (along <= 0.1) continue;
+        const side = Math.abs(vx * f.z - vz * f.x) / fh;
+        const y = cam.position.y + f.y * (along / fh) - d.y;
+        const off = Math.max(side / 0.22, y < 0.78 ? (0.78 - y) / 0.1 + 1 : y > 1.74 ? (y - 1.74) / 0.1 + 1 : 0);
+        if (off < bs) { bs = off; best = d; }
+      }
+      return best;
+    },
     /** the seat (one a player may take) the camera looks at (the crosshair on it), within reach, or null */
     seatAimed(cam, reach = 2.2) {
       const f = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);

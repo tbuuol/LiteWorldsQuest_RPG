@@ -1,0 +1,53 @@
+{
+ "attack_sword": {
+  "dur": 1.167,
+  "impact": 0.292
+ },
+ "attack_axe": {
+  "dur": 1.167,
+  "impact": 0.292
+ },
+ "attack_mace": {
+  "dur": 1.167,
+  "impact": 0.292
+ },
+ "attack_unarmed": {
+  "dur": 1.0,
+  "impact": 0.292
+ },
+ "hit_react": {
+  "dur": 0.333
+ },
+ "die": {
+  "dur": 2.375
+ },
+ "cast": {
+  "dur": 1.25,
+  "impact": 0.458
+ },
+ "pick": {
+  "dur": 2.417,
+  "impact": 1.083
+ },
+ "block": {
+  "dur": 2.667,
+  "impact": 0.833,
+  "hold": 1.0
+ },
+ "attack_sword_l": {
+  "dur": 1.167,
+  "impact": 0.292
+ },
+ "attack_axe_l": {
+  "dur": 1.167,
+  "impact": 0.292
+ },
+ "attack_mace_l": {
+  "dur": 1.167,
+  "impact": 0.292
+ },
+ "attack_unarmed_l": {
+  "dur": 1.0,
+  "impact": 0.292
+ }
+}

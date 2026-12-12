@@ -401,7 +401,7 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
   dropShotKits();
   // every tree once: where, how big, which variant; both instance matrices made once here, copied when drawn
   // (the impostor's matrix carries the tree's turn too: its shader picks the picture of the side one looks at)
-  const trees = [];
+  const trees = [], byId = new Map();
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), sc = new THREE.Vector3();
   for (let i = 0; i < raw.byteLength / 6; i++) {
     const x = raw.getInt16(i * 6, true) / 10, z = raw.getInt16(i * 6 + 2, true) / 10;
@@ -410,11 +410,11 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
     const h = (i * 2654435761) >>> 0, v = list[h % list.length];
     v.total++;
     const s = Math.max(0.6, Math.min(1.5, s0)) * (0.85 + (h % 100) / 330), y = ground.height(x, z) - 0.2;
-    const t = { x, y, z, s, v, keep: ((h >>> 10) % 1000) / 1000, lod: 2, mn: new Float32Array(16), mf: new Float32Array(16) };
+    const t = { id: i, s0, turn: (h % 6283) / 1000, x, y, z, s, v, keep: ((h >>> 10) % 1000) / 1000, lod: 2, mn: new Float32Array(16), mf: new Float32Array(16) };
     p.set(x, y, z);
     q.setFromAxisAngle(up, (h % 6283) / 1000); sc.setScalar(s * v.unit); m4.compose(p, q, sc); m4.toArray(t.mn);
     sc.setScalar(s); m4.compose(p, q, sc); m4.toArray(t.mf);
-    trees.push(t);
+    trees.push(t); byId.set(i, t);
   }
   // the map of the crowns for the forest floor's shade (mood.js): how much crown stands over each 2 m of the world
   const [ex0, ez0, ex1, ez1] = ground.meta.extent, CM = 2, cw = Math.ceil((ex1 - ex0) / CM), ch = Math.ceil((ez1 - ez0) / CM);
@@ -505,7 +505,7 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
     for (const rec of variants) rec.f = 0;
     ring = [];
     for (const t of trees) {
-      if (t.keep > density) continue;
+      if (t.keep > density || (t.gone && !t.anim)) continue;
       const dx = t.x - cx, dz = t.z - cz, d2 = dx * dx + dz * dz;
       if (d2 > f2) continue;
       if (d2 < n2) { ring.push(t); continue; }
@@ -524,6 +524,11 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
     const n2 = nearDist * nearDist;
     cand.length = 0;
     for (const t of ring) {
+      if (t.gone && !t.anim) continue;   // felled: it is not there
+      if (t.anim) {   // falling, or standing up again: the real tree, whatever stands before it
+        t.stamp = refillNo; t.lod = 1; t.t0 = 0; t.out = true;
+        place(t, 1, t.anim.fade || 0); shown[1]++; continue;
+      }
       const dx = t.x - cx, dz = t.z - cz, d2 = dx * dx + dz * dz;
       if (d2 >= n2) { put(t, 2); continue; }
       t.d2 = d2; cand.push(t);
@@ -573,8 +578,42 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
       rec.inner.count = rec.i; rec.inner.instanceMatrix.needsUpdate = true; rec.inner.visible = rec.i > 0;   // empty: not even a draw call
     }
   }
+  // Felled trees (the house: 'gone' / 'back'). One that falls tips over about its foot towards `fall` (FALL seconds,
+  // faster and faster), lies, and goes as the levels fade (dithered); one that is back comes in the same way, upright.
+  const FALL = 1.2, LIE = 0.35, moving = new Set(), fq = new THREE.Quaternion(), fax = new THREE.Vector3();
+  const upright = (t) => { p.set(t.x, t.y, t.z); q.setFromAxisAngle(up, t.turn); sc.setScalar(t.s * t.v.unit); m4.compose(p, q, sc); m4.toArray(t.mn); };
+  function step() {
+    for (const t of moving) {
+      const a = t.anim, at = time - a.t0;
+      if (a.back) { if (at > FADE) { t.anim = null; moving.delete(t); } continue; }
+      if (at >= FALL + LIE + FADE) { t.anim = null; moving.delete(t); upright(t); shadowAt.x = 1e9; last.fx = 1e9; continue; }
+      const k = Math.min(1, at / FALL), ang = 1.5 * k * k;   // (86 degrees: the crown comes to lie on the ground)
+      fax.set(Math.cos(a.dir), 0, -Math.sin(a.dir));        // the axis to tip about: level, square to where it falls
+      p.set(t.x, t.y, t.z); q.setFromAxisAngle(fax, ang).multiply(fq.setFromAxisAngle(up, t.turn)); sc.setScalar(t.s * t.v.unit);
+      m4.compose(p, q, sc); m4.toArray(t.mn);
+      if (at >= FALL + LIE && !a.fade) a.fade = -(a.t0 + FALL + LIE);
+    }
+  }
+  function setGone(ids, on, fall, camera) {
+    for (const id of ids) {
+      const t = byId.get(id); if (!t || !!t.gone === !!on) continue;
+      t.gone = !!on;
+      const near = camera && Math.hypot(t.x - camera.position.x, t.z - camera.position.z) < Math.min(nearDist, 90) && t.keep <= density;
+      if (t.anim) { moving.delete(t); t.anim = null; upright(t); }
+      if (near && on && Number.isFinite(fall)) { t.anim = { t0: time, dir: fall, fade: 0 }; moving.add(t); }
+      else if (near && !on) { t.anim = { t0: time, back: true, fade: Math.max(time, 1e-3) }; moving.add(t); }
+    }
+    dirty = true; last.fx = 1e9; shadowAt.x = 1e9;
+  }
   return {
     count: trees.length,
+    /** the house: these trees (their record numbers in trees.bin) are felled (on) or stand again; fall: where a
+     *  single one falls to (radians: towards x + sin, z + cos); camera: only what is near is shown falling */
+    setGone,
+    /** the tree of that record number */
+    tree(id) { return byId.get(id) || null; },
+    /** how many of the trees are drawn: those with t.keep <= density (gather.js: no hint for a tree that is not there) */
+    get density() { return density; },
     /** every tree: x, y, z, s (scale), v.kind (clutter.js strews the forest floor's things by them) */
     trees,
     /** how much crown stands where: a red texture over the ground's extent, 2 m a texel */
@@ -590,6 +629,7 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
     update(camera, dt = 0, now = performance.now(), force = false) {
       time += dt; fadeU.uFadeNow.value = time;
       if (fadeEnd && time > fadeEnd) { fadeEnd = 0; dirty = true; }   // the fades are over: drop the levels that went
+      if (moving.size) { step(); dirty = true; force = true; }
       camera.updateMatrixWorld();
       camera.getWorldDirection(dir);
       const P = camera.position;
@@ -598,7 +638,7 @@ export async function loadFlora(contentBase, ground, scene, renderer, say = () =
         shadowAt.x = P.x; shadowAt.z = P.z;
         for (const rec of variants) rec.sn = 0;
         if (shadows && shadowReach > 0) { const R2 = shadowReach * shadowReach;
-          for (const t of trees) { const dx = t.x - P.x, dz = t.z - P.z; if (dx * dx + dz * dz > R2 || t.keep > density || t.v.sn >= NEAR_CAP) continue; t.v.sb.instanceMatrix.array.set(t.mn, t.v.sn++ * 16); } }
+          for (const t of trees) { const dx = t.x - P.x, dz = t.z - P.z; if (dx * dx + dz * dz > R2 || t.keep > density || t.gone || t.v.sn >= NEAR_CAP) continue; t.v.sb.instanceMatrix.array.set(t.mn, t.v.sn++ * 16); } }
         for (const rec of variants) { rec.sb.count = rec.sn; rec.sb.instanceMatrix.needsUpdate = true; if (rec.sl) rec.sl.count = leafShadows ? rec.sn : 0; }
       }
       const moved = Math.hypot(P.x - last.x, P.y - last.y, P.z - last.z), turned = dir.x * last.dx + dir.y * last.dy + dir.z * last.dz;

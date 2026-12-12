@@ -90,7 +90,7 @@ function crankAt(t) {
   const b = w < a ? v * w * w / (2 * a) : w > 1 - a ? 1 - v * (1 - w) ** 2 / (2 * a) : v * (w - a / 2);
   return Math.PI + 2 * Math.PI * (2 * b - 0.05 * Math.sin(4 * Math.PI * b));
 }
-const TILT = { axe: 30, hammer: 30, ladle: -25 };   // how far the helve lies aslant in the fist, its head toward the fingers (degrees; tools/bake/work.py counts on it)
+const TILT = { axe: 30, hammer: 30, ladle: -25, pickaxe: 30 };   // how far the helve lies aslant in the fist, its head toward the fingers (degrees; tools/bake/work.py counts on it)
 const TOOL_MAT = {};
 const WEAPON_MAT = new Map();
 const weaponMat = (hex, rough, metal) => {
@@ -128,6 +128,14 @@ export function makeWeapon(model, look) {
     add(new THREE.CylinderGeometry(0.29, 0.29, 0.02, 28).rotateX(Math.PI / 2), board, 0, 0, 0.01);
     add(new THREE.TorusGeometry(0.29, 0.012, 6, 28), iron, 0, 0, 0.01);
     add(new THREE.SphereGeometry(0.06, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(Math.PI / 2), iron, 0, 0, 0.02);
+  } else if (model === 'pick') {
+    return makeTool('pickaxe');
+  } else if (model === 'sickle') {
+    // a short wooden grip, a tang out of it, the blade a flat crescent that comes round over the edge's side (+x)
+    add(new THREE.CylinderGeometry(0.014, 0.016, 0.14, 8), wood, 0, 0, 0);
+    add(new THREE.CylinderGeometry(0.006, 0.007, 0.05, 6), iron, 0, 0.09, 0);
+    const R = 0.105, blade = add(new THREE.TorusGeometry(R, 0.011, 4, 18, Math.PI * 1.05), steel, R, 0.11, 0);
+    blade.scale.z = 0.3;
   } else return null;
   return g;
 }
@@ -143,6 +151,11 @@ export function makeTool(kind) {
     add(new THREE.BoxGeometry(0.06, 0.07, 0.045), iron, 0, 0.55, 0);
     const bit = new THREE.Shape([[0.02, -0.03], [0.1, -0.075], [0.135, -0.085], [0.135, 0.085], [0.1, 0.06], [0.02, 0.03]].map(([x, y]) => new THREE.Vector2(x, y)));
     const cheeks = add(new THREE.ExtrudeGeometry(bit, { depth: 0.022, bevelEnabled: false }), iron, 0, 0.55, -0.011);
+  } else if (kind === 'pickaxe') {
+    // a miner's pick: the helve, the eye round it, a point drawn out to either side
+    add(new THREE.CylinderGeometry(0.017, 0.02, 0.8, 8), wood, 0, 0.2, 0);
+    add(new THREE.BoxGeometry(0.06, 0.055, 0.045), iron, 0, 0.56, 0);
+    for (const sd of [-1, 1]) add(new THREE.ConeGeometry(0.024, 0.24, 6), iron, sd * 0.14, 0.555, 0).rotation.z = -sd * (Math.PI / 2 - 0.12);
   } else if (kind === 'hammer') {
     add(new THREE.CylinderGeometry(0.014, 0.016, 0.34, 8), wood, 0, 0.09, 0);
     add(new THREE.BoxGeometry(0.13, 0.055, 0.055), iron, 0, 0.26, 0);
@@ -217,7 +230,7 @@ const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
  * yawBase: the yaw at which the figure faces its owner's "forward" (players look along -Z: PI; villagers 0).
  * own: the person is already its own (personFor), not to be copied; fp: play the first-person clips (the own body).
  */
-export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLook = false } = {}) {
+export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLook = false, arms = false } = {}) {
   const obj = new THREE.Group();
   const body = own ? gltf.scene : cloneSkinned(gltf.scene);   // a person from personFor() is already its own
   obj.add(body);
@@ -277,45 +290,207 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
   }
 
   // what a player holds (the house says: {main, off}, each {model, look} or null): a weapon in the fist, a shield on
-  // the left forearm. The fingers close round a grip as the woodcutter's do round the axe (chop's first moment).
+  // the left forearm. The fingers close round a grip as the woodcutter's do round the axe (chop's first moment), and
+  // the grip lies in the hollow they close round: its axis through the middle of each finger's ring of joints.
+  // Put away (drawn: false) the right hand's weapon hangs at the left hip, the left hand's at the right, a shield
+  // lies on the back; the hands are open.
   const FINGERS = { r: /^(thumb|index|middle|ring|pinky)(_\d+)?_r$/, l: /^(thumb|index|middle|ring|pinky)(_\d+)?_l$/ };
-  let heldKey = 'null', heldObjs = [], grips = [];
-  function held(h) {
-    const key = JSON.stringify(h || null);
+  const ARM = /^(clavicle|upperarm|lowerarm|hand|thumb|index|middle|ring|pinky)/;
+  const restHand = { r: bones.hand_r && bones.hand_r.quaternion.clone(), l: bones.hand_l && bones.hand_l.quaternion.clone() };
+  /** the fist closed round a grip, in the hand's space: {grips: [[bone, quaternion]], centre, axis (little finger -> forefinger)} or null */
+  function fist(side) {
+    const q = {};
+    for (const t of acts.chop ? acts.chop.getClip().tracks : []) {
+      const [name, what] = t.name.split('.');
+      if (what === 'quaternion' && FINGERS[side].test(name) && bones[name]) q[name] = new THREE.Quaternion().fromArray(t.values);
+    }
+    const mids = {}, centre = new THREE.Vector3();
+    for (const f of ['index', 'middle', 'ring', 'pinky']) {
+      const p = new THREE.Vector3(), r = new THREE.Quaternion(), sum = new THREE.Vector3();
+      let last = null;
+      for (const k of ['01', '02', '03']) {
+        const b = bones[`${f}_${k}_${side}`]; if (!b || !q[b.name]) return null;
+        p.add(_a.copy(b.position).applyQuaternion(r)); r.multiply(q[b.name]); sum.add(p); last = b;
+      }
+      const tip = last.children.find(c => c.isBone);
+      p.add((tip ? _a.copy(tip.position) : _a.set(0, 0.025, 0)).applyQuaternion(r)); sum.add(p);
+      mids[f] = sum.multiplyScalar(0.25); centre.add(mids[f]);
+    }
+    return { grips: Object.entries(q).map(([n, v]) => [bones[n], v]), centre: centre.multiplyScalar(0.25), axis: mids.index.clone().sub(mids.pinky).normalize() };
+  }
+  // where things put away hang (measured once on the body as it stands at rest, its clothes on it): how far out the
+  // hips' sides are over the length a weapon hangs down, how far back the back is where a shield lies
+  let hang = null;
+  if (arms && bones.pelvis && bones.spine_03 && bones.thigh_l && bones.thigh_r) {
+    obj.updateMatrixWorld(true);
+    const hip = new THREE.Vector3(), back = new THREE.Vector3(), tl = new THREE.Vector3(), tr = new THREE.Vector3(), p = new THREE.Vector3();
+    bones.thigh_l.getWorldPosition(tl); bones.thigh_r.getWorldPosition(tr); bones.spine_03.getWorldPosition(back);
+    hip.copy(tl).add(tr).multiplyScalar(0.5);
+    const k = hip.y / HIPS_STD || 1;
+    let xl = tl.x + 0.07 * k, xr = -tr.x + 0.07 * k, zb = back.z - 0.08 * k;
+    body.traverse(m => {
+      if (!m.isSkinnedMesh || !m.geometry.attributes.position || !m.geometry.attributes.skinIndex) return;
+      m.skeleton.update();
+      const pos = m.geometry.attributes.position, si = m.geometry.attributes.skinIndex, names = m.skeleton.bones.map(b => ARM.test(b.name));
+      for (let i = 0; i < pos.count; i++) {
+        if (names[si.getX(i)]) continue;   // (the arms hang beside the hips: they are not the hips)
+        m.getVertexPosition(i, p).applyMatrix4(m.matrixWorld);
+        if (p.y < hip.y + 0.12 * k && p.y > hip.y - 0.8 * k && p.z > hip.z - 0.3 * k && p.z < hip.z + 0.14 * k) { if (p.x > xl) xl = p.x; if (-p.x > xr) xr = -p.x; }
+        if (Math.abs(p.y - back.y) < 0.3 * k && Math.abs(p.x) < 0.26 * k && p.z < zb) zb = p.z;
+      }
+    });
+    hang = { k, hip, back, xl, xr, zb, pelvis: bones.pelvis.matrixWorld.clone().invert(), spine: bones.spine_03.matrixWorld.clone().invert() };
+  }
+  const SLANT = THREE.MathUtils.degToRad(12);   // a weapon at the hip leans back by this much
+  /** put away: at the hip across from its hand, or on the back (hang's measures, taken at rest, into the bone's space) */
+  function stow(mesh, model, side) {
+    const s = new THREE.Vector3(), m4 = new THREE.Matrix4();
+    let bone, inv;
+    if (model === 'shield') {
+      // flat on the back, its face out behind, a finger's width off what is there
+      bone = bones.spine_03; inv = hang.spine;
+      m4.makeBasis(_a.set(-1, 0, 0), _b.set(0, 1, 0), new THREE.Vector3(0, 0, -1)).setPosition(0, hang.back.y - 0.02 * hang.k, hang.zb - 0.015 * hang.k);
+    } else {
+      // beside the hip, flat to it: a sword hangs by its hilt, point down and back; what has a head hangs by the head
+      bone = bones.pelvis; inv = hang.pelvis;
+      const left = side === 'r', out = left ? 1 : -1, x = (left ? hang.xl : hang.xr) + (model === 'mace' ? 0.07 : 0.03) * hang.k;   // (clear of the hip by the thing's own thickness)
+      const sword = model === 'sword', drop = sword ? 0 : model === 'sickle' ? 0.12 : 0.5;
+      const Y = new THREE.Vector3(0, sword ? -Math.cos(SLANT) : Math.cos(SLANT), sword ? -Math.sin(SLANT) : Math.sin(SLANT));
+      const Z = new THREE.Vector3(out, 0, 0), X = new THREE.Vector3().crossVectors(Y, Z);
+      m4.makeBasis(X, Y, Z).setPosition(out * x, hang.hip.y + 0.06 * hang.k - drop * Math.cos(SLANT), hang.hip.z + 0.04 * hang.k - drop * Math.sin(SLANT));
+    }
+    m4.premultiply(inv).decompose(mesh.position, mesh.quaternion, s);
+    bone.getWorldScale(s); mesh.scale.setScalar(1 / (s.x || 1));
+    bone.add(mesh);
+  }
+  let heldKey = 'null', heldWhat = null, drawn = true, heldObjs = [], grips = [], shield = null;
+  function held(h) { heldWhat = h || null; rig(); }
+  /** the weapons out (true) or put away (false) */
+  function draw(on) { drawn = !!on; rig(); }
+  function rig() {
+    const h = heldWhat, out = drawn || !hang;
+    const key = JSON.stringify([h, out]);
     if (key === heldKey) return;
     heldKey = key;
     for (const o of heldObjs) o.removeFromParent();
-    heldObjs = []; grips = [];
+    heldObjs = []; grips = []; shield = null;
     for (const [place, side] of [['main', 'r'], ['off', 'l']]) {
       const w = h && h[place];
       const hand = bones['hand_' + side], mid = bones['middle_01_' + side], idx = bones['index_01_' + side], pinky = bones['pinky_01_' + side], arm = bones['lowerarm_' + side];
       const mesh = w && hand && mid && idx && pinky && arm ? makeWeapon(w.model, w.look) : null;
       if (!mesh) continue;
+      heldObjs.push(mesh);
+      if (!out) { stow(mesh, w.model, side); continue; }
       const F = mid.position.clone().normalize();
       const A = idx.position.clone().sub(pinky.position); A.addScaledVector(F, -A.dot(F)).normalize();
       const N = new THREE.Vector3().crossVectors(F, A);
-      const palm = side === 'r' ? N : N.clone().negate();   // (the left hand is the right one mirrored: the cross turns round)
+      // the way the palm looks, to which the fingers close: F x A on the left hand, the other way on the right
+      // (measured on the kit's bodies: the closed fingers' joints lie on that side)
+      const palm = side === 'r' ? N.clone().negate() : N;
       const s = new THREE.Vector3();
       if (w.model === 'shield') {
         // strapped to the forearm: its face the way the back of the hand looks, its middle a hand's width above the wrist
-        const D = hand.position.clone().normalize(), B = palm.clone().negate().applyQuaternion(hand.quaternion);
+        const D = hand.position.clone().normalize(), B = palm.clone().negate().applyQuaternion(restHand[side] || hand.quaternion);
         B.addScaledVector(D, -B.dot(D)).normalize();
         mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(D, B), D, B));
         mesh.position.copy(hand.position).multiplyScalar(0.62).addScaledVector(B, 0.06);
         arm.getWorldScale(s); mesh.scale.setScalar(1 / (s.x || 1));
         arm.add(mesh);
+        if (side === 'l') shield = mesh;
+        const fs = fist(side); if (fs) grips.push(...fs.grips);   // (its hand holds the strap)
+        continue;
+      }
+      const fi = fist(side);
+      if (fi) {
+        // in the hollow of the fist: the grip along the line through the fingers' rings, the edge the knuckles' way
+        const Y = fi.axis, X = F.clone().addScaledVector(Y, -F.dot(Y)).normalize();
+        mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, new THREE.Vector3().crossVectors(X, Y)));
+        mesh.position.copy(fi.centre);
+        grips.push(...fi.grips);
       } else {
         mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(F, A, N));
         mesh.position.copy(mid.position).multiplyScalar(0.8).addScaledVector(palm, TOOL_IN);
-        hand.getWorldScale(s); mesh.scale.setScalar(1 / (s.x || 1));
-        hand.add(mesh);
       }
-      heldObjs.push(mesh);
-      for (const t of acts.chop ? acts.chop.getClip().tracks : []) {
-        const [name, what] = t.name.split('.');
-        if (what === 'quaternion' && FINGERS[side].test(name) && bones[name]) grips.push([bones[name], new THREE.Quaternion().fromArray(t.values)]);
-      }
+      hand.getWorldScale(s); mesh.scale.setScalar(1 / (s.x || 1));
+      hand.add(mesh);
     }
+  }
+
+  // The shield arm (the house says: block): raised before the body, the forearm across it, the shield's face to the
+  // front; the kit's clip 'block' if it has one, else this pose. A shield blow ('bash') thrusts that arm forward once.
+  let blocking = false, blockW = 0, thrust = -1, armOn = false;
+  const upPlayed = new THREE.Quaternion(), lowPlayed = new THREE.Quaternion();   // the arm as the clip had it (put back before the next frame, as the hips' turn is)
+  const THRUST = 0.42, THRUST_AT = 0.14, _u = new THREE.Vector3(), _f = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Quaternion(), _pq = new THREE.Quaternion();
+  /** turn a bone (in the world) so that the line `from` on it comes to lie along `to`, by the share w */
+  function swingTo(bone, from, to, w) {
+    _d.setFromUnitVectors(from, to); if (w < 1) _d.slerp(_q.identity(), 1 - w);
+    bone.parent.getWorldQuaternion(_pq);
+    bone.quaternion.premultiply(_q.copy(_pq).invert().multiply(_d).multiply(_pq));
+    bone.updateWorldMatrix(false, true);
+  }
+  function shieldArm(dt) {
+    const clip = !!acts.block;
+    blockW += ((blocking && !clip ? 1 : 0) - blockW) * Math.min(1, dt * 12);
+    let p = 0;
+    if (thrust >= 0) { thrust += dt; if (thrust >= THRUST) thrust = -1; else p = thrust < THRUST_AT ? thrust / THRUST_AT : 1 - (thrust - THRUST_AT) / (THRUST - THRUST_AT); }
+    const w = Math.max(blockW, Math.min(1, p * 3));
+    const up = bones.upperarm_l, low = bones.lowerarm_l, hand = bones.hand_l;
+    if (w < 0.01 || !up || !low || !hand) return;
+    upPlayed.copy(up.quaternion); lowPlayed.copy(low.quaternion); armOn = true;
+    // the upper arm forward by 50 degrees (a thrust: 78), the forearm bent 80 degrees across the body (a thrust: 40)
+    const lift = THREE.MathUtils.degToRad(50 + 28 * p), bend = THREE.MathUtils.degToRad(80 - 40 * p);
+    _u.set(0.12, -Math.cos(lift), Math.sin(lift)).normalize();
+    _c.set(-1, 0.3, 0.25).addScaledVector(_u, -_c.dot(_u)).normalize();
+    _f.copy(_u).multiplyScalar(Math.cos(bend)).addScaledVector(_c, Math.sin(bend));
+    _u.applyAxisAngle(UP, obj.rotation.y); _f.applyAxisAngle(UP, obj.rotation.y);
+    obj.updateMatrixWorld(true);
+    swingTo(up, _a.setFromMatrixPosition(low.matrixWorld).sub(_b.setFromMatrixPosition(up.matrixWorld)).normalize(), _u, w);
+    swingTo(low, _a.setFromMatrixPosition(hand.matrixWorld).sub(_b.setFromMatrixPosition(low.matrixWorld)).normalize(), _f, w);
+    if (shield) {
+      // the shield's face to the front: the forearm turned about its own line
+      _a.setFromMatrixPosition(hand.matrixWorld).sub(_b.setFromMatrixPosition(low.matrixWorld)).normalize();
+      shield.getWorldQuaternion(_q); _c.set(0, 0, 1).applyQuaternion(_q); _c.addScaledVector(_a, -_c.dot(_a));
+      _b.set(Math.sin(obj.rotation.y), 0, Math.cos(obj.rotation.y)); _b.addScaledVector(_a, -_b.dot(_a));
+      if (_c.lengthSq() > 1e-4 && _b.lengthSq() > 1e-4) swingTo(low, _c.normalize(), _b.normalize(), w);
+    }
+  }
+
+  // A blow, a flinch, a fall (the kit's fight clips; the house says when): played once, laid over whatever else plays,
+  // on the bones its tracks name. One who walks keeps its legs to the walk (a blow in passing); a fall takes all of
+  // the body and keeps its last moment until it is let up again.
+  const LEGS = /^(pelvis|thigh|calf|foot|ball)/, FIGHT = gltf.animations.fight || {};
+  const overTracks = {}, _q = new THREE.Quaternion(), _p = new THREE.Vector3();
+  let over = null;   // { list, t, dur, hold, out }
+  function overlay(name, hold = false, atOnce = false) {
+    const a = acts[name]; if (!a) return 0;
+    overTracks[name] ||= a.getClip().tracks.map(t => {
+      const [bn, what] = t.name.split('.');
+      return bones[bn] && (what === 'quaternion' || what === 'position') ? { bone: bones[bn], what, ip: t.createInterpolant(), legs: LEGS.test(bn) } : null;
+    }).filter(Boolean);
+    over = { name, list: overTracks[name], t: 0, dur: a.getClip().duration, hold, out: -1, atOnce };
+    return over.dur;
+  }
+  function overlaid(dt, moving) {
+    if (!over) return;
+    over.t += dt;
+    if (over.out >= 0) over.out += dt;
+    if ((!over.hold && over.t >= over.dur) || over.out >= 0.4) { over = null; return; }
+    const w = (over.atOnce ? 1 : Math.min(1, over.t / 0.08)) * (over.hold ? 1 : Math.min(1, (over.dur - over.t) / 0.15)) * (over.out >= 0 ? 1 - over.out / 0.4 : 1);
+    const t = Math.min(over.t, over.dur - 1e-3), walk = moving && (!over.hold || over.name === 'block');
+    for (const o of over.list) {
+      if (walk && o.legs) continue;
+      const val = o.ip.evaluate(t);
+      if (o.what === 'quaternion') o.bone.quaternion.slerp(_q.fromArray(val), w); else o.bone.position.lerp(_p.fromArray(val), w);
+    }
+  }
+
+  // work a player does for a while where it stands (the house says: work): its clip instead of standing, its tool
+  // in the fist (a weapon held there is put by for as long)
+  const JOBS = { chop: ['chop', 'axe'], mine: ['mine', 'pickaxe'], pick: ['pick', null], forge: ['forge', 'hammer'] };
+  let job = null;   // { clip, tool, left }
+  function work(what, dur = 0) {
+    const j = JOBS[what];
+    job = j && dur > 0 ? { clip: acts[j[0]] ? j[0] : what === 'mine' && acts.chop ? 'chop' : null, tool: j[1], left: dur } : null;
   }
 
   // the arm (or both) of one who carries: the pose's, laid over whatever clip plays
@@ -360,6 +535,33 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
     obj, body, mixer, bones,
     /** what the house says this player holds ({main, off}; null: nothing) */
     held,
+    /** a blow with what it fights with (sword, axe, mace, unarmed): seconds until it lands; 0: no clip to show */
+    /** (hand 'off': the left hand's blow, the clip mirrored if the kit has it: attack_<skill>_l) */
+    strike(skill, hand) {
+      let name = acts['attack_' + skill] ? 'attack_' + skill : 'attack_unarmed';
+      if (hand === 'off' && acts[name + '_l']) name += '_l';
+      if (over && over.hold && over.name !== 'block') return 0;
+      const dur = overlay(name);
+      return dur ? Math.min(dur, FIGHT[name] && FIGHT[name].impact > 0 ? FIGHT[name].impact : dur * 0.45) : 0;
+    },
+    /** it was struck: it flinches (not in the middle of its own blow or fall) */
+    struck() { if (!over) overlay('hit_react'); },
+    /** it falls and stays down (true), or gets up again (false) */
+    /** (rise: it gets up where it fell, as one gets up from lying, if the kit has that clip; else it is simply up again) */
+    down(on, rise = false) {
+      if (on) { if (!over || !over.hold || over.name === 'block') overlay('die', true); }
+      else if (over && over.hold && over.out < 0) { if (!(rise && overlay('get_up', false, true))) over.out = 0; }
+    },
+    /** the priest's healing gesture, once (a kit without the clip shows none): its length in seconds, or 0 */
+    cast() { return over ? 0 : overlay('cast'); },
+    /** the weapons out or put away (players; the house says: drawn) */
+    draw,
+    /** the shield is held up (true) or let down again (the house says: block) */
+    block(on) { blocking = !!on; if (!blocking && over && over.name === 'block' && over.out < 0) over.out = 0; },
+    /** a blow with the shield: the shield arm thrusts forward once; seconds until it lands */
+    bash() { if (over && over.hold && over.name !== 'block') return 0; thrust = 0; return THRUST_AT; },
+    /** it works where it stands for dur seconds ('chop', 'mine', 'pick'); null: it stops */
+    work,
     /** (dev) the clip it plays and where in it, what its hands hold */
     playing() { return { clip: cur, time: cur && acts[cur] ? acts[cur].time : 0, scale: cur && acts[cur] ? acts[cur].timeScale : 0, size, hand: toolKind || (logs && logs.visible ? 'wood' : null) }; },
     /** how tall it stands (metres), and how fast it goes for that (1: the standard body) */
@@ -413,6 +615,7 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
         : state.talk ? 'talk' : state.act === 1 || !acts.stand ? 'idle' : 'stand';
       const work = WORK[state.act];
       if (work && work[0] && acts[work[0]] && !state.talk) clip = work[0];
+      if (job) { job.left -= dt; if (job.left <= 0) job = null; else if (job.clip) clip = job.clip; }
       // into the bed and out of it: one who was seen awake lies down (sitting on the bed, then back); one who gets
       // up (act 10, a moment before the house lets it go) sits up
       clock += dt;
@@ -433,7 +636,7 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
       prevAct = act;
       if (act === 11 || act === 12) carried = work[1];
       // what is in its hands now: the tool of its work; while it sets down or takes up, until or from the moment of the clip
-      let inHand = work ? work[1] : null;
+      let inHand = work ? work[1] : job ? job.tool : null;
       // (a house that keeps the things says when it lies there or is gone: the hands go by that, within a moment)
       const st = shot ? clock - shot.at : Infinity;
       if (act === 14 && shot && carried && (housed ? !released && st < PUT_AT[carried] + HAND_WAIT : st < PUT_AT[carried])) inHand = carried;
@@ -477,11 +680,15 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
       // turn would add up frame by frame (a spine that the clip holds still would spin)
       if (turned) { bones.pelvis.quaternion.copy(hipsAsPlayed); bones.spine_01.quaternion.copy(spineAsPlayed); turned = false; }
       for (const h of HEAD) if (h.on) { h.bone.quaternion.copy(h.played); h.on = false; }
+      if (armOn) { bones.upperarm_l.quaternion.copy(upPlayed); bones.lowerarm_l.quaternion.copy(lowPlayed); armOn = false; }
       const one = once && clip === shot.name;
       play(clip, scale, one, one ? clock - shot.at : 0);
       mixer.update(dt);
       if (CARRY[act]) carry(act);
       for (const [b, q] of grips) b.quaternion.copy(q);
+      if (blocking && acts.block && !over) overlay('block', true);
+      overlaid(dt, speed > 0.35 && state.mode !== 0);
+      shieldArm(dt);
       // a seat higher or lower than the clip's: standing it is on the ground, seated on the seat, between as the hips go
       if (state.lift && shot && (shot.name === 'sit_down' || shot.name === 'stand_up') && (act === 2 || act === 10))
         obj.position.y = pos.y - state.lift * (1 - (cur === shot.name ? seated(shot.name) : shot.name === 'sit_down' ? 1 : 0));
@@ -498,6 +705,7 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
       }
       if (lying && lying.mesh.position.y > lying.ground) lying.mesh.position.y = Math.max(lying.ground, lying.mesh.position.y - dt * 1.6);
       hold(inHand === 'wood' ? null : inHand);
+      for (const o of heldObjs) if (o.parent === bones.hand_r) o.visible = !tool;   // (no weapon and tool in one fist)
       if (inHand === 'wood' && bones.hand_l && bones.hand_r) {
         // the armful: on the forearms, a little above and behind the wrists' middle, across the body
         if (!logs) { logs = makeTool('wood'); obj.add(logs); }

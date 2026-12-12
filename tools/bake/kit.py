@@ -1148,7 +1148,7 @@ json.dump({'about': 'What people may look like (client/src/kit.js; the house che
            'wearUndyed': {k: v[2] for k, v in WEAR_ALL.items()}, 'wearNoHair': WEAR_NO_HAIR, 'wearHem': [k for k in WEAR_LONG if k in WEAR_ALL],
            'beards': {'m': list(BEARDS), 'f': []}, 'beardTex': {k: v[0] for k, v in BEARDS.items()}},
           open(os.path.join(OUT, 'kit.json'), 'w'), indent=1)
-for f in ('anim.glb', 'strafe.glb', 'stand.glb', 'sit.glb', 'work.glb'):
+for f in ('anim.glb', 'strafe.glb', 'stand.glb', 'sit.glb', 'work.glb', 'fight.glb'):   # (fight.glb: tools/bake/fight.py, which also writes fight.json into the kit)
     if not os.environ.get('KIT_NO_CLIPS'):    # KIT_NO_CLIPS: leave the clips in the kit as they are
         shutil.copy(os.path.join(CORE, f), os.path.join(OUT, f))
 for b in [x for x in argv if x in ('m', 'f')] or ([] if 'cat' in argv else ['m', 'f']):   # 'cat': only textures and catalogue

@@ -13,10 +13,18 @@
 //!   LWQ_DEV      1: no arcade, players name themselves (?as=name); only for a local test, never in service
 
 mod book;
+mod fight;
+mod craft;
+mod creatures;
+mod foes;
+mod gather;
+mod land;
 mod ground;
 mod look;
 mod pace;
 mod places;
+mod quests;
+mod runes;
 mod proto;
 mod store;
 mod things;
@@ -219,6 +227,13 @@ async fn main() {
         }
     };
     let mut world = world::World::new(ground, places, store, looks, rules, heights, spawn);
+    world.set_foes(foes::Foes::load(&content));
+    world.set_creatures(creatures::Creatures::load(&content));
+    world.set_land(land::Land::load(&content));
+    world.set_gather(gather::Gather::load(&content));
+    world.set_craft(craft::Craft::load(&content));
+    world.set_quests(quests::Quests::load(&content));
+    world.set_runes(runes::Runes::load(&content));
     world.dev = cfg.dev;
     let sim = tokio::spawn(world.run(rx));
     let listener = match TcpListener::bind(&bind).await {

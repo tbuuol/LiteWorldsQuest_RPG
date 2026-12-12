@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import { personFor, createBody } from './figure.js';
+import { createCreatures } from './creatures.js';
 
 const DELAY = 120;
 const FIGURE_NEAR = 70;     // closer than this a baked figure is drawn and moved; farther the mixer rests
@@ -29,6 +30,7 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
   const seats = (places && places.seats) || [], stores = (places && places.stores) || [];
   const nearest = (list, x, z, d) => { let best = null; for (const s of list) { const e = Math.hypot(s.x - x, s.z - z); if (e < d) { d = e; best = s; } } return best; };
   const all = new Map();   // id -> {obj, tag, samples, label, body}
+  const creatures = createCreatures(contentBase, camera);   // the beasts' bodies (creatures.js)
   const loading = new Set();   // figures still coming (the curtain waits for them)
   let loaded = 0, lastNow = 0;
   // The house's clock: a snapshot is of its tick, not of the moment it arrives here (after a hitch several arrive
@@ -49,23 +51,54 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
     ahead += d < -40 || d > 60 ? d : d < 0 ? Math.max(d, -4) : Math.min(d, 1);
     return at;
   }
+  let marksNow = {};   // villager id -> '!' or '?' (the house: marks)
   const npcDefs = new Map();   // villager id -> its description in the places (body, look, role, seed)
   const v = new THREE.Vector3(), p = new THREE.Vector3();
   let onCrank = null;
+  const sinking = [];   // fallen foes on their way into the ground: {obj, t, y}
+  const SINK = 0.4, SINK_S = 1.2;
+  // a foe's bar is always there; anyone else's only while it is hurt
+  function showHp(r, cur, max) {
+    if (!(max > 0)) return;
+    r.hp = [Math.max(0, cur), max];
+    r.bar.classList.toggle('on', r.foe || cur < max);
+    r.bar.style.setProperty('--k', Math.max(0, Math.min(1, cur / max)));
+  }
+
+  /** a creature's body in place of the nothing that stood there (creatures.js); none if its model is not there */
+  function embody(m, r) {
+    const pr = Promise.all([creatures.make(m.model, m.scale > 0 ? m.scale : 1), creatures.size(m.model)]).then(([body, size]) => {
+      if (all.get(m.id) !== r) return;
+      const k = m.scale > 0 ? m.scale : 1;
+      r.tall = size.height * k; r.reach = size.length * k / 2; r.wide = Math.max(0.4, size.length * k * 0.45);
+      if (!body) return;
+      body.obj.position.copy(r.obj.position);
+      scene.remove(r.obj);
+      r.body = body; r.obj = body.obj;
+      if (r.fallen) body.down(true);
+      scene.add(r.obj);
+    }).catch(e => console.warn('creature', m.model, e));
+    loading.add(pr);
+    pr.finally(() => { loading.delete(pr); loaded++; });
+  }
 
   /** put the person of r together (again, after a new look), in place of what stood there */
   function dress(m, r) {
     const npc = r.npc;
     const n = (r.dressing = (r.dressing || 0) + 1);
-    const pr = personFor(contentBase, m, npc ? (npcDefs.get(m.figure) || { id: m.figure || String(m.id) }) : null).then(g => {
+    // (a foe is no villager of the place: rolled from its figure's name, dressed as the house says)
+    const pr = personFor(contentBase, m, npc ? (npcDefs.get(m.figure) || { id: m.figure || String(m.id), seed: m.figure || String(m.id), wear: m.wear }) : null).then(g => {
       if (!g || all.get(m.id) !== r || n !== r.dressing) return;
       // villagers' yaw faces them (atan2(dx, dz)); a player's yaw is where its camera looks (-Z): turned round
-      const body = createBody(g, { yawBase: npc ? 0 : Math.PI, own: true, faceLook: !npc });
+      const body = createBody(g, { yawBase: npc ? 0 : Math.PI, own: true, faceLook: !npc, arms: !npc });
       body.obj.position.copy(r.obj.position);
       body.obj.rotation.copy(r.obj.rotation);
       scene.remove(r.obj);
       r.body = body;
-      if (!npc) body.held(r.msg.hold);
+      if (!npc) body.draw(r.msg.drawn !== false);   // (raiders and guards always have theirs out)
+      if (!npc || r.msg.hold) body.held(r.msg.hold);
+      if (r.blocking) body.block(true);
+      if (r.fallen) body.down(true);
       r.obj = body.obj;
       scene.add(r.obj);
     });
@@ -76,21 +109,30 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
   return {
     spawn(m) {
       if (all.has(m.id)) return;
+      // (a creature of the wild is a foe like a raider, with a body of its own kind: nothing stands in for it)
+      const beast = m.kind === 'beast';
       const hue = ((m.id * 0.618034) % 1);
-      const obj = figure(hue);
+      const obj = beast ? new THREE.Group() : figure(hue);
       scene.add(obj);
-      const label = document.createElement('div'); label.className = 'nametag'; label.textContent = m.name || (m.tag ? '@' + m.tag : 'guest');
+      const npc = m.kind === 'npc' || beast, foe = beast || (npc && !!m.foe);
+      const label = document.createElement('div'); label.className = 'nametag' + (foe ? ' foe' : ''); label.textContent = m.name || (m.tag ? '@' + m.tag : 'guest');
+      const bar = document.createElement('i'); bar.className = 'hpbar'; bar.appendChild(document.createElement('b')); label.appendChild(bar);
+      // (a villager with a quest to give or to take: the house's mark before its name)
+      const mark = document.createElement('em'); mark.className = 'mark'; mark.textContent = npc && !foe ? marksNow[m.id] || '' : ''; label.prepend(mark);
       hudEl.appendChild(label);
-      const npc = m.kind === 'npc';
       // actAt: when it began what it does now (the house says how long ago: since), null if not known
-      const r = { obj, tag: m.tag, name: m.name, npc, samples: [], label, body: null, talkUntil: 0, msg: m,
+      const r = { obj, tag: m.tag, name: m.name, npc, foe, beast, tall: beast ? 1 : 1.75, reach: 0, wide: 0.55, bar, mark, hp: null, samples: [], label, body: null, talkUntil: 0, msg: m,
         act: null, actAt: m.since >= 0 ? performance.now() - m.since * 1000 : null };
       all.set(m.id, r);
-      if (contentBase) dress(m, r);
+      r.fallen = !!m.down;   // one who lies as it comes into view (the house says)
+      if (Array.isArray(m.hp)) showHp(r, m.hp[0], m.hp[1]);
+      if (contentBase) { if (beast) embody(m, r); else dress(m, r); }
     },
     despawn(m) {
       const r = all.get(m.id); if (!r) return;
-      scene.remove(r.obj); r.label.remove(); all.delete(m.id);
+      r.label.remove(); all.delete(m.id);
+      // a fallen foe sinks into the ground before it is gone
+      if (r.foe && r.fallen && r.obj.visible) sinking.push({ obj: r.obj, t: 0, y: r.obj.position.y }); else scene.remove(r.obj);
     },
     /** a player chose a new look: put the person together again */
     setLook(id, look) {
@@ -98,9 +140,30 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
       r.msg = { ...r.msg, look };
       if (contentBase) dress(r.msg, r);
     },
+    /** someone's blow, flinch and fall (figure.js); strike: seconds until the blow lands (0: nothing to show) */
+    strike(id, skill, hand) { const r = all.get(id); return r && r.body ? r.body.strike(skill, hand) : 0; },
+    /** a player drew its weapons or put them away / holds its shield up or lets it down / strikes with the shield (figure.js) */
+    draw(id, on) { const r = all.get(id); if (!r || r.npc) return; r.msg = { ...r.msg, drawn: !!on }; if (r.body && r.body.draw) r.body.draw(!!on); },
+    block(id, on) { const r = all.get(id); if (!r) return; r.blocking = !!on; if (r.body && r.body.block) r.body.block(r.blocking); },
+    bash(id) { const r = all.get(id); return r && r.body && r.body.bash ? r.body.bash() : 0; },
+    struck(id) { const r = all.get(id); if (r && r.body) r.body.struck(); },
+    /** work a player does for a while (figure.js work; creatures do none) */
+    work(id, what, dur) { const r = all.get(id); if (r && r.body && r.body.work) r.body.work(what, dur); },
+    /** (a villager gets up where it fell; a player is up again elsewhere) */
+    down(id, on) { const r = all.get(id); if (!r) return; r.fallen = !!on; if (r.body) r.body.down(r.fallen, r.npc); },
+    /** how much life someone has left (the house says with each blow): the small bar under its name */
+    setHp(id, cur, max) { const r = all.get(id); if (r) showHp(r, cur, max); },
+    /** it was healed by n (its bar follows, as far as its life is known here) */
+    healed(id, n) { const r = all.get(id); if (r && r.hp) showHp(r, Math.min(r.hp[1], r.hp[0] + n), r.hp[1]); },
+    /** the priest's gesture (figure.js cast) */
+    cast(id) { const r = all.get(id); return r && r.body ? r.body.cast() : 0; },
+    /** a point over someone's head (for what rises there: numbers), or null */
+    top(id) { const r = all.get(id); return r ? r.obj.position.clone().setY(r.obj.position.y + (r.beast ? r.tall + 0.25 : 2.0)) : null; },
+    /** where someone stands (the figure's place), or null */
+    where(id) { const r = all.get(id); return r ? r.obj.position : null; },
     /** what a player holds changed ({main, off}; figure.js held) */
     setHold(id, hold) {
-      const r = all.get(id); if (!r || r.npc) return;
+      const r = all.get(id); if (!r) return;
       r.msg = { ...r.msg, hold };
       if (r.body) r.body.held(hold);
     },
@@ -120,6 +183,13 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
         if (r.samples.length > 30) r.samples.splice(0, r.samples.length - 30);
       }
     },
+    /** the house's marks, the whole set: which villager has a quest to give ('!') or to take ('?') */
+    marks(map) {
+      marksNow = map && typeof map === 'object' ? map : {};
+      for (const [id, r] of all) if (r.mark) r.mark.textContent = r.npc && !r.foe ? marksNow[id] || '' : '';
+    },
+    /** what a villager of the place is called, by its id there (rules name villagers so); null if it is not known */
+    villagerName(fid) { const n = npcDefs.get(fid); return (n && n.name) || null; },
     /** the villagers' descriptions (places.npcs), to make each as it is written */
     people(list) { for (const n of list || []) npcDefs.set(n.id, n); },
     /** the file in which the villager speaks this line of its (tools/bake/voices.py), or null: it has no voice */
@@ -154,6 +224,11 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
       const t = now - DELAY - (ahead || 0);   // on the house's clock (the samples' t)
       // the places below move by the clock: so does the speed the bodies measure (dt is capped)
       const span = Math.min(1, (now - (lastNow || now)) / 1000); lastNow = now;
+      creatures.frame();
+      for (let i = sinking.length - 1; i >= 0; i--) {
+        const s = sinking[i]; s.t += span;
+        if (s.t >= SINK_S) { scene.remove(s.obj); sinking.splice(i, 1); } else s.obj.position.y = s.y - SINK * s.t / SINK_S;
+      }
       for (const r of all.values()) {
         const s = r.samples; if (!s.length) continue;
         let a = s[0], b = s[s.length - 1];
@@ -191,7 +266,7 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
           r.obj.position.copy(p);
           r.obj.rotation.y = yaw;
         }
-        v.copy(r.obj.position); v.y += 2.05; v.project(camera);
+        v.copy(r.obj.position); v.y += r.beast ? r.tall + 0.3 : 2.05; v.project(camera);
         const vis = v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1 && camera.position.distanceTo(r.obj.position) < 25;
         r.label.style.display = vis ? '' : 'none';
         if (vis) { r.label.style.left = `${(v.x + 1) / 2 * hudEl.clientWidth}px`; r.label.style.top = `${(1 - v.y) / 2 * hudEl.clientHeight}px`; }
@@ -199,21 +274,47 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
     },
     /** the nearest villager within d metres of (x, z): {id, name} or null */
     /** the villager the camera looks at (the crosshair on or near the body), within d metres, or null */
-    aimedNpc(cam, d = 3.5) {
+    aimedNpc(cam, d = 3.5, foes = false) {
       const f = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion), v = new THREE.Vector3();
       let best = null, bs = 0;
       for (const [id, r] of all) {
-        if (!r.npc || !r.samples.length) continue;
-        v.set(r.obj.position.x, r.obj.position.y + 1.2, r.obj.position.z).sub(cam.position);
-        const dist = v.length(); if (dist > d || dist < 0.1) continue;
+        if (!r.npc || !r.samples.length || r.foe !== foes || (foes && r.fallen)) continue;
+        // (a creature: its own middle, and reach to its near end, not its middle)
+        v.set(r.obj.position.x, r.obj.position.y + (r.beast ? r.tall * 0.55 : 1.2), r.obj.position.z).sub(cam.position);
+        const dist = v.length(); if (dist > d + r.reach || dist < 0.1) continue;
         // how far off the line of sight the body's middle is, in metres there: a body is ~0.5 m wide and 1.8 tall
         const along = v.dot(f); if (along <= 0) continue;
         const off = Math.sqrt(Math.max(0, dist * dist - along * along));
-        const score = 1 - off / 0.55;
+        const score = 1 - off / r.wide;
         if (score > bs) { bs = score; best = { id, name: r.name }; }
       }
       return best;
     },
+    /** another player the camera looks at, within d metres (for what one does to a friend), or null */
+    aimedPlayer(cam, d = 7) {
+      const f = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion), v = new THREE.Vector3();
+      let best = null, bs = 0;
+      for (const [id, r] of all) {
+        if (r.npc || !r.samples.length || r.fallen) continue;
+        v.set(r.obj.position.x, r.obj.position.y + 1.2, r.obj.position.z).sub(cam.position);
+        const dist = v.length(); if (dist > d || dist < 0.1) continue;
+        const along = v.dot(f); if (along <= 0) continue;
+        const score = 1 - Math.sqrt(Math.max(0, dist * dist - along * along)) / 0.55;
+        if (score > bs) { bs = score; best = { id, name: r.tag ? '@' + r.tag : 'guest' }; }
+      }
+      return best;
+    },
+    /** what a player fights with, by what its main hand holds (the swing to show for its rune's blow) */
+    skillOf(id) { const r = all.get(id), m = r && r.msg && r.msg.hold && r.msg.hold.main && r.msg.hold.main.model; return m === 'sword' || m === 'axe' || m === 'mace' ? m : 'unarmed'; },
+    /** a being cannot act for s seconds (the house: state.stun): said under its name for that long */
+    stun(id, s) {
+      const r = all.get(id); if (!r) return;
+      if (!r.stunEl) { r.stunEl = document.createElement('i'); r.stunEl.className = 'stun'; r.label.appendChild(r.stunEl); }
+      clearTimeout(r.stunTimer); r.stunEl.textContent = s > 0 ? 'stunned' : '';
+      if (s > 0) r.stunTimer = setTimeout(() => { r.stunEl.textContent = ''; }, s * 1000);
+    },
+    /** the foe the camera looks at (found as a villager is), one that still stands */
+    aimedFoe(cam, d = 3.5) { return this.aimedNpc(cam, d, true); },
     nearestNpc(x, z, d) {
       let best = null;
       for (const [id, r] of all) {

@@ -158,6 +158,11 @@ const KINDS = [
       R.g.fillStyle = gr; R.g.beginPath(); R.g.ellipse(R.X(x), R.Y(y), 0.085 * TH, 0.06 * TH, P.rnd(-0.3, 0.3), 0, 6.283); R.g.fill(); R.g.strokeStyle = 'rgba(0,0,0,0.25)'; R.g.lineWidth = 0.8; R.g.stroke(); }
     for (let i = 0; i < 5; i++) { const x = (i - 2) * 0.12 + P.rnd(-0.03, 0.03), y = P.rnd(0.62, 0.92); P.stem(P.rnd(-0.03, 0.03), 0, x, y, 0.007, G2, P.rnd(-0.04, 0.04));
       P.star(x, y, 0.075, 5, 0.42, '#f9cc0c', '#e09a08', 0.24, '#e8a80a', P.rnd(0.55, 0.9), P.rnd(0, 1)); } } },
+  // flax (G4: picked for its fibre): slender stalks with narrow leaves, small blue blossoms at the tips
+  { id: 'flax', name: 'Flachs', h: 0.7, z: 0.8, n: 5, fill: G2, draw(P) {
+    for (let i = 0; i < 4; i++) { const x0 = (i - 1.5) * 0.03, x1 = (i - 1.5) * 0.12 + P.rnd(-0.03, 0.03), y1 = P.rnd(0.78, 0.95); P.stem(x0, 0, x1, y1, 0.005, ST, P.rnd(-0.03, 0.03));
+      for (let j = 1; j < 9; j++) { const t = j / 10; P.leaf(x0 + (x1 - x0) * t, y1 * t, j % 2 ? 140 + P.rnd(-10, 10) : 40 + P.rnd(-10, 10), 0.075, 0.012, G1, G3); }
+      P.star(x1, y1, 0.04, 5, 0.42, '#5f8fe0', '#3a5fb8', 0.2, '#f2e9a0', P.rnd(0.6, 0.9), P.rnd(0, 1)); } } },
 ];
 const KI = Object.fromEntries(KINDS.map((k, i) => [k.id, i]));
 
@@ -231,7 +236,7 @@ function noise(x, z, s) { const ix = Math.floor(x), iz = Math.floor(z), fx = x -
   const a = hash(ix, iz, s), b = hash(ix + 1, iz, s), c = hash(ix, iz + 1, s), d = hash(ix + 1, iz + 1, s); return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v; }
 
 /** ground, flora (canopy), clutter (occupied): what the land is like; scene: where they are drawn */
-export function createHerbs(ground, flora, clutter, scene) {
+export function createHerbs(ground, flora, clutter, scene, file = null) {
   const { tex, cols, rows } = sheet();
   const mat = new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.85, metalness: 0 });
   // seen from both sides but lit the same from both (the normals lean to the sky): three.js would turn the normal
@@ -259,9 +264,30 @@ export function createHerbs(ground, flora, clutter, scene) {
   const cells = new Map(), counts = KINDS.map(() => 0); let total = 0;
   const [, , x1, z1] = ground.meta.extent, p0 = Math.ceil((x0 + 4) / PLOT), p1 = Math.floor((x1 - 4) / PLOT) - 1, q0 = Math.ceil((z0 + 4) / PLOT), q1 = Math.floor((z1 - 4) / PLOT) - 1;
   // a cell of the land (6 x 6 plots) is sown when the player first comes near it, not the whole map at the start
+  // With the file (content/core/flora plants.bin: every tuft once, the house knows them by their record number): the
+  // tufts by cell as they are read; where each stands on the ground is looked up when one first comes near.
+  const filed = file ? new Map() : null, byId = new Map(), out = new Set();
+  if (file) {
+    const raw = file.raw, n = Math.floor(raw.byteLength / 7);
+    for (let i = 0; i < n; i++) {
+      const ki = KI[file.kinds[raw.getUint8(i * 7 + 5)]]; if (ki === undefined) continue;
+      const x = raw.getInt16(i * 7, true) / 10, z = raw.getInt16(i * 7 + 2, true) / 10, key = Math.floor(x / CELL) + ',' + Math.floor(z / CELL);
+      if (!filed.has(key)) filed.set(key, []);
+      filed.get(key).push(i);
+    }
+  }
   const made = (i, j) => {
     const key = i + ',' + j; let got = cells.get(key); if (got) return got;
     got = []; cells.set(key, got); const N = CELL / PLOT;
+    if (file) {
+      const raw = file.raw;
+      for (const id of filed.get(key) || []) {
+        const x = raw.getInt16(id * 7, true) / 10, z = raw.getInt16(id * 7 + 2, true) / 10, ki = KI[file.kinds[raw.getUint8(id * 7 + 5)]];
+        const o = { id, x, y: ground.height(x, z) - 0.01, z, s: Math.max(0.3, raw.getUint8(id * 7 + 4) / 100), r: raw.getUint8(id * 7 + 6) / 256 * Math.PI * 2, ki, v: ((id * 2654435761) >>> 9) & 1 };
+        got.push(o); byId.set(id, o); counts[ki]++; total++;
+      }
+      return got;
+    }
     for (let pj = j * N; pj < (j + 1) * N; pj++) for (let pi = i * N; pi < (i + 1) * N; pi++) {
     if (pi < p0 || pi > p1 || pj < q0 || pj > q1) continue;
     const mx = (pi + 0.5) * PLOT, mz = (pj + 0.5) * PLOT;
@@ -285,11 +311,23 @@ export function createHerbs(ground, flora, clutter, scene) {
       got.push({ x, y: ground.height(x, z) - 0.01, z, s, r: hash(pi + p, pj + p * 7, 35) * Math.PI * 2, ki, v: hash(pi + p * 7, pj, 36) < 0.5 ? 0 : 1 });
       counts[ki]++; total++;
     }
+    // flax: sown apart from the communities (their plants stand where they stood before there was flax): small
+    // fields of it in open meadow, where a wide noise of its own is high
+    if (where === 'meadow' && noise(mx * 0.03, mz * 0.03, 77) * 0.75 + noise(mx * 0.11, mz * 0.11, 78) * 0.25 > 0.66) for (let p = 0; p < 4; p++) {
+      const x = (pi + hash(pi * 59 + p, pj, 61)) * PLOT, z = (pj + hash(pi, pj * 59 + p, 62)) * PLOT;
+      if (place(x, z) !== 'meadow' || (clutter.occupied && clutter.occupied(x, z, 0.3))) continue;
+      if (got.some(o => Math.hypot(o.x - x, o.z - z) < 0.45)) continue;   // not in another tuft
+      got.push({ x, y: ground.height(x, z) - 0.01, z, s: 0.85 + 0.3 * hash(pi - p, pj + p, 63), r: hash(pi + p, pj + p * 7, 64) * Math.PI * 2, ki: KI.flax, v: hash(pi + p * 7, pj, 65) < 0.5 ? 0 : 1 });
+      counts[KI.flax]++; total++;
+    }
     }
     return got;
   };
 
   let scale = 1, lastX = 1e9, lastZ = 1e9, mask = null, season = 1;
+  // what was picked (the house says: spent): not drawn and not to be picked until its time is over
+  let gone = [];   // [x, z, until (performance.now)]
+  const picked = (x, z) => { for (const g of gone) if (Math.abs(g[0] - x) < 0.6 && Math.abs(g[1] - z) < 0.6 && Math.hypot(g[0] - x, g[1] - z) < 0.6) return true; return false; };
   const masked = (x, z) => { const i = Math.floor((x - mask.x0) / mask.res), j = Math.floor((z - mask.z0) / mask.res); return i >= 0 && j >= 0 && i < mask.w && j < mask.h && mask.data[j * mask.w + i] > 0; };
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
   function refill(px, pz) {
@@ -297,6 +335,7 @@ export function createHerbs(ground, flora, clutter, scene) {
     if (scale > 0 && season > 0.05) for (let j = cj - cr; j <= cj + cr; j++) for (let i = ci - cr; i <= ci + cr; i++) for (const o of made(i, j)) {
       const dx = o.x - px, dz = o.z - pz; if (dx * dx + dz * dz > R * R || n[o.ki][o.v] >= CAP) continue;
       if (mask && masked(o.x, o.z)) continue;
+      if (out.has(o.id) || (gone.length && picked(o.x, o.z))) continue;
       q.setFromAxisAngle(UP, o.r); p.set(o.x, o.y, o.z); sc.setScalar(o.s);
       meshes[o.ki][o.v].setMatrixAt(n[o.ki][o.v]++, m4.compose(p, q, sc));
     }
@@ -309,7 +348,33 @@ export function createHerbs(ground, flora, clutter, scene) {
     setMask(m) { mask = m; lastX = 1e9; },
     /** the season: no herbs in winter (as the ferns) */
     setSeason(s) { const v = s.fern ?? 1; if ((v > 0.05) !== (season > 0.05)) lastX = 1e9; season = v; },
-    update(px, pz) { if (Math.hypot(px - lastX, pz - lastZ) < 4) return; lastX = px; lastZ = pz; refill(px, pz); },
+    update(px, pz) {
+      // (what was picked grows back when its time is over: looked at as often as the herbs are sown anew at the latest)
+      if (gone.length) { const now = performance.now(), n = gone.length; gone = gone.filter(g => g[2] > now); if (gone.length !== n) lastX = 1e9; }
+      if (Math.hypot(px - lastX, pz - lastZ) < 4) return; lastX = px; lastZ = pz; refill(px, pz);
+    },
+    /** are the tufts those of the file (each with its number: one can pick them), not sown by the rule? */
+    get filed() { return !!file; },
+    /** the house: these tufts (record numbers in plants.bin) are picked (on) or grown again; near: the player */
+    setGone(ids, on) { for (const id of ids) { if (on) out.add(id); else out.delete(id); } lastX = 1e9; },
+    /** the house: the plants within 0.6 m of this spot are picked, for so many seconds */
+    hide(x, z, seconds) { if (seconds > 0) { gone.push([x, z, performance.now() + seconds * 1000]); lastX = 1e9; } },
+    /** the plant the crosshair is on, within reach of the camera (only one that is drawn): { x, z, id, flax } */
+    aimed(cam, reach = 3) {
+      if (!(scale > 0) || season <= 0.05) return null;
+      { const c = cam.position; made(Math.floor(c.x / CELL), Math.floor(c.z / CELL)); }
+      const f = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion), c = cam.position;
+      const ci = Math.floor(c.x / CELL), cj = Math.floor(c.z / CELL);
+      let best = null, bd = 0.3;
+      for (let j = cj - 1; j <= cj + 1; j++) for (let i = ci - 1; i <= ci + 1; i++) for (const o of cells.get(i + ',' + j) || []) {
+        const vx = o.x - c.x, vz = o.z - c.z; if (vx * vx + vz * vz > reach * reach) continue;
+        if ((mask && masked(o.x, o.z)) || out.has(o.id) || (gone.length && picked(o.x, o.z))) continue;
+        const vy = o.y + KINDS[o.ki].h * o.s * 0.5 - c.y, along = vx * f.x + vy * f.y + vz * f.z; if (along <= 0.1) continue;
+        const d = Math.hypot(vx - f.x * along, vy - f.y * along, vz - f.z * along);
+        if (d < bd) { bd = d; best = o; }
+      }
+      return best && { n: best.id, x: best.x, z: best.z, id: KINDS[best.ki].id, flax: best.ki === KI.flax };
+    },
     stats() { return meshes.reduce((a, two) => a + two[0].count + two[1].count, 0); },
     /** (dev) where the nearest plant of a kind stands */
     nearest(id, px, pz) { for (let j = -10; j <= 10; j++) for (let i = -10; i <= 10; i++) made(Math.floor(px / CELL) + i, Math.floor(pz / CELL) + j); let best = null, bd = 1e18; const ki = KI[id]; for (const list of cells.values()) for (const o of list) if (o.ki === ki) { const d = (o.x - px) ** 2 + (o.z - pz) ** 2; if (d < bd) { bd = d; best = [o.x, o.z]; } } return best; },

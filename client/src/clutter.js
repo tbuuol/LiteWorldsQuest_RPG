@@ -197,7 +197,7 @@ export async function loadClutter(contentBase, ground, scene, say = () => {}, fl
     v.kind = kind; all.push(v);
   }
   // the records into 64 m cells
-  const [x0, z0] = ground.meta.extent, cells = new Map();
+  const [x0, z0] = ground.meta.extent, cells = new Map(), byId = new Map();
   const n = raw.byteLength / 7;
   for (let i = 0; i < n; i++) {
     const x = raw.getInt16(i * 7, true) / 10, z = raw.getInt16(i * 7 + 2, true) / 10;
@@ -219,7 +219,8 @@ export async function loadClutter(contentBase, ground, scene, say = () => {}, fl
       if (spread > 0) for (let a = 0; a < 6; a++) h = Math.min(h, ground.height(x + Math.cos(a * 1.047) * spread, z + Math.sin(a * 1.047) * spread));
       y = h - (kind === 'cliff' ? s * 0.45 : kind === 'boulder' ? s * 0.18 : kind === 'stone' ? s * 0.1 : 0.03);
     }
-    cells.get(key).push({ x, y, z, s, r, lean, v: vs[i % vs.length], kind });
+    const o = { id: i, x, y, z, s, r, lean, v: vs[i % vs.length], kind };
+    cells.get(key).push(o); byId.set(i, o);
   }
 
   // the forest floor's things, strewn around the trees: each tree's number decides what lies by it and where; only
@@ -289,7 +290,7 @@ export async function loadClutter(contentBase, ground, scene, say = () => {}, fl
         const R = REACH[o.kind] * scale, dx = o.x - px, dz = o.z - pz;
         if (dx * dx + dz * dz > R * R) continue;
         const v = o.v; if (v.n >= CAP[o.kind]) continue;
-        if (mask && masked(o.x, o.z)) continue;
+        if (o.gone || (mask && masked(o.x, o.z))) continue;
         q.setFromAxisAngle(up, o.r); if (o.lean) q.multiply(tq.setFromAxisAngle(fwd, o.lean)); if (v.tilt) q.multiply(tq.setFromAxisAngle(side, v.tilt)); p.set(o.x, o.y, o.z); sc.setScalar(o.s * v.unit);
         m4.compose(p, q, sc);
         for (const im of v.meshes) im.setMatrixAt(v.n, m4);
@@ -298,7 +299,54 @@ export async function loadClutter(contentBase, ground, scene, say = () => {}, fl
     }
     for (const v of all) for (const im of v.meshes) { im.count = v.n; im.instanceMatrix.needsUpdate = true; if (im.pre) im.pre.count = v.n; }
   }
+  // the stumps of felled trees (flora.js: the tree is gone, its stump stands where it stood), by the tree's number
+  const stumps = new Map();
+  const af = new THREE.Vector3();
+  // how a thing is met by the crosshair: [the middle's height over where it lies, how wide around that], by its size
+  const AIM = { fern: [0.28, 0.32], boulder: [0.35, 0.8], cliff: [0.75, 0.85], stone: [0.2, 0.5] };
   return {
+    /** every thing of clutter.bin that is drawn here, by its record number: {id, x, y, z, s (size), r (turn), kind} */
+    things: byId,
+    /** is the spot one where nothing of the clutter lies (inside a house: places.js's mask)? */
+    masked(x, z) { return !!mask && masked(x, z); },
+    /** the house: these things (record numbers) are picked (on) or there again */
+    setGone(ids, on) { for (const id of ids) { const o = byId.get(id); if (o) o.gone = !!on; } lastX = 1e9; },
+    /** a felled tree's stump: stands where the tree t stood (on), or is taken away again */
+    stump(t, on) {
+      const key = Math.floor((t.x - x0) / CELL) + ',' + Math.floor((t.z - z0) / CELL), had = stumps.get(t.id);
+      if (had) { const list = cells.get(key); if (list) { const i = list.indexOf(had); if (i >= 0) list.splice(i, 1); } stumps.delete(t.id); }
+      const vs = variants.stump;
+      if (on && vs.length) {
+        const s = Math.max(0.6, Math.min(1.3, 0.85 * t.s)), sp = SPREAD.stump * s; let h = ground.height(t.x, t.z);
+        for (let a = 0; a < 6; a++) h = Math.min(h, ground.height(t.x + Math.cos(a * 1.047) * sp, t.z + Math.sin(a * 1.047) * sp));
+        const o = { x: t.x, y: h - 0.03, z: t.z, s, r: t.turn || 0, lean: 0, v: vs[t.id % vs.length], kind: 'stump' };
+        if (!cells.has(key)) cells.set(key, []);
+        cells.get(key).push(o); stumps.set(t.id, o);
+      }
+      lastX = 1e9;
+    },
+    /**
+     * The thing the crosshair is on, of those kinds ({fern: true, boulder: true, ...}; a stone only from size
+     * minStone), within reach of its rim: { o, along (how far along the look) }, or null. Only what is drawn.
+     */
+    aimed(cam, reach, kinds, minStone = 0.8) {
+      if (!(scale > 0)) return null;
+      af.set(0, 0, -1).applyQuaternion(cam.quaternion);
+      const c = cam.position, cx = Math.floor((c.x - x0) / CELL), cz = Math.floor((c.z - z0) / CELL);
+      let best = null, bd = 1, ba = 0;
+      for (let j = cz - 1; j <= cz + 1; j++) for (let i = cx - 1; i <= cx + 1; i++) for (const o of cells.get(i + ',' + j) || []) {
+        const A = AIM[o.kind]; if (!A || !kinds[o.kind] || o.gone || o.id === undefined) continue;
+        if (o.kind === 'fern' && fernK <= 0.05) continue;
+        if (o.kind === 'stone' && o.s < minStone) continue;
+        const R = A[1] * (o.kind === 'fern' ? 1 : o.s), vx = o.x - c.x, vz = o.z - c.z;
+        if (vx * vx + vz * vz > (reach + R) * (reach + R)) continue;
+        if (mask && masked(o.x, o.z)) continue;
+        const vy = o.y + A[0] * o.s - c.y, along = vx * af.x + vy * af.y + vz * af.z; if (along <= 0.1) continue;
+        const d = Math.hypot(vx - af.x * along, vy - af.y * along, vz - af.z * along) / R;
+        if (d < bd) { bd = d; best = o; ba = along - R; }
+      }
+      return best && { o: best, along: ba };
+    },
     configure(s) { scale = s; lastX = 1e9; showAll(); },
     /** where nothing may lie (places.js: houses, the smithy, the well, the fire) */
     setMask(m) { mask = m; lastX = 1e9; },

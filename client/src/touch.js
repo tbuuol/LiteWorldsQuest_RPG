@@ -68,12 +68,28 @@ export function createTouch(dom, hud) {
   talk.addEventListener('click', () => { press('KeyE'); press('KeyE', 'keyup'); });
   const chat = button('Chat', 'chat');
   chat.addEventListener('click', () => press('Enter'));
+  // the two hands (main.js: the mouse buttons): Left is down while the finger is on it (a shield is held up so
+  // long), Right strikes once; Draw takes the weapons out or puts them away (key R)
+  let hands = null, leftDown = false;
+  const left = button('Left', 'left'), draw = button('Draw', 'draw'), right = button('Right', 'right');
+  left.addEventListener('pointerdown', e => { e.preventDefault(); if (!leftDown) { leftDown = true; if (hands) hands.left(true); } });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) left.addEventListener(ev, () => { if (leftDown) { leftDown = false; if (hands) hands.left(false); } });
+  right.addEventListener('pointerdown', e => { e.preventDefault(); if (hands) hands.right(); });
+  draw.addEventListener('click', () => { press('KeyR'); press('KeyR', 'keyup'); });
   const look = button('Look', 'look');
   look.addEventListener('click', () => { press('KeyC'); press('KeyC', 'keyup'); });
   for (const b of pad.children) b.addEventListener('contextmenu', e => e.preventDefault());
 
   return {
     /** the talk button stands out when there is someone to talk to */
-    near(on) { talk.classList.toggle('ready', !!on); },
+    /** (with something to gather in the crosshair the same button gathers, and says so) */
+    /** what the hand buttons do: {left(down), right()} (main.js) */
+    hands(h) { hands = h; },
+    /** the weapons are out (the button then puts them away) */
+    drawn(on) { draw.textContent = on ? 'Sheathe' : 'Draw'; },
+    near(on) {
+      const hit = !!(on && (on.dummy || on.foe)); talk.classList.toggle('ready', !!on && !hit); left.classList.toggle('ready', hit); right.classList.toggle('ready', hit);
+      talk.textContent = on && on.gather ? 'Gather' : on && on.bench ? 'Craft' : 'Talk';
+    },
   };
 }

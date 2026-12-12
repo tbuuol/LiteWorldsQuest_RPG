@@ -26,5 +26,54 @@
   ],
   "record": "i16 x dm, i16 z dm, u8 size*20, u8 kind (index into kinds), u8 turn/256",
   "tool": "tools/bake/clutter.py"
+ },
+ "plants": {
+  "file": "plants.bin",
+  "count": 156764,
+  "kinds": [
+   "daisy",
+   "chamomile",
+   "yarrow",
+   "sage",
+   "poppy",
+   "stjohns",
+   "foxglove",
+   "valerian",
+   "nightshade",
+   "flyagaric",
+   "comfrey",
+   "marigold",
+   "flax"
+  ],
+  "record": "i16 x dm, i16 z dm, u8 scale*100, u8 kind, u8 turn/256",
+  "tool": "tools/bake/plants.py"
+ },
+ "solid": {
+  "tree": {
+   "pine": 0.33,
+   "oak": 0.43,
+   "fey": 0.15,
+   "swamp": 0.45,
+   "dead": 0.28,
+   "palm": 0.28
+  },
+  "clutter": {
+   "boulder": {
+    "r": 1.0
+   },
+   "cliff": {
+    "r": 0.5,
+    "len": 1.35
+   },
+   "log": {
+    "r": 0.27,
+    "len": 2.25
+   },
+   "stone": {
+    "r": 0.3,
+    "min": 1.0
+   }
+  },
+  "note": "metres at scale 1; len: half-length to the ends along (cos turn, -sin turn); tools/bake/plants.py says where each number is from"
  }
 }

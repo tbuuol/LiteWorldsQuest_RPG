@@ -1,0 +1,618 @@
+{
+ "raider": {
+  "name": "Raider",
+  "hp": 68,
+  "def": 1,
+  "dmg": [
+   5,
+   7
+  ],
+  "hit": 1.0,
+  "evade": 0.0,
+  "speed": 2.3,
+  "swing": 1.45,
+  "reach": 1.4,
+  "level": 3,
+  "skill": "axe",
+  "hold": {
+   "main": {
+    "model": "axe"
+   },
+   "off": null
+  },
+  "wear": [
+   [
+    {
+     "piece": "shirt",
+     "color": "#5a3a6a"
+    },
+    {
+     "piece": "pants",
+     "color": "#3a3a40"
+    },
+    {
+     "piece": "boots",
+     "color": "#4a3020"
+    },
+    {
+     "piece": "hood",
+     "color": "#6a4a30"
+    }
+   ],
+   [
+    {
+     "piece": "shirt",
+     "color": "#2a3460"
+    },
+    {
+     "piece": "woolpants",
+     "color": "#8a2a22"
+    },
+    {
+     "piece": "boots",
+     "color": "#4a3020"
+    }
+   ],
+   [
+    {
+     "piece": "robe",
+     "color": "#8a2a22"
+    },
+    {
+     "piece": "woolpants",
+     "color": "#2f5a4a"
+    },
+    {
+     "piece": "shoes",
+     "color": "#8a2a22"
+    }
+   ],
+   [
+    {
+     "piece": "robe",
+     "color": "#6a4a30"
+    },
+    {
+     "piece": "pants",
+     "color": "#4a3020"
+    },
+    {
+     "piece": "boots",
+     "color": "#2f5a4a"
+    }
+   ],
+   [
+    {
+     "piece": "shirt",
+     "color": "#7a5a3c"
+    },
+    {
+     "piece": "woolpants",
+     "color": "#3a3a40"
+    },
+    {
+     "piece": "boots",
+     "color": "#4a3020"
+    }
+   ],
+   [
+    {
+     "piece": "tunic",
+     "color": "#8a2a22"
+    },
+    {
+     "piece": "pants",
+     "color": "#3a3a40"
+    },
+    {
+     "piece": "boots",
+     "color": "#2f5a4a"
+    },
+    {
+     "piece": "hood",
+     "color": "#6a4a30"
+    }
+   ],
+   [
+    {
+     "piece": "shirt",
+     "color": "#5a3a6a"
+    },
+    {
+     "piece": "woolpants",
+     "color": "#7a5a3c"
+    },
+    {
+     "piece": "boots",
+     "color": "#7a5a3c"
+    }
+   ],
+   [
+    {
+     "piece": "shirt",
+     "color": "#2f5a4a"
+    },
+    {
+     "piece": "skirt",
+     "color": "#3a3a40"
+    },
+    {
+     "piece": "boots",
+     "color": "#8a2a22"
+    },
+    {
+     "piece": "hood",
+     "color": "#2a3460"
+    }
+   ],
+   [
+    {
+     "piece": "shirt",
+     "color": "#5a3a6a"
+    },
+    {
+     "piece": "woolpants",
+     "color": "#8a2a22"
+    },
+    {
+     "piece": "shoes",
+     "color": "#3a3a40"
+    },
+    {
+     "piece": "hood",
+     "color": "#8a2a22"
+    }
+   ],
+   [
+    {
+     "piece": "tunic",
+     "color": "#7a5a3c"
+    },
+    {
+     "piece": "pants",
+     "color": "#6a4a30"
+    },
+    {
+     "piece": "shoes",
+     "color": "#3a3a40"
+    }
+   ],
+   [
+    {
+     "piece": "robe",
+     "color": "#7a5a3c"
+    },
+    {
+     "piece": "woolpants",
+     "color": "#2a3460"
+    },
+    {
+     "piece": "boots",
+     "color": "#4a3020"
+    },
+    {
+     "piece": "gloves",
+     "color": "#8a2a22"
+    }
+   ],
+   [
+    {
+     "piece": "robe",
+     "color": "#8a2a22"
+    },
+    {
+     "piece": "woolpants",
+     "color": "#7a5a3c"
+    },
+    {
+     "piece": "boots",
+     "color": "#8a2a22"
+    },
+    {
+     "piece": "gloves",
+     "color": "#7a5a3c"
+    }
+   ],
+   [
+    {
+     "piece": "shirt",
+     "color": "#8a2a22"
+    },
+    {
+     "piece": "woolpants",
+     "color": "#5a3a6a"
+    },
+    {
+     "piece": "shoes",
+     "color": "#2f5a4a"
+    },
+    {
+     "piece": "hood",
+     "color": "#5a3a6a"
+    }
+   ],
+   [
+    {
+     "piece": "robe",
+     "color": "#5a3a6a"
+    },
+    {
+     "piece": "woolpants",
+     "color": "#6a4a30"
+    },
+    {
+     "piece": "boots",
+     "color": "#6a4a30"
+    }
+   ],
+   [
+    {
+     "piece": "tunic",
+     "color": "#7a5a3c"
+    },
+    {
+     "piece": "woolpants",
+     "color": "#4a3020"
+    },
+    {
+     "piece": "shoes",
+     "color": "#4a3020"
+    }
+   ],
+   [
+    {
+     "piece": "shirt",
+     "color": "#5a3a6a"
+    },
+    {
+     "piece": "pants",
+     "color": "#6a4a30"
+    },
+    {
+     "piece": "boots",
+     "color": "#3a3a40"
+    },
+    {
+     "piece": "hood",
+     "color": "#5a3a6a"
+    }
+   ],
+   [
+    {
+     "piece": "shirt",
+     "color": "#8a2a22"
+    },
+    {
+     "piece": "woolpants",
+     "color": "#5a3a6a"
+    },
+    {
+     "piece": "boots",
+     "color": "#2a3460"
+    },
+    {
+     "piece": "gloves",
+     "color": "#7a5a3c"
+    }
+   ],
+   [
+    {
+     "piece": "tunic",
+     "color": "#5a3a6a"
+    },
+    {
+     "piece": "woolpants",
+     "color": "#8a2a22"
+    },
+    {
+     "piece": "shoes",
+     "color": "#2a3460"
+    },
+    {
+     "piece": "hood",
+     "color": "#8a2a22"
+    },
+    {
+     "piece": "gloves",
+     "color": "#7a5a3c"
+    }
+   ],
+   [
+    {
+     "piece": "shirt",
+     "color": "#3a3a40"
+    },
+    {
+     "piece": "woolpants",
+     "color": "#6a4a30"
+    },
+    {
+     "piece": "boots",
+     "color": "#2f5a4a"
+    }
+   ],
+   [
+    {
+     "piece": "tunic",
+     "color": "#2f5a4a"
+    },
+    {
+     "piece": "pants",
+     "color": "#4a3020"
+    },
+    {
+     "piece": "boots",
+     "color": "#2a3460"
+    }
+   ],
+   [
+    {
+     "piece": "shirt",
+     "color": "#2a3460"
+    },
+    {
+     "piece": "skirt",
+     "color": "#8a2a22"
+    },
+    {
+     "piece": "boots",
+     "color": "#5a3a6a"
+    }
+   ],
+   [
+    {
+     "piece": "shirt",
+     "color": "#6a4a30"
+    },
+    {
+     "piece": "woolpants",
+     "color": "#3a3a40"
+    },
+    {
+     "piece": "boots",
+     "color": "#5a3a6a"
+    },
+    {
+     "piece": "hood",
+     "color": "#3a3a40"
+    }
+   ],
+   [
+    {
+     "piece": "robe",
+     "color": "#2f5a4a"
+    },
+    {
+     "piece": "woolpants",
+     "color": "#8a2a22"
+    },
+    {
+     "piece": "boots",
+     "color": "#2f5a4a"
+    }
+   ],
+   [
+    {
+     "piece": "tunic",
+     "color": "#5a3a6a"
+    },
+    {
+     "piece": "woolpants",
+     "color": "#4a3020"
+    },
+    {
+     "piece": "shoes",
+     "color": "#3a3a40"
+    },
+    {
+     "piece": "hood",
+     "color": "#3a3a40"
+    },
+    {
+     "piece": "gloves",
+     "color": "#8a2a22"
+    }
+   ],
+   [
+    {
+     "piece": "robe",
+     "color": "#7a5a3c"
+    },
+    {
+     "piece": "woolpants",
+     "color": "#2f5a4a"
+    },
+    {
+     "piece": "shoes",
+     "color": "#3a3a40"
+    },
+    {
+     "piece": "hood",
+     "color": "#7a5a3c"
+    }
+   ],
+   [
+    {
+     "piece": "tunic",
+     "color": "#3a3a40"
+    },
+    {
+     "piece": "woolpants",
+     "color": "#2a3460"
+    },
+    {
+     "piece": "boots",
+     "color": "#5a3a6a"
+    },
+    {
+     "piece": "gloves",
+     "color": "#4a3020"
+    }
+   ],
+   [
+    {
+     "piece": "robe",
+     "color": "#2f5a4a"
+    },
+    {
+     "piece": "woolpants",
+     "color": "#2a3460"
+    },
+    {
+     "piece": "shoes",
+     "color": "#8a2a22"
+    }
+   ],
+   [
+    {
+     "piece": "tunic",
+     "color": "#3a3a40"
+    },
+    {
+     "piece": "pants",
+     "color": "#2a3460"
+    },
+    {
+     "piece": "shoes",
+     "color": "#2a3460"
+    },
+    {
+     "piece": "hood",
+     "color": "#2f5a4a"
+    },
+    {
+     "piece": "gloves",
+     "color": "#6a4a30"
+    }
+   ]
+  ],
+  "loot": [
+   [
+    "torn_cloth",
+    0.35
+   ],
+   [
+    "scrap_iron",
+    0.2
+   ],
+   [
+    "leather_scrap",
+    0.2
+   ]
+  ],
+  "holds": [
+   {
+    "main": {
+     "model": "axe"
+    },
+    "off": null
+   },
+   {
+    "main": {
+     "model": "axe",
+     "look": "#9a6b4b"
+    },
+    "off": null
+   },
+   {
+    "main": {
+     "model": "axe",
+     "look": "#6f747a"
+    },
+    "off": {
+     "model": "shield",
+     "look": "#6a4a30"
+    }
+   },
+   {
+    "main": {
+     "model": "sword",
+     "look": "#9a6b4b"
+    },
+    "off": null
+   },
+   {
+    "main": {
+     "model": "sword",
+     "look": "#8f9aa6"
+    },
+    "off": null
+   },
+   {
+    "main": {
+     "model": "sword",
+     "look": "#6f747a"
+    },
+    "off": {
+     "model": "shield",
+     "look": "#4a3020"
+    }
+   },
+   {
+    "main": {
+     "model": "mace"
+    },
+    "off": null
+   },
+   {
+    "main": {
+     "model": "mace",
+     "look": "#9a6b4b"
+    },
+    "off": null
+   },
+   {
+    "main": {
+     "model": "mace",
+     "look": "#6f747a"
+    },
+    "off": {
+     "model": "shield",
+     "look": "#7a5a3c"
+    }
+   }
+  ]
+ },
+ "guard": {
+  "hp": 140,
+  "def": 0,
+  "dmg": [
+   15,
+   18
+  ],
+  "hit": 1.0,
+  "evade": 0.0,
+  "speed": 3.2,
+  "swing": 1.0,
+  "reach": 1.7,
+  "level": 5,
+  "skill": "sword",
+  "hold": {
+   "main": {
+    "model": "sword"
+   },
+   "off": {
+    "model": "shield"
+   }
+  },
+  "rise": 6,
+  "riseHp": 0.5,
+  "leash": 8
+ },
+ "raid": {
+  "first": 5,
+  "every": [
+   5,
+   5
+  ],
+  "size": [
+   3,
+   3
+  ],
+  "max": 8,
+  "hours": [
+   20,
+   6
+  ]
+ }
+}

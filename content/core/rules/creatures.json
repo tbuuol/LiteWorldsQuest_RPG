@@ -1,0 +1,241 @@
+{
+ "about": "The creatures of the Greenwood (the old game's wild block and combat.js, unchanged where it had a value). kinds: speed is its wandering pace, run its pace after someone; aggro: metres at which it goes for a player (0: only when struck); leash: metres outside its area at which it gives up, goes home (home: times run) and is whole again; chase: it also gives up when the one it is after is further than this. Beyond sleep metres from every player a creature rests. areas: world metres (checked by tools/bake/creatures.py). The boar has no model yet (no free one found): it has rules, no area.",
+ "kinds": {
+  "boar": {
+   "name": "Boar",
+   "model": "boar",
+   "hp": 55,
+   "def": 0,
+   "dmg": [
+    5,
+    7
+   ],
+   "hit": 1.0,
+   "evade": 0.0,
+   "speed": 0.98,
+   "run": 2.8,
+   "swing": 1.6,
+   "reach": 1.5,
+   "level": 2,
+   "aggro": 0,
+   "leash": 20,
+   "respawn": 25,
+   "loot": [
+    [
+     "boar_hide",
+     0.6
+    ],
+    [
+     "boar_tusk",
+     0.25
+    ],
+    [
+     "leather_scrap",
+     0.3
+    ]
+   ],
+   "codex": [
+    "toughness",
+    "anatomy",
+    "str"
+   ]
+  },
+  "wolf": {
+   "name": "Grey Wolf",
+   "model": "wolf",
+   "hp": 62,
+   "def": 0,
+   "dmg": [
+    7,
+    9
+   ],
+   "hit": 1.0,
+   "evade": 0.0,
+   "speed": 1.33,
+   "run": 3.8,
+   "swing": 1.6,
+   "reach": 1.5,
+   "level": 4,
+   "aggro": 7,
+   "leash": 20,
+   "respawn": 25,
+   "loot": [
+    [
+     "wolf_pelt",
+     0.55
+    ],
+    [
+     "wolf_fang",
+     0.25
+    ],
+    [
+     "leather_scrap",
+     0.2
+    ]
+   ],
+   "codex": [
+    "evade",
+    "melee",
+    "dex"
+   ]
+  },
+  "spider": {
+   "name": "Forest Spider",
+   "model": "spider",
+   "hp": 78,
+   "def": 1,
+   "dmg": [
+    9,
+    11
+   ],
+   "hit": 1.0,
+   "evade": 0.0,
+   "speed": 1.12,
+   "run": 3.2,
+   "swing": 1.6,
+   "reach": 1.5,
+   "level": 6,
+   "aggro": 6,
+   "leash": 20,
+   "respawn": 25,
+   "loot": [
+    [
+     "spider_silk",
+     0.6
+    ],
+    [
+     "venom_sac",
+     0.2
+    ]
+   ],
+   "codex": [
+    "evade",
+    "toughness",
+    "herbalism"
+   ]
+  }
+ },
+ "maturity": [
+  {
+   "name": "Young",
+   "hp": 0.7,
+   "dmg": 0.75,
+   "level": -1,
+   "scale": 0.85,
+   "share": 0.4
+  },
+  {
+   "name": "Mature",
+   "hp": 1,
+   "dmg": 1,
+   "level": 0,
+   "scale": 1,
+   "share": 0.35
+  },
+  {
+   "name": "Old",
+   "hp": 1.35,
+   "dmg": 1.2,
+   "level": 1,
+   "scale": 1.12,
+   "share": 0.18
+  },
+  {
+   "name": "Elder",
+   "hp": 1.8,
+   "dmg": 1.45,
+   "level": 2,
+   "scale": 1.25,
+   "share": 0.07
+  }
+ ],
+ "codex": {
+  "ranks": [
+   5,
+   15,
+   40,
+   100,
+   250,
+   600,
+   1500
+  ],
+  "bonus": 0.8,
+  "reward": [
+   0.8,
+   1.5,
+   3.0,
+   6.0,
+   12.0,
+   24.0,
+   48.0
+  ],
+  "skills": [
+   "toughness",
+   "anatomy",
+   "str",
+   "evade",
+   "melee",
+   "dex",
+   "herbalism"
+  ]
+ },
+ "home": 1.4,
+ "chase": 25,
+ "sleep": 150,
+ "areas": [
+  {
+   "kind": "wolf",
+   "at": [
+    -70,
+    -121
+   ],
+   "r": 35,
+   "n": 4
+  },
+  {
+   "kind": "spider",
+   "at": [
+    121,
+    70
+   ],
+   "r": 30,
+   "n": 4
+  },
+  {
+   "kind": "wolf",
+   "at": [
+    -138,
+    116
+   ],
+   "r": 35,
+   "n": 4
+  },
+  {
+   "kind": "spider",
+   "at": [
+    199,
+    -167
+   ],
+   "r": 30,
+   "n": 3
+  },
+  {
+   "kind": "wolf",
+   "at": [
+    -360,
+    0
+   ],
+   "r": 30,
+   "n": 3
+  },
+  {
+   "kind": "spider",
+   "at": [
+    0,
+    160
+   ],
+   "r": 35,
+   "n": 5
+  }
+ ]
+}

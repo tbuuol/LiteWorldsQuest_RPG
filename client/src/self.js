@@ -49,7 +49,7 @@ export function createSelf(scene, contentBase, camera = null) {
   const q = new THREE.Quaternion(), qp = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), side = new THREE.Vector3();
   const head = new THREE.Vector3();
   const camWas = new THREE.Vector3(), glideFrom = new THREE.Vector3();
-  let actWas = 0, glide = 1, pace = 1, holding = null;
+  let actWas = 0, glide = 1, pace = 1, holding = null, fallen = false, drawn = true, blocking = false;
 
   /** turn a bone by a world-space rotation (about its own head) */
   function turn(bone, axis, angle) {
@@ -70,8 +70,9 @@ export function createSelf(scene, contentBase, camera = null) {
       loading = personFor(contentBase, { id, look }).then(g => {
         if (!g || want !== key) return;
         if (body) scene.remove(body.obj);
-        body = createBody(g, { yawBase: Math.PI, own: true, fp: true, faceLook: true });
-        body.held(holding);
+        body = createBody(g, { yawBase: Math.PI, own: true, fp: true, faceLook: true, arms: true });
+        body.draw(drawn); body.held(holding); body.block(blocking);
+        if (fallen) body.down(true);
         pace = body.pace;
         const meshes = [];
         body.body.traverse(o => { if (o.isSkinnedMesh) meshes.push(o); });
@@ -82,6 +83,18 @@ export function createSelf(scene, contentBase, camera = null) {
         if (camera) { camera.near = NEAR; camera.updateProjectionMatrix(); }
       });
     },
+    /** the own blow, flinch and fall (figure.js); strike: seconds until the blow lands (0: nothing to show) */
+    strike(skill, hand) { return body ? body.strike(skill, hand) : 0; },
+    /** the weapons out or put away, the shield up or down, a blow with the shield (figure.js) */
+    draw(on) { drawn = !!on; if (body) body.draw(drawn); },
+    block(on) { blocking = !!on; if (body) body.block(blocking); },
+    bash() { return body ? body.bash() : 0; },
+    struck() { if (body) body.struck(); },
+    /** the gesture of a rune that is no blow (figure.js cast) */
+    cast() { return body ? body.cast() : 0; },
+    /** work the house lets one do for a while (figure.js work) */
+    work(what, dur) { if (body) body.work(what, dur); },
+    down(on) { fallen = !!on; if (body) body.down(fallen); },
     /** what the house says the own hands hold ({main, off}) */
     hold(h) { holding = h || null; if (body) body.held(holding); },
     /** resolves when the own body is in the scene */

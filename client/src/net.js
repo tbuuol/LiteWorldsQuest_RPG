@@ -46,6 +46,8 @@ export function connect(url, on) {
       ws.send(b);
     },
     talk(id) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'talk', id })); },
+    /** an answer in a conversation (talk.js): one of the keys the house offered, or 'bye' */
+    choose(id, k) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'choose', id, k })); },
     /** open or shut the house door one stands by (the house checks, everyone sees it) */
     door(id) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'door', id })); },
     /** use the thing one stands by and looks at (a door, candles) */
@@ -56,9 +58,26 @@ export function connect(url, on) {
     say(text) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'say', text })); },
     /** how this player chose to look (creator.js); the house checks it, keeps it and shows it to everyone */
     look(look) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'look', look })); },
+    /** strike what the crosshair is on (its id); the house decides whether and how, and tells everyone ('blow') */
+    /** (hand: 'main' the right hand, 'off' the left) */
+    hit(on, hand = 'main') { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'hit', on, hand })); },
+    /** draw the weapons (true) or put them away; the house tells everyone ('drawn') */
+    draw(on) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'draw', on: !!on })); },
+    /** hold the shield up (true) or let it down; the house tells everyone ('block') */
+    block(on) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'block', on: !!on })); },
     /** put a thing of the bag on (its number) / take off what is worn at a place; the house answers 'rec' (the book anew) or 'no' */
     wear(uid) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'wear', uid })); },
     unwear(slot) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'unwear', slot })); },
+    /** the codex: a rank reached with a kind of creature, taken as points of this skill (the house answers 'rec' or 'no') */
+    codex(kind, skill) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'codex', kind, skill })); },
+    /** gather what the crosshair is on: a tree ({tree: its number}), a tuft of flowers ({plant}), a fern or rock ({clutter}) or a vein ({on: its id}); the house answers 'work', then 'loot' (and 'gone' when it is taken away) */
+    /** make a recipe at a bench (bp: the blueprint's number in the bag, or null) / take a thing of the bag apart there; the house answers 'work' then 'made', or 'no' */
+    craft(bench, recipe, bp = null) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'craft', bench, recipe, bp })); },
+    salvage(bench, uid) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'salvage', bench, uid })); },
+    gather(what) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'gather', ...what })); },
+    /** use the rune on a place of the ability bar (on: the foe or player looked at, or null) / put a rune of the bag on a place (uid null: take it off) */
+    cast(i, on) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'cast', i, on })); },
+    slot(i, uid) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'slot', i, uid })); },
     // only a house in dev mode answers this (local tests, screenshots)
     tp(x, z) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'tp', x, z })); },
     /** (dev house only) set the hour of the game day */

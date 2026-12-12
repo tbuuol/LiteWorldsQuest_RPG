@@ -11,6 +11,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Mutex;
+
+use crate::fight::{Dice, Rolls};
+
+/// the places of the ability bar
+pub const BAR: usize = 6;
 
 pub struct Rules {
     items: Map<String, Value>,
@@ -23,6 +29,32 @@ pub struct Rules {
     /// the kit's places of each piece of clothing (two pieces that share one are not worn together) and undyed colours
     wear_places: Value,
     wear_undyed: Value,
+    /// how doing teaches (skills.json: learn)
+    pub learn: Learn,
+    /// the dice of learning: their own, so what is learnt never shifts a fight's rolls
+    luck: Mutex<Box<dyn Dice + Send>>,
+}
+
+/// The newest starter kit: a book that has an older one is given what it lacks of it, once (Rules::starter_kit).
+pub const KIT: u32 = 1;
+
+/// How doing teaches (user, 2026-12-12): not every deed gives something. With the chance `chance` x the effort
+/// (at most 1) it does; then each skill and attribute of the deed gets a roll between `min` and `max`, times `mult`
+/// (1; raised for testing or a skill event), times its weight in the deed (the heaviest: 1), and less the more of it
+/// there is already.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct Learn {
+    pub chance: f64,
+    pub min: f64,
+    pub max: f64,
+    pub mult: f64,
+}
+
+impl Default for Learn {
+    fn default() -> Learn {
+        Learn { chance: 0.3, min: 0.002, max: 0.1, mult: 1.0 }
+    }
 }
 
 /// One thing in the bag: its number (unique in this book), what it is, and what is its own (c: its dye).
@@ -52,6 +84,18 @@ pub struct Book {
     /// the clothes of the creator were made things (once)
     #[serde(default)]
     pub dressed: bool,
+    /// the codex: kind of creature -> [killed, rewards taken] (world/wild.rs)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub cx: BTreeMap<String, [u32; 2]>,
+    /// the quests: quest -> how it stands (quests.rs)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub q: BTreeMap<String, crate::quests::Standing>,
+    /// the ability bar: its places, each a rune of the bag (its entry's number) or none (world/spells.rs)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bar: Vec<Option<u32>>,
+    /// the starter kit it was given (0: one from before there were kits)
+    #[serde(default)]
+    pub kit: u32,
 }
 
 fn read(f: &Path) -> Result<Value, String> {
@@ -87,7 +131,15 @@ impl Rules {
             fists: skills["fists"].clone(),
             wear_places: kit["wearPlaces"].clone(),
             wear_undyed: kit["wearUndyed"].clone(),
+            learn: match skills.get("learn") {
+                Some(l) => serde_json::from_value(l.clone()).map_err(|e| format!("rules: skills.json: learn: {e}"))?,
+                None => Learn::default(),
+            },
+            luck: Mutex::new(Box::new(Rolls::new())),
         };
+        if !(r.learn.chance >= 0.0 && r.learn.min >= 0.0 && r.learn.min <= r.learn.max && r.learn.mult >= 0.0) {
+            return Err("rules: skills.json: learn: chance, min <= max and mult must not be less than 0".into());
+        }
         // every thing to wear names a kind some place takes (a hand's thing: 'main' or 'off')
         for (id, it) in &r.items {
             if let Some(kind) = it["slot"].as_str() {
@@ -101,7 +153,7 @@ impl Rules {
 
     /// A new player's book: the starter things in the bag (a weapon waits there: fists first).
     pub fn fresh(&self) -> Book {
-        let mut b = Book { v: 1, n: 1, ..Book::default() };
+        let mut b = Book { v: 1, n: 1, kit: KIT, ..Book::default() };
         for (id, it) in &self.items {
             if it["starter"] == true {
                 let uid = b.n;
@@ -115,6 +167,41 @@ impl Rules {
             }
         }
         b
+    }
+
+    /// A book with an older starter kit is given what it lacks of the newest: every starter thing it has none of,
+    /// into the bag, not worn. Whether anything was given.
+    pub fn starter_kit(&self, b: &mut Book) -> bool {
+        if b.kit >= KIT {
+            return false;
+        }
+        b.kit = KIT;
+        b.n = b.n.max(1);
+        let mut any = false;
+        for (id, it) in &self.items {
+            if it["starter"] == true && !b.bag.iter().any(|e| e.1 == *id) {
+                b.bag.push(Entry(b.n, id.clone(), Value::Null));
+                b.n += 1;
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// Whether a hand holds this tool: a thing whose `tool` (or else whose model) it is.
+    pub fn has_tool(&self, b: &Book, tool: &str) -> bool {
+        ["main", "off"].iter().any(|h| b.eq.get(*h).and_then(|u| self.entry(b, *u)).is_some_and(|(_, it)| it["tool"] == tool || it["model"] == tool))
+    }
+
+    /// Whether the off hand holds a shield.
+    pub fn shield(&self, b: &Book) -> bool {
+        b.eq.get("off").and_then(|u| self.entry(b, *u)).is_some_and(|(_, it)| it["model"] == "shield")
+    }
+
+    /// (tests) the dice of learning
+    #[cfg(test)]
+    pub fn set_luck(&self, rolls: Vec<f64>) {
+        *self.luck.lock().unwrap() = Box::new(crate::fight::Fixed(rolls, 0));
     }
 
     /// Once: the clothes a look names (the creator's choice, or what an earlier player wore) become things, worn.
@@ -172,17 +259,37 @@ impl Rules {
 
     /// What the book makes of its owner in a fight (the old game's numbers, unchanged).
     pub fn stats(&self, b: &Book) -> Value {
+        self.stats_hand(b, "main")
+    }
+
+    /// The same for a blow of one hand: 'main', 'off', or what holds nothing ('fist'): what that hand holds strikes,
+    /// a hand without a weapon with the fist.
+    pub fn stats_hand(&self, b: &Book, hand: &str) -> Value {
         let at = self.attrs(b);
         let a = |k: &str| *at.get(k).unwrap_or(&10) as f64;
         let p = self.profs(b);
         let pr = |k: &str| *p.get(k).unwrap_or(&0.0);
-        let def: i64 = b.eq.values().filter_map(|u| self.entry(b, *u)).map(|(_, it)| it["def"].as_i64().unwrap_or(0)).sum();
-        let main = b.eq.get("main").and_then(|u| self.entry(b, *u)).map(|(_, it)| it).filter(|it| it["dmg"].is_array());
-        let w = main.unwrap_or(&self.fists);
+        // a made thing does what its kind does, scaled by its quality (the entry's q, per cent; at least 1)
+        let scaled = |v: f64, e: &Entry| match e.2["q"].as_f64() {
+            Some(q) => (v * q / 100.0).round().max(1.0),
+            None => v,
+        };
+        let def: i64 = b
+            .eq
+            .values()
+            .filter_map(|u| self.entry(b, *u))
+            .map(|(e, it)| it["def"].as_f64().filter(|d| *d != 0.0).map(|d| scaled(d, e) as i64).unwrap_or(0))
+            .sum();
+        let main = b.eq.get(hand).and_then(|u| self.entry(b, *u)).filter(|(_, it)| it["dmg"].is_array());
+        let w = main.map(|(_, it)| it).unwrap_or(&self.fists);
+        let base = |i: usize| {
+            let v = w["dmg"][i].as_f64().unwrap_or(1.0);
+            main.map(|(e, _)| scaled(v, e)).unwrap_or(v)
+        };
         let skill = w["skill"].as_str().filter(|s| self.weapon[*s].is_array()).unwrap_or("unarmed");
         let (hit_prof, dmg_prof) = (self.weapon[skill][0].as_str().unwrap_or(""), self.weapon[skill][1].as_str().unwrap_or(""));
         let mul = 0.85 + (0.05 * pr(dmg_prof)).min(0.4);
-        let dmg = |i: usize| ((w["dmg"][i].as_f64().unwrap_or(1.0) * mul).round() as i64).max(1);
+        let dmg = |i: usize| ((base(i) * mul).round() as i64).max(1);
         let sk = |k: &str| *b.sk.get(k).unwrap_or(&0.0);
         json!({
             "hp": 90 + (a("sta") as i64 - 10) * 5 + (sk("toughness") / 20.0).floor() as i64 + (sk("anatomy") / 40.0).floor() as i64,
@@ -191,8 +298,52 @@ impl Rules {
             "bonus": ((a("str") - 10.0) / 3.0).floor() as i64,
             "hit": (0.68 + 0.03 * pr(hit_prof) + (a("dex") - 10.0) * 0.005).clamp(0.5, 0.95),
             "evade": (0.03 + 0.012 * pr("evader") + (a("dex") - 10.0) * 0.004).clamp(0.0, 0.35),
-            "skill": skill, "weapon": w["name"], "attrs": at, "prof": p,
+            "skill": skill, "weapon": w["name"], "hitProf": hit_prof, "dmgProf": dmg_prof, "attrs": at, "prof": p,
         })
+    }
+
+    /// Learning by doing (Learn): by chance, the likelier the harder the deed is for the doer (the effort, at most 1).
+    /// Then each of the deed's skills and attributes gets its roll, by its weight among them, worth less the more of
+    /// it there is (800 points: half). Whether anything was learnt.
+    pub fn learn(&self, b: &mut Book, gains: &[(&str, f64)], effort: f64) -> bool {
+        let c = &self.learn;
+        let top = gains.iter().map(|g| g.1).fold(0.0, f64::max);
+        let mut dice = self.luck.lock().unwrap_or_else(|e| e.into_inner());
+        if !(top > 0.0) || dice.roll() >= c.chance * effort.min(1.0) {
+            return false;
+        }
+        for (k, g) in gains {
+            let shelf = if self.attrs.iter().any(|a| a == k) { &mut b.at } else { &mut b.sk };
+            let have = shelf.get(*k).copied().unwrap_or(0.0);
+            let got = (c.min + dice.roll() * (c.max - c.min)) * c.mult * (g / top).max(0.0);
+            shelf.insert(k.to_string(), ((have + got / (1.0 + have / 800.0)) * 1e6).round() / 1e6);
+        }
+        true
+    }
+
+    /// A thing of the rules by its name (items.json), a profession's name.
+    pub fn item(&self, id: &str) -> Option<&Value> {
+        self.items.get(id)
+    }
+    pub fn prof_name(&self, k: &str) -> String {
+        self.profs.get(k).and_then(|p| p["name"].as_str()).unwrap_or(k).to_string()
+    }
+
+    /// Points given outright (a codex reward): added as they are.
+    pub fn add_points(&self, b: &mut Book, k: &str, pts: f64) {
+        let shelf = if self.attrs.iter().any(|a| a == k) { &mut b.at } else { &mut b.sk };
+        let have = shelf.get(k).copied().unwrap_or(0.0);
+        shelf.insert(k.to_string(), ((have + pts) * 1000.0).round() / 1000.0);
+    }
+
+    /// The most hit points the book's owner has.
+    /// is this a material (counted, not worn)? None: no such thing
+    pub fn material(&self, id: &str) -> Option<bool> {
+        self.items.get(id).map(|it| it["material"] == true)
+    }
+
+    pub fn max_hp(&self, b: &Book) -> i64 {
+        self.stats(b)["hp"].as_i64().unwrap_or(90)
     }
 
     /// What a thing needs that its owner has not (profession levels, attribute values); empty: it may be worn.
@@ -275,7 +426,9 @@ impl Rules {
 
     /// The book as its owner is told it.
     pub fn view(&self, b: &Book) -> Value {
-        json!({"sk": b.sk, "at": b.at, "bag": b.bag, "mat": b.mat, "eq": b.eq, "stats": self.stats(b)})
+        // (the bar always with its six places; a rune that left the bag is not on it)
+        let bar: Vec<Option<u32>> = (0..BAR).map(|i| b.bar.get(i).copied().flatten().filter(|u| b.bag.iter().any(|e| e.0 == *u))).collect();
+        json!({"sk": b.sk, "at": b.at, "bag": b.bag, "mat": b.mat, "eq": b.eq, "cx": b.cx, "q": b.q, "bar": bar, "stats": self.stats(b)})
     }
 }
 
@@ -291,7 +444,8 @@ pub mod tests {
             "profs": {"sword_hit": {"name": "Swordsman (hit)", "w": {"sword": 0.45, "melee": 0.25, "dex": 0.2, "evade": 0.1}},
                       "sword_dmg": {"name": "Swordsman (damage)", "w": {"sword": 0.4, "anatomy": 0.35, "str": 0.25}},
                       "unarmed_hit": {"name": "Brawler (hit)", "w": {"unarmed": 0.5}}, "unarmed_dmg": {"name": "Brawler (damage)", "w": {"unarmed": 0.5}},
-                      "defender": {"name": "Defender", "w": {"toughness": 0.5}}, "evader": {"name": "Evader", "w": {"evade": 0.6}}},
+                      "defender": {"name": "Defender", "w": {"toughness": 0.5}}, "evader": {"name": "Evader", "w": {"evade": 0.6}},
+                      "herbalist": {"name": "Herbalist", "w": {"herbalism": 1.0}}},
             "weapon": {"sword": ["sword_hit", "sword_dmg"], "unarmed": ["unarmed_hit", "unarmed_dmg"]},
             "fists": {"name": "Fists", "skill": "unarmed", "model": "fists", "dmg": [2, 4]},
         });
@@ -299,6 +453,13 @@ pub mod tests {
             "training_sword": {"name": "Training Sword", "slot": "main", "skill": "sword", "model": "sword", "dmg": [4, 8], "starter": true, "look": "#b8bfc8"},
             "rusty_sword": {"name": "Rusty Sword", "slot": "main", "skill": "sword", "model": "sword", "dmg": [6, 11], "req": {"sword_hit": 1}},
             "oak_shield": {"name": "Oak Shield", "slot": "off", "model": "shield", "def": 4},
+            "old_hatchet": {"name": "Old Hatchet", "slot": "main", "skill": "sword", "model": "axe", "tool": "axe", "dmg": [1, 2]},
+            "bone_pick": {"name": "Bone Pick", "slot": "main", "model": "pick"},
+            "wild_herb": {"name": "Wild Herb", "material": true},
+            "rune_heavy": {"name": "Rune of the Heavy Blow", "rune": "heavy"}, "rune_cleave": {"name": "Rune of Cleaving", "rune": "cleave"},
+            "rune_bash": {"name": "Rune of the Shield Bash", "rune": "bash"}, "rune_venom": {"name": "Rune of Venom", "rune": "venom"},
+            "rune_battlecry": {"name": "Rune of the Battle Cry", "rune": "battlecry"}, "rune_salve": {"name": "Rune of the Salve", "rune": "salve"},
+            "rune_taunt": {"name": "Rune of Taunting", "rune": "taunt"},
             "copper_ring": {"name": "Copper Ring", "slot": "ring", "at": {"str": 1}},
             "scrap_iron": {"name": "Scrap Iron", "material": true},
             "leather_boots": {"name": "Leather Boots", "slot": "feet", "def": 2, "wear": "boots", "color": "#6a4a30"},
@@ -313,7 +474,10 @@ pub mod tests {
             "wearPlaces": {"shirt": ["torso"], "tunic": ["torso", "over"], "robe": ["torso", "over"], "pants": ["legs"], "skirt": ["legs", "over"], "boots": ["feet"]},
             "wearUndyed": {"boots": "#6a4a30", "robe": "#4a3020", "skirt": "#5a7a3a", "shirt": "#b8a888", "tunic": "#6f747a", "pants": "#7a5a3c"},
         });
-        Rules::of(&skills, &items, &kit).unwrap()
+        let r = Rules::of(&skills, &items, &kit).unwrap();
+        // (the dice of learning in tests: every deed teaches, the least there is)
+        r.set_luck(vec![0.0]);
+        r
     }
 
     fn give(b: &mut Book, id: &str) -> u32 {
@@ -331,6 +495,25 @@ pub mod tests {
         let s = r.stats(&b);
         assert_eq!((s["hp"].as_i64(), s["weapon"].as_str(), s["dmg"][0].as_i64(), s["dmg"][1].as_i64()), (Some(90), Some("Fists"), Some(2), Some(3)));
         assert!((s["hit"].as_f64().unwrap() - 0.68).abs() < 1e-9 && (s["evade"].as_f64().unwrap() - 0.03).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_old_book_is_given_the_starter_kit_once() {
+        let r = rules();
+        // one from before there were kits, its sword long gone: the starter things it lacks, in the bag, not worn
+        let mut b: Book = serde_json::from_value(json!({"v": 1, "n": 7, "bag": [[3, "copper_ring", null]], "eq": {"ring1": 3}})).unwrap();
+        assert_eq!(b.kit, 0);
+        assert!(r.starter_kit(&mut b));
+        assert_eq!((b.bag.len(), &b.bag[1], b.n, b.kit, b.eq.len()), (2, &Entry(7, "training_sword".into(), Value::Null), 8, 1, 1));
+        // once: thrown away after that, it stays away; a new book has it all from the start
+        b.bag.pop();
+        assert!(!r.starter_kit(&mut b) && b.bag.len() == 1);
+        let mut new = r.fresh();
+        assert!(new.kit == 1 && !r.starter_kit(&mut new) && new.bag.len() == 1);
+        // one that still has its starter things gets none twice
+        let mut old = r.fresh();
+        old.kit = 0;
+        assert!(!r.starter_kit(&mut old) && old.bag.len() == 1 && old.kit == 1);
     }
 
     #[test]
@@ -393,6 +576,18 @@ pub mod tests {
         // what is no thing to wear, and what is not there
         let iron = give(&mut b, "scrap_iron");
         assert!(r.equip(&mut b, iron).is_err() && r.equip(&mut b, 999).is_err());
+        // a tool in either hand counts; a shield in the other hand is known
+        assert!(!r.has_tool(&b, "axe") && r.shield(&b));
+        let (hatchet, pick) = (give(&mut b, "old_hatchet"), give(&mut b, "bone_pick"));
+        r.equip(&mut b, hatchet).unwrap();
+        assert!(r.has_tool(&b, "axe") && !r.has_tool(&b, "pick") && b.eq["main"] == hatchet);
+        b.eq.insert("off".into(), pick);
+        assert!(r.has_tool(&b, "pick") && !r.shield(&b));
+        // each hand strikes with what it holds; what is no weapon, and a shield's blow, is a fist's
+        b.eq.insert("off".into(), rusty);
+        assert_eq!((r.stats_hand(&b, "off")["weapon"].as_str(), r.stats_hand(&b, "main")["weapon"].as_str(), r.stats_hand(&b, "fist")["weapon"].as_str()), (Some("Rusty Sword"), Some("Old Hatchet"), Some("Fists")));
+        b.eq.insert("off".into(), shield);
+        assert_eq!(r.stats_hand(&b, "off")["weapon"], "Fists");
         // a book is kept and read back as it was
         let back: Book = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
         assert_eq!((back.bag, back.eq), (b.bag.clone(), b.eq.clone()));

@@ -27,6 +27,13 @@ import { createBoot } from './boot.js';
 import { createQuality, firstLevel, LEVELS } from './quality.js';
 import { createMenu } from './menu.js';
 import { createBook } from './book.js';
+import { createBar } from './bar.js';
+import { createTalk } from './talk.js';
+import { createDummies, createFloats, createPulses } from './fight.js';
+import { createVeins } from './veins.js';
+import { createGather } from './gather.js';
+import { createLand } from './land.js';
+import { createCraft } from './craft.js';
 import { createGrade } from './grade.js';
 import { setCanopy, moodFrame, canopyU } from './mood.js';
 import { createWater } from './water.js';
@@ -119,16 +126,40 @@ async function start() {
   const grass = createGrass(ground, scene);
   const clutter = await loadClutter(CONTENT, ground, scene, say, flora);
   say('Sowing the herbs…');
-  const herbs = createHerbs(ground, flora, clutter, scene);   // the herbs among the grass (a trial: around Blockshire)
+  // the flowers as the house knows them too (content/core/flora plants.bin: each tuft with its number); a game
+  // without the file sows them by the old rule (and they cannot be picked)
+  const floraMeta = await fetch(`${CONTENT}/core/flora/flora.json`).then(r => r.json()).catch(() => ({}));
+  const plantFile = floraMeta.plants && floraMeta.plants.file && Array.isArray(floraMeta.plants.kinds)
+    ? await fetch(`${CONTENT}/core/flora/${floraMeta.plants.file}`).then(r => (r.ok ? r.arrayBuffer() : null)).then(b => b && { raw: new DataView(b), kinds: floraMeta.plants.kinds }).catch(() => null) : null;
+  const herbs = createHerbs(ground, flora, clutter, scene, plantFile);   // the herbs among the grass (a trial: around Blockshire)
   const water = createWater(ground, sky, scene);
   const mirror = createMirror(renderer, scene, camera, ground);   // the world in the water (from 'good' up)
   water.setMirror(mirror);
   const rain = createRain(scene, renderer);
   const audio = createAudio();
   const places = await loadPlaces(CONTENT, ground, scene, say);
+  const dummies = createDummies(scene, places.dummies);   // the practice dummies (fight.js)
+  // what one can gather from: veins of ore (veins.js; solids like the place's), and with them trees and plants (gather.js)
+  const veins = createVeins(scene, ground, CONTENT, places.solids);
+  const gather = createGather({ contentBase: CONTENT, flora, herbs, clutter, veins, skill: k => book.skill(k), skillName: k => book.skillName(k) });
+  { const m = floraMeta.solid && floraMeta.solid.clutter && floraMeta.solid.clutter.stone; if (m && m.min > 0) gather.stoneMin = m.min; }
+  // the house: things of the land are taken away or there again (what: tree, plant, clutter; ids: their numbers).
+  // A felled tree leaves its stump, once it lies (fall: where it falls to)
+  const landGone = (what, ids, on, fall) => {
+    if (!Array.isArray(ids)) return;
+    if (what === 'tree') {
+      flora.setGone(ids, on, ids.length === 1 ? Number(fall) : NaN, camera);
+      for (const id of ids) { const t = flora.tree(id); if (!t) continue;
+        if (on && ids.length === 1 && Number.isFinite(Number(fall))) setTimeout(() => { if (t.gone) clutter.stump(t, true); }, 1600); else clutter.stump(t, on); }
+    } else if (what === 'plant') herbs.setGone(ids, on);
+    else if (what === 'clutter') clutter.setGone(ids, on);
+  };
+  const floats = createFloats($('#hud'), camera);         // the numbers over what was struck
+  const pulses = createPulses(scene);                     // a healing's light
   places.setRenderer(renderer);   // the fire's sparks and smoke: how big a point is on this screen
   grass.setMask(places.mask);
   clutter.setMask(places.mask); herbs.setMask(places.mask);   // no ferns or dead wood inside houses
+  const land = createLand(floraMeta.solid, flora, clutter);   // trunks, rocks and logs stand in one's way (land.js)
   const remotes = createRemotes(scene, camera, $('#hud'), CONTENT, ground, places);
   const things = createThings(scene);   // what lies where someone set it down (the house says)
   things.onHand((kind, x, z, put) => remotes.handover(kind, x, z, put));
@@ -160,18 +191,38 @@ async function start() {
     mirror.setOn(lvl >= 2);
   }, { ...qStart, most: TOUCH ? 1 : LEVELS.length - 1,
        onPropose: (to, fps, from) => menu.propose(to, from) });
+  let downed = false;   // the own figure fell (the house: 'down'): no walking until it is up again
   // the graphics menu (G): the player chooses the level; while it is open the keys do not walk
   const menu = createMenu({ quality, levels: LEVELS, touch: TOUCH,
-    blocked: () => !player || book.open || $('#chat').style.display === 'block' || !!document.getElementById('creator'),
+    blocked: () => !player || book.open || craft.open || talk.open || $('#chat').style.display === 'block' || !!document.getElementById('creator'),
     onOpen: () => { player.setTyping(true); document.exitPointerLock && document.exitPointerLock(); },
-    onClose: () => player.setTyping(false) });
+    onClose: () => player.setTyping(downed) });
 
   // the player's book (I or Tab): worn, bag, skills (book.js); while it is open the keys do not walk
   let myBook = null;
-  const book = createBook({ contentBase: CONTENT, net: { wear: uid => net.wear(uid), unwear: slot => net.unwear(slot) }, touch: TOUCH,
-    blocked: () => !player || !myBook || menu.open || $('#chat').style.display === 'block' || !!document.getElementById('creator'),
+  const book = createBook({ contentBase: CONTENT, net: { wear: uid => net.wear(uid), unwear: slot => net.unwear(slot), codex: (kind, skill) => net.codex(kind, skill), slot: (i, uid) => net.slot(i, uid) }, touch: TOUCH,
+    names: { villager: id => remotes.villagerName(id), gather: kind => gather.nameOf(kind) },
+    blocked: () => !player || !myBook || menu.open || craft.open || talk.open || $('#chat').style.display === 'block' || !!document.getElementById('creator'),
     onOpen: () => { player.setTyping(true); document.exitPointerLock && document.exitPointerLock(); },
-    onClose: () => player.setTyping(false) });
+    onClose: () => player.setTyping(downed) });
+  // the craft panel (E at a bench): what is made there, what is taken apart (craft.js); the keys do not walk meanwhile
+  const craft = createCraft({ contentBase: CONTENT, net: { craft: (b, r, bp) => net.craft(b, r, bp), salvage: (b, uid) => net.salvage(b, uid) }, nameOf: id => book.nameOf(id), touch: TOUCH,
+    blocked: () => !player || !myBook || downed || menu.open || book.open || talk.open || $('#chat').style.display === 'block' || !!document.getElementById('creator'),
+    onOpen: () => { player.setTyping(true); document.exitPointerLock && document.exitPointerLock(); },
+    onClose: () => player.setTyping(downed) });
+
+  // a conversation with a villager (talk.js): what it says and what one may answer; the keys do not walk meanwhile
+  const talk = createTalk({ net: { choose: (id, k) => net.choose(id, k) }, touch: TOUCH,
+    onOpen: () => { player.setTyping(true); document.exitPointerLock && document.exitPointerLock(); },
+    onClose: () => player.setTyping(downed) });
+
+  // the ability bar (bar.js): the runes on its six places, used with 1 to 6 or a tap on what the crosshair is on
+  const bar = createBar({ contentBase: CONTENT, touch: TOUCH,
+    hidden: () => !player || downed || menu.open || book.open || craft.open || talk.open || $('#chat').style.display === 'block' || !!document.getElementById('creator'),
+    ask: (i, def) => {
+      const aimed = def.target === 'foe' ? remotes.aimedFoe(camera, (Number(def.range) || 2.6) + 2.5) : def.target === 'friend' ? remotes.aimedPlayer(camera, Number(def.range) || 7) : null;
+      net.cast(i, aimed ? aimed.id : null);
+    } });
 
   // a tab opened in the background (phones) starts with a window of 0 x 0 and may not say when it grows: look each frame
   let sizeW = -1, sizeH = -1, sizeNext = '', sizeSince = 0;   // -1: fit at the first frame (the camera may have been made with 0 / 0 = NaN aspect)
@@ -183,6 +234,24 @@ async function start() {
   const wsUrl = Q.get('ws') || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/lwq/ws`;
   const url = Q.has('as') ? `${wsUrl}?as=${encodeURIComponent(Q.get('as'))}` : wsUrl;
   let me = null, player = null, closed = null, myLook = null;
+  let myHold = null, drawnNow = true, setDrawn = on => { drawnNow = !!on; }, blockOff = () => {};   // what the own hands hold, out or put away (set up with the hands below)
+  // the own health (the house keeps it: welcome.hp, then 'hp'), shown once known
+  const hpEl = document.createElement('div'); hpEl.id = 'hp'; hpEl.append(document.createElement('i'), document.createElement('span')); $('#hud').appendChild(hpEl);
+  const showHp = (cur, max) => {
+    if (!(max > 0)) return;
+    hpEl.style.display = 'block'; hpEl.style.setProperty('--k', Math.max(0, Math.min(1, cur / max))); hpEl.lastChild.textContent = `${Math.max(0, Math.round(cur))} / ${Math.round(max)}`;
+  };
+  // a blow the house rolled: the striker swings; as the blow lands the number rises over what was struck, which sways or flinches
+  const landed = m => {
+    const mine = me && m.on === me.id;
+    const pos = dummies.has(m.on) ? dummies.top(m.on) : mine ? new THREE.Vector3(player.pos.x, player.pos.y + 1.9, player.pos.z) : remotes.top(m.on);
+    floats.add(pos, m.how === 'hit' ? String(m.dmg) : m.how === 'block' ? (m.dmg > 0 ? `blocked ${m.dmg}` : 'blocked') : m.how === 'dodge' ? 'dodged' : 'miss', m.how !== 'hit' ? 'miss' : mine ? 'hurt' : '');
+    // how much life the struck one has left: the small bar under its name (the own bar goes by 'hp')
+    if (!mine && typeof m.on === 'number' && m.max > 0) remotes.setHp(m.on, m.hp, m.max);
+    if (m.how !== 'hit') return;
+    if (dummies.has(m.on)) dummies.hit(m.on, me && m.by === me.id ? player.pos : remotes.where(m.by));
+    else if (mine) own.struck(); else remotes.struck(m.on);
+  };
   const chatlog = $('#chatlog');
   const line = (who, text, npc) => {
     const d = document.createElement('div');
@@ -204,17 +273,96 @@ async function start() {
       things.set(m.things || []);
       myLook = m.look || null;
       own.set(m.id, myLook);
-      own.hold(m.hold);
+      myHold = m.hold || null; own.hold(m.hold);
+      setDrawn(m.drawn !== false);   // (a house that says nothing of it: out, as before)
+      if (Array.isArray(m.hp)) showHp(m.hp[0], m.hp[1]);
+      for (const s of Array.isArray(m.spent) ? m.spent : []) gather.spent(s);   // what is gathered bare just now
+      if (m.gone && typeof m.gone === 'object') for (const what of ['tree', 'plant', 'clutter']) landGone(what, m.gone[what], true);   // felled, picked
       $('#who').textContent = m.tag ? '@' + m.tag : 'guest';
-      line(null, TOUCH ? 'Welcome to LiteWorldsQuest. Left thumb to walk, right thumb to look around, the buttons to jump, run, talk to villagers and chat, 🎒 for your character.'
-        : 'Welcome to LiteWorldsQuest. WASD to walk, Shift to run, Space to jump, Enter to chat, E to speak to villagers and open doors, I for your character, M for sound on/off.');
+      line(null, TOUCH ? 'Welcome to LiteWorldsQuest. Left thumb to walk, right thumb to look around, the buttons to jump, run, talk to villagers and chat, Left and Right for your hands, 🎒 for your character.'
+        : 'Welcome to LiteWorldsQuest. WASD to walk, Shift to run, Space to jump, Enter to chat, E to speak to villagers and open doors, the mouse buttons strike with the left and the right hand, R draws and sheathes, I for your character, M for sound on/off.');
     },
     spawn(m) { remotes.spawn(m); },
     despawn(m) { remotes.despawn(m); },
     // the own book (what is worn, owned, learnt), told anew whenever it changes; 'no': the house refused, and why
-    rec(m) { myBook = m.rec; book.set(m.rec); },
-    no(m) { book.no(m.why); },
-    hold(m) { if (me && m.id === me.id) own.hold(m.hold); else remotes.setHold(m.id, m.hold); },
+    rec(m) { myBook = m.rec; book.set(m.rec); craft.set(m.rec); bar.set(m.rec); },
+    // a villager speaks and offers answers (a conversation: talk.js); what it says is a line of the chat log too
+    talk(m) {
+      if (m.text) { line(m.name || 'Villager', m.text, true); remotes.talking(m.id); }
+      if (downed || menu.open || book.open || craft.open || chat.style.display === 'block' || document.getElementById('creator')) { talk.close(); return; }
+      if (talk.show(m) && m.text) {
+        const file = remotes.voiceFile(m.id, m.text);
+        if (file) audio.say(file).then(s => { if (s) remotes.talking(m.id, s * 1000 + 300); });
+      }
+    },
+    // how a quest stands now (taken, ready to hand in, done) and what one got for it (the book itself comes by 'rec')
+    quest(m) { for (const t of book.questLines(m)) line(null, t); },
+    // which villagers have a quest to give or to take: the mark before their names
+    marks(m) { remotes.marks(m.marks); },
+    no(m) { book.no(m.why); craft.no(m.why); bar.no(m.why); },
+    // someone used a rune: its gesture (a blow's swing with what is held, else the raised hand); oneself: the place cools down
+    cast(m) {
+      const mine = me && m.by === me.id, def = bar.runeDef(m.rune), swing = !def || def.kind === 'strike' || def.kind === 'sweep';
+      if (mine) { bar.cast(m); if (swing) own.strike((myBook && myBook.stats && myBook.stats.skill) || 'unarmed'); else own.cast(); }
+      else if (swing) remotes.strike(m.by, remotes.skillOf(m.by)); else remotes.cast(m.by);
+    },
+    // a being is stunned for a while / oneself strikes harder for a while
+    state(m) { if (!(me && m.id === me.id)) remotes.stun(m.id, Number(m.stun) || 0); },
+    buff(m) { if (me && m.id === me.id) bar.buff(m); },
+    // what came of the work at a bench: said in the panel and in the chat log (the thing itself comes by 'rec')
+    made(m) { for (const t of craft.made(m)) line(null, t); },
+    blow(m) {
+      // (a rune's blow and poison's ticks have no swing of their own: the rune's 'cast' showed it)
+      // (a blow with the shield, 'bash': the shield arm thrusts, no weapon swings; hand 'off': the left hand's swing)
+      const mine = me && m.by === me.id;
+      const wait = m.skill === 'blessing' || m.skill === 'poison' || bar.isRune(m.skill) ? 0
+        : m.skill === 'bash' ? (mine ? own.bash() : remotes.bash(m.by))
+        : mine ? own.strike(m.skill, m.hand) : remotes.strike(m.by, m.skill, m.hand);
+      if (wait > 0) setTimeout(() => landed(m), wait * 1000); else landed(m);
+    },
+    hp(m) { showHp(m.hp, m.max); },
+    // the priest heals those about him: his gesture, a light where he stands, and what each got over its head
+    heal(m) {
+      remotes.cast(m.by); pulses.add(remotes.where(m.by));
+      for (const id of Array.isArray(m.on) ? m.on : []) {
+        const mine = me && id === me.id;
+        if (!mine) remotes.healed(id, m.n);
+        floats.add(mine ? new THREE.Vector3(player.pos.x, player.pos.y + 1.9, player.pos.z) : remotes.top(id), '+' + m.n, 'heal');
+      }
+    },
+    // what a fallen foe left for this player (it is in the bag already: the book comes by 'rec')
+    loot(m) {
+      const got = (Array.isArray(m.got) ? m.got : []).filter(g => Array.isArray(g) && g[1] > 0);
+      if (got.length) line(null, 'You receive: ' + got.map(([id, n]) => `${n} × ${book.nameOf(id)}`).join(', '));
+      else if (Array.isArray(m.got)) line(null, 'You find nothing.');
+    },
+    // someone fell and stays down / is up again (oneself: in the hall, where the house put one)
+    down(m) {
+      if (me && m.id === me.id) { downed = true; talk.close(); own.down(true); player.setTyping(true); line(null, 'You are down. You will wake in the hall.'); }
+      else remotes.down(m.id, true);
+    },
+    up(m) {
+      if (me && m.id === me.id) {
+        downed = false; own.down(false);
+        if (Array.isArray(m.pos)) player.place(m.pos[0], m.pos[1], m.pos[2], m.yaw);
+        if (!menu.open && !book.open && !craft.open && !talk.open && chat.style.display !== 'block' && !document.getElementById('creator')) player.setTyping(false);
+      } else remotes.down(m.id, false);
+    },
+    hold(m) { if (me && m.id === me.id) { myHold = m.hold || null; own.hold(m.hold); if (!shielded()) blockOff(); } else remotes.setHold(m.id, m.hold); },
+    // someone drew its weapons or put them away / holds its shield up or lets it down
+    drawn(m) { if (me && m.id === me.id) setDrawn(!!m.on); else remotes.draw(m.id, !!m.on); },
+    block(m) { if (me && m.id === me.id) own.block(!!m.on); else remotes.block(m.id, !!m.on); },
+    // someone gathers (chops, mines, picks) for a while where it stands, or stopped (do: null); oneself: the bar over the hint
+    work(m) {
+      const dur = m.do ? Number(m.dur) || 0 : 0;
+      if (me && m.id === me.id) { if (m.do === 'forge' || !m.do) craft.work(m.do ? dur : 0); own.work(m.do, dur); working = dur > 0 ? { from: performance.now(), dur: dur * 1000 } : null; workEl.style.display = working ? 'block' : 'none'; }
+      else remotes.work(m.id, m.do, dur);
+    },
+    // what was gathered from is bare for a while
+    spent(m) { gather.spent(m); },
+    // a tree is felled, a plant picked (gone), or it stands again (back)
+    gone(m) { landGone(m.what, m.ids, true, m.fall); },
+    back(m) { landGone(m.what, m.ids, false); },
     look(m) { if (me && m.id === me.id) { myLook = m.look; own.set(me.id, m.look); } else remotes.setLook(m.id, m.look); },
     snap(tick, list) { remotes.snap(list, tick); },
     fix(seq, x, y, z) { player.fix(x, y, z); },
@@ -236,7 +384,7 @@ async function start() {
     close(why) { closed = why; },
   });
   player = createPlayer(camera, renderer.domElement, ground, net);
-  player.setSolids(places.solids, (solids, x, z) => things.collide(...collide(solids, x, z)));
+  player.setSolids(places.solids, (solids, x, z) => land.collide(...things.collide(...collide(solids, x, z))));
   const touch = createTouch(renderer.domElement, $('#hud'));   // phones and tablets (touch.js)
 
   // chat
@@ -244,23 +392,66 @@ async function start() {
   // how one looks: chosen on first entering, changed with C (creator.js; the house keeps it)
   // (the clothes are chosen there once: after that they are things of the book)
   const creator = () => openCreator({ contentBase: CONTENT, id: me.id, look: myLook, player, clothes: !myLook,
-    onDone: rec => { myLook = rec; net.look(rec); own.set(me.id, rec); } });
+    onDone: rec => { myLook = rec; net.look(rec); own.set(me.id, rec); if (downed) player.setTyping(true); } });   // (the creator gives the keys back as it shuts: not to one who lies)
   let near = null;   // the villager one could talk to now, or the door one could open or shut (near.door)
+  // the own work in progress (the house said: work): a thin bar over the hint, until its time is over or the house stops it
+  let working = null;
+  const workEl = document.createElement('div'); workEl.id = 'work'; workEl.appendChild(document.createElement('i')); $('#hud').appendChild(workEl);
+  // The two hands: the right mouse button strikes with the right hand ('main'), the left with the left ('off'), at
+  // what the crosshair is on (touch: the buttons Right and Left); asked of the house, which decides whether and how,
+  // not more often than four times a second. An empty hand strikes with the fist. With a shield on the left arm and
+  // the weapons out, the left button holds the shield up for as long as it is down; R draws and puts away.
+  let struckAt = 0, blockSent = false;
+  const busy = () => downed || menu.open || book.open || craft.open || talk.open || chat.style.display === 'block' || !!document.getElementById('creator');
+  const shielded = () => !!(myHold && myHold.off && myHold.off.model === 'shield');
+  const strike = hand => {
+    const now = performance.now();
+    const on = near && (near.dummy ? near.dummy.id : near.foe ? near.foe.id : null);
+    if (on === null || on === undefined || busy() || now - struckAt < 250) return;
+    struckAt = now; net.hit(on, hand);
+  };
+  blockOff = () => { if (blockSent) { blockSent = false; net.block(false); } };
+  const leftHand = down => {
+    if (!down) return blockOff();
+    if (shielded() && drawnNow) { if (!busy() && !blockSent) { blockSent = true; net.block(true); } } else strike('off');
+  };
+  setDrawn = on => { drawnNow = !!on; own.draw(drawnNow); if (touch) touch.drawn(drawnNow); if (!drawnNow) blockOff(); };
+  if (touch) { touch.hands({ left: leftHand, right: () => strike('main') }); touch.drawn(drawnNow); }
+  const canvas = renderer.domElement;
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  canvas.addEventListener('mousedown', e => {
+    if (document.pointerLockElement !== canvas) return;
+    if (e.button === 2) strike('main'); else if (e.button === 0) leftHand(true);
+  });
+  addEventListener('mouseup', e => { if (e.button === 0) blockOff(); });
+  addEventListener('blur', blockOff);
+  document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement !== canvas) blockOff(); });
   addEventListener('keydown', e => {
-    if ((e.code === 'Enter' || e.key === 'Enter') && !menu.open && !book.open) {   // an on-screen keyboard often sends no code
+    if (talk.open) {   // in a conversation: 1 to 9 answer, Escape takes leave; nothing else is done meanwhile
+      const d = /^(Digit|Numpad)([1-9])$/.exec(e.code);
+      if (d) { if (!e.repeat) talk.digit(Number(d[2])); e.preventDefault(); } else if (e.code === 'Escape') talk.leave(); else if (e.code === 'Tab') e.preventDefault();
+      return;
+    }
+    if ((e.code === 'Enter' || e.key === 'Enter') && !menu.open && !book.open && !craft.open) {   // an on-screen keyboard often sends no code
       if (chat.style.display === 'block') {
         if (chat.value.trim()) net.say(chat.value.trim());
-        chat.value = ''; chat.style.display = 'none'; player.setTyping(false); chat.blur();
+        chat.value = ''; chat.style.display = 'none'; player.setTyping(downed); chat.blur();
       } else {
         chat.style.display = 'block'; player.setTyping(true); document.exitPointerLock && document.exitPointerLock(); chat.focus();
       }
       e.preventDefault();
-    } else if (e.code === 'KeyC' && chat.style.display !== 'block' && me && !menu.open && !book.open && !document.getElementById('creator')) {
+    } else if (e.code === 'KeyC' && chat.style.display !== 'block' && me && !menu.open && !book.open && !craft.open && !document.getElementById('creator')) {
       creator();
-    } else if (e.code === 'KeyE' && chat.style.display !== 'block' && near) {
-      if (near.door) net.use(near.door.id); else if (near.candles) net.use(near.candles.id); else if (near.seat) net.sit(near.seat.id); else net.talk(near.id);
+    } else if (e.code === 'KeyE' && chat.style.display !== 'block' && near && !near.foe && !near.dummy) {
+      if (near.bench) { if (!e.repeat) craft.openAt(near.bench); }
+      else if (near.gather) { if (!downed && !e.repeat && !near.gather.need) net.gather(near.gather.ask); }
+      else if (near.door) net.use(near.door.id); else if (near.candles) net.use(near.candles.id); else if (near.seat) net.sit(near.seat.id); else net.talk(near.id);
+    } else if (e.code === 'KeyR' && !e.repeat && me && !busy()) {
+      net.draw(!drawnNow);
+    } else if (/^Digit[1-9]$/.test(e.code) && !e.repeat && Number(e.code.slice(5)) <= bar.places && chat.style.display !== 'block' && !menu.open && !book.open && !craft.open && !document.getElementById('creator')) {
+      bar.press(Number(e.code.slice(5)) - 1);
     } else if (e.code === 'Escape' && chat.style.display === 'block') {
-      chat.value = ''; chat.style.display = 'none'; player.setTyping(false);
+      chat.value = ''; chat.style.display = 'none'; player.setTyping(downed);
     } else if (e.code === 'KeyG' && chat.style.display !== 'block' && !document.getElementById('creator')) {
       menu.toggle();
     } else if (e.code === 'Escape' && menu.open) {
@@ -269,6 +460,8 @@ async function start() {
       book.toggle(); e.preventDefault();
     } else if (e.code === 'Escape' && book.open) {
       book.close();
+    } else if (e.code === 'Escape' && craft.open) {
+      craft.close();
     }
   });
 
@@ -362,19 +555,30 @@ async function start() {
     flora.update(camera, dt, now, !!film);   // after the camera is where it draws from
     things.update(dt);   // before the people: whose hands let go this moment hides its piece in this same picture
     remotes.update(now, dt);
+    dummies.update(dt); floats.update(dt); pulses.update(dt); veins.update(now);
+    bar.tick(now);
+    if (working) { const k = (now - working.from) / working.dur; if (k >= 1) { working = null; workEl.style.display = 'none'; } else workEl.style.setProperty('--k', k); }
     player.setPace(myLook ? own.pace : 1);   // (the house: one who has not chosen a look goes at pace 1)
     own.update(player.pos, player.yaw, player.state, dt, !film, player.pitch);
     warmed(dt);
     // what E does here: speak to the villager near, else open or shut the door near
     // only what the crosshair is on: a villager first, else a door, candles, a free seat (not while seated)
-    const npc = remotes.aimedNpc(camera, 3.5), dr = npc ? null : places.doorAimed(camera), cd = npc || dr ? null : places.candlesAimed(camera);
-    let st = npc || dr || cd || player.seated ? null : places.seatAimed(camera);
+    // (a foe before everyone and everything else: it is struck, not spoken to)
+    const foe = remotes.aimedFoe(camera, 3.5);
+    const npc = foe ? { id: 'foe:' + foe.id, foe, name: foe.name } : remotes.aimedNpc(camera, 3.5), dr = npc ? null : places.doorAimed(camera), cd = npc || dr ? null : places.candlesAimed(camera);
+    const dm = npc || dr || cd || player.seated ? null : places.dummyAimed(camera);
+    let st = npc || dr || cd || dm || player.seated ? null : places.seatAimed(camera);
     if (st && remotes.anyAt(st.x, st.z, 0.4)) st = null;
-    const n = npc || (dr ? { id: 'door:' + dr.id + ':' + dr.open, door: dr } : cd ? { id: 'candles:' + cd.id + ':' + cd.on, candles: cd } : st ? { id: 'seat:' + st.id, seat: st } : null);
+    // (what one can gather from comes after all of those, and before a seat: a vein, a plant, a tree's trunk)
+    // (a bench to craft at comes after those and before what one gathers from)
+    const bn = npc || dr || cd || dm || player.seated || downed ? null : places.benchAimed(camera);
+    const ga = npc || dr || cd || dm || bn || player.seated || downed ? null : gather.aimed(camera);
+    if (ga || bn) st = null;
+    const n = npc || (dr ? { id: 'door:' + dr.id + ':' + dr.open, door: dr } : cd ? { id: 'candles:' + cd.id + ':' + cd.on, candles: cd } : dm ? { id: 'dummy:' + dm.id, dummy: dm } : bn ? { id: 'bench:' + bn.id, bench: bn } : ga ? { id: 'gather:' + ga.id + (ga.need ? ':x' : ''), gather: ga } : st ? { id: 'seat:' + st.id, seat: st } : null);
     if ((n && n.id) !== (near && near.id)) {
       near = n; hint.style.display = n ? 'block' : 'none'; if (touch) touch.near(n);
-      const what = n && (n.door ? `${n.door.open ? 'Close' : 'Open'} ${n.door.label}` : n.candles ? (n.candles.on ? 'Blow out the candles' : 'Light the candles') : n.seat ? 'sit' : `Talk to ${n.name}`);
-      if (n) { hint.innerHTML = TOUCH ? '' : '<b>E</b>'; hint.append(TOUCH ? `${what} (Talk)` : what); }
+      const what = n && (n.foe ? n.name || 'Foe' : n.dummy ? 'Practice dummy' : n.bench ? craft.stationName(n.bench.kind) : n.gather ? (n.gather.need ? `${n.gather.name} · needs ${n.gather.need}` : n.gather.name) : n.door ? `${n.door.open ? 'Close' : 'Open'} ${n.door.label}` : n.candles ? (n.candles.on ? 'Blow out the candles' : 'Light the candles') : n.seat ? 'sit' : `Talk to ${n.name}`);
+      if (n) { const hit = n.dummy || n.foe; hint.innerHTML = TOUCH || (n.gather && n.gather.need) ? '' : hit ? '<b>Mouse</b>' : '<b>E</b>'; hint.append(TOUCH ? `${what} (${hit ? 'Left / Right' : n.gather ? (n.gather.need ? 'not yet' : 'Gather') : n.bench ? 'Craft' : 'Talk'})` : what); }
     }
     if (film && film.w !== undefined) setWeather(film.w);
     sky.tick(film ? (film.wt ?? now / 1000) : Date.now() / 1000);

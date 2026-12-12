@@ -315,11 +315,12 @@ for g in guards:
     guards[g]['pos'], guards[g]['face'] = first['at'], first['face']
 
 # ---------------------------------------------------------------- the stores: room for them, and never too few or too many
-# Brother Anselm: by day he stands inside the main gate behind the two guards there (where he once healed them when
-# raiders came; there are no raids yet), at night he sleeps in the second bed of the elder's hall
+# Brother Anselm: raiders come by night (rules/foes.json raid.hours 20 to 6), so he keeps watch then: from 20 to 6 he
+# stands inside the main gate behind the two guards there and heals them; by day he sleeps in the second bed of the
+# elder's hall (user 2026-12-12: he must not sleep while the raiders come). He sets out for the post at 19.6 and for bed at 6.
 PRIEST_POST = {'at': [0, 22.2], 'face': [0, 40], 'do': 'stand'}
 priest = d['priest']
-priest['day'] = [st(0, **bed('elder', 1)), st(6.4, **PRIEST_POST), st(20.4, **bed('elder', 1))]
+priest['day'] = [st(0, **PRIEST_POST), st(6.0, **bed('elder', 1)), st(19.6, **PRIEST_POST)]
 priest['pos'], priest['face'] = priest['day'][0]['at'], priest['day'][0]['face']
 priest.setdefault('role', 'priest')
 everyone = {**{i: people[i]['day'] for i in days_of}, **{g: guards[g]['day'] for g in guards}, priest['id']: priest['day']}
@@ -570,6 +571,25 @@ for i, S in STORES.items():
                     nearest = min(nearest, (near, f"{who} {s['from']:g}"))
     S_ = ' '.join(f'{h % 24:g}:{n}' for h, n in course[i] if 24 <= h < 48)
     print(f"store {i:8} {S['kind']:6} at {at} yaw {S['yaw']:+.2f} start {S['start']} max {S['max']}  day: {S_}  nearest way {nearest[0]:.2f} m ({nearest[1]})")
+# the practice dummies (tools/bake/places.py: a solid, DUMMY_R round): nobody stands, sits or goes within DUMMY_ROOM of one
+for dm in d.get('dummies', []):
+    at, need = dm['at'], furniture.DUMMY_R + furniture.DUMMY_ROOM
+    for s in seats:
+        assert min(math.dist(at, s['at']), math.dist(at, ahead(s))) >= need, f"dummy {dm['id']}: {at} is at the seat {s['id']}"
+    for i, S in STORES.items():
+        assert math.dist(at, S['at']) >= need, f"dummy {dm['id']}: {at} is at the store {i}"
+    nearest = (99.0, '')
+    for who, day in everyone.items():
+        for n, s in enumerate(day):
+            goes, _ = ends(s)
+            for a in ends(day[n - 1])[1]:
+                line = way(a, goes[0])
+                for p in goes[1:]:
+                    line += way(line[-1], p)[1:]
+                near = min([math.dist(at, line[0])] + [seg_dist(at, p, q) for p, q in zip(line, line[1:])])
+                assert near >= need, f"dummy {dm['id']}: {who}'s way at {s['from']:g} o'clock passes {near:.2f} m from {at}"
+                nearest = min(nearest, (near, f"{who} {s['from']:g}"))
+    print(f"dummy {dm['id']} at {at} yaw {dm.get('yaw', 0):+.2f}  nearest way {nearest[0]:.2f} m ({nearest[1]})")
 print(len(seats), 'seats:', ' '.join(f"{s['id']}@{s['at'][0]:g},{s['at'][1]:g}" for s in seats))
 print('clips', d['clips'])
 

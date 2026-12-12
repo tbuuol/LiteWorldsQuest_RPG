@@ -1,0 +1,199 @@
+{
+ "about": "The quests (tools/bake/quests.py, from the old game). A quest is offered by its giver once every quest in \"after\" is done; taken, its goals count (kill: creatures or raiders felled by the player from then on; have: things or materials owned at the moment of handing in, taken away if \"take\"; make: made by the player from then on; gather; talk); with every goal met it is handed in to the giver (\"turnin\" if another), who gives the reward: things into the bag, materials, blueprints as [recipe, QR], skill points (a tenth of the old game's, user 2026-12-12: skills rise slowly now; added as they are, not through learning). \"offer\" is said when offering, \"wait\" while it is open, \"done\" on handing in.",
+ "quests": {
+  "wood": {
+   "name": "Wood for the Hearth",
+   "giver": "tobin",
+   "after": [],
+   "offer": "Winter comes early up here. Bring me three oak logs from the old oaks around the village, and I will lend you my second axe.",
+   "wait": "It is not done yet.",
+   "done": "Good, solid oak. Here, take the axe -- and mind your fingers.",
+   "goals": [
+    {
+     "type": "have",
+     "item": "oak_log",
+     "n": 3,
+     "take": true
+    }
+   ],
+   "reward": {
+    "things": [
+     "copper_axe"
+    ],
+    "mat": [],
+    "bp": [],
+    "points": [
+     [
+      "woodcutting",
+      1.5
+     ]
+    ]
+   }
+  },
+  "forge": {
+   "name": "Steel for the Gate",
+   "giver": "bram",
+   "after": [
+    "smith1"
+   ],
+   "offer": "The wilds grow bolder every night, and the village needs metal. Go to the forge east of the square and pour a copper bar with your own hands.",
+   "wait": "It is not done yet.",
+   "done": "A bar of your own! The village is stronger for every one. Take this shield; you will need it.",
+   "goals": [
+    {
+     "type": "make",
+     "item": "copper_bar",
+     "n": 1
+    }
+   ],
+   "reward": {
+    "things": [
+     "oak_shield"
+    ],
+    "mat": [],
+    "bp": [],
+    "points": [
+     [
+      "smithing",
+      2.0
+     ]
+    ]
+   }
+  },
+  "wolves": {
+   "name": "Wolves at Night",
+   "giver": "pip",
+   "after": [],
+   "offer": "I heard wolves howling in the Greenwood north of the village! Three of them! Can you make them stop? Please?",
+   "wait": "It is not done yet.",
+   "done": "It is quiet now! You can have my lucky coin. It is very lucky. Mostly.",
+   "goals": [
+    {
+     "type": "kill",
+     "what": "wolf",
+     "n": 3
+    }
+   ],
+   "reward": {
+    "things": [
+     "lucky_coin"
+    ],
+    "mat": [],
+    "bp": [],
+    "points": [
+     [
+      "evade",
+      2.0
+     ]
+    ]
+   }
+  },
+  "spiders": {
+   "name": "The Spider Nest",
+   "giver": "bram",
+   "after": [
+    "wolves"
+   ],
+   "offer": "West of the village, deep in the Greenwood, the forest grows dark. Spiders nest there and take our herb gatherers. Kill three and bring peace back.",
+   "wait": "It is not done yet.",
+   "done": "You have done Blockshire a great service. These gloves were woven from their own silk -- wear them with pride.",
+   "goals": [
+    {
+     "type": "kill",
+     "what": "spider",
+     "n": 3
+    }
+   ],
+   "reward": {
+    "things": [
+     "silk_gloves"
+    ],
+    "mat": [
+     [
+      "wild_herb",
+      3
+     ]
+    ],
+    "bp": [],
+    "points": [
+     [
+      "toughness",
+      3.0
+     ]
+    ]
+   }
+  },
+  "smith1": {
+   "name": "First Blueprints",
+   "giver": "odo",
+   "after": [],
+   "offer": "You want to make things? Everything starts with a bar. Bring me three lumps of copper ore from the boulders out in the hills, and I'll show you how to pour them.",
+   "wait": "It is not done yet.",
+   "done": "Good ore. Here's the plan for copper bars -- use it at the forge; it gets better every time you do. Swords and the like you'll find out for yourself, at the bench.",
+   "goals": [
+    {
+     "type": "have",
+     "item": "copper_ore",
+     "n": 3,
+     "take": true
+    }
+   ],
+   "reward": {
+    "things": [],
+    "mat": [],
+    "bp": [
+     [
+      "copper_bar",
+      0
+     ]
+    ],
+    "points": [
+     [
+      "smithing",
+      1.0
+     ]
+    ]
+   }
+  },
+  "smith2": {
+   "name": "Wood and Hide",
+   "giver": "odo",
+   "after": [
+    "smith1"
+   ],
+   "offer": "Not everything is iron. Three oak logs and a scrap of leather for my fire, and I'll give you some bars to practise on.",
+   "wait": "It is not done yet.",
+   "done": "That will do. Here -- three copper bars. Blades, hilts, rivets: try what you can.",
+   "goals": [
+    {
+     "type": "have",
+     "item": "oak_log",
+     "n": 3,
+     "take": true
+    },
+    {
+     "type": "have",
+     "item": "leather_scrap",
+     "n": 1,
+     "take": true
+    }
+   ],
+   "reward": {
+    "things": [],
+    "mat": [
+     [
+      "copper_bar",
+      3
+     ]
+    ],
+    "bp": [],
+    "points": [
+     [
+      "smithing",
+      1.0
+     ]
+    ]
+   }
+  }
+ }
+}
