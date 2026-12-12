@@ -58,10 +58,11 @@ const CSS = `
 let opening = false;
 
 /**
- * Open the creator. opts: { contentBase, id, look (the current one or null), onDone(recipe), player (input paused) }.
+ * Open the creator. opts: { contentBase, id, look (the current one or null), onDone(recipe), player (input paused),
+ * clothes (false: the clothes are things by now, worn and taken off in the book (book.js): shown as worn, not chosen here) }.
  * Resolves when it is closed.
  */
-export async function openCreator({ contentBase, id, look = null, onDone, player = null }) {
+export async function openCreator({ contentBase, id, look = null, onDone, player = null, clothes = true }) {
   if (opening || document.getElementById('creator')) return;
   opening = true;   // (the catalogue may take a moment: a second call in that moment opens no second creator)
   const cat = await kitCatalogue(contentBase).finally(() => { opening = false; });
@@ -165,7 +166,7 @@ export async function openCreator({ contentBase, id, look = null, onDone, player
       <div data-g="hairColor" style="margin-top:8px">${swatches(cat.hairColors, rec.hairColor)}</div>
       <h2>Brows</h2><div data-g="brows">${chips(cat.brows.map((x, i) => [x, String(i + 1)]), rec.brows)}</div>
       ${(cat.beards?.[rec.base] || []).length ? `<h2>Beard</h2><div data-g="beard">${chips([...cat.beards[rec.base].map(x => [x, BEARD_NAMES[x] || x]), ['', 'None']], rec.beard || '')}</div>` : ''}
-      ${(cat.wear || []).map(k => `<h2>${WEAR_NAMES[k] || k}</h2><div data-g="wear" data-w="${k}"><div class="chips" style="margin-bottom:6px"><button class="chip${rec.wear?.[k] ? '' : ' on'}" data-k="">None</button></div>${swatches(cat.wearColors, rec.wear?.[k])}</div>`).join('')}
+      ${!clothes ? '' : (cat.wear || []).map(k => `<h2>${WEAR_NAMES[k] || k}</h2><div data-g="wear" data-w="${k}"><div class="chips" style="margin-bottom:6px"><button class="chip${rec.wear?.[k] ? '' : ' on'}" data-k="">None</button></div>${swatches(cat.wearColors, rec.wear?.[k])}</div>`).join('')}
       <h2>Build</h2>${slider('height', rec.height, [-1, 1])}${[...cat.shape.body, ...(cat.shape.build || [])].filter(k => !cat.shape.only?.[k] || cat.shape.only[k] === rec.base).map(k => slider(k, rec.shape[k], rangeOf(k))).join('')}
       <h2>Face</h2>${[...cat.shape.face, ...cat.shape.origin].map(k => slider(k, rec.shape[k], rangeOf(k))).join('')}`;
   }
@@ -203,7 +204,7 @@ export async function openCreator({ contentBase, id, look = null, onDone, player
   });
   let timer = 0;
   function changed() { rec = checkLook(cat, rec) || rec; draw(); clearTimeout(timer); timer = setTimeout(show, 100); }
-  el.querySelector('.roll').addEventListener('click', () => { rec = diceLook(cat, `${id}-${++rolls}-${Date.now()}`); draw(); show(); });
+  el.querySelector('.roll').addEventListener('click', () => { rec = diceLook(cat, `${id}-${++rolls}-${Date.now()}`); if (!clothes && look) rec.wear = { ...look.wear }; draw(); show(); });
 
   draw(); show();
   return new Promise(done => {

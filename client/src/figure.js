@@ -92,6 +92,45 @@ function crankAt(t) {
 }
 const TILT = { axe: 30, hammer: 30, ladle: -25 };   // how far the helve lies aslant in the fist, its head toward the fingers (degrees; tools/bake/work.py counts on it)
 const TOOL_MAT = {};
+const WEAPON_MAT = new Map();
+const weaponMat = (hex, rough, metal) => {
+  const k = hex + '/' + rough + '/' + metal;
+  if (!WEAPON_MAT.has(k)) WEAPON_MAT.set(k, new THREE.MeshStandardMaterial({ color: new THREE.Color(hex), roughness: rough, metalness: metal }));
+  return WEAPON_MAT.get(k);
+};
+const HEX6 = /^#[0-9a-f]{6}$/i;
+/**
+ * What a player holds (the house names a model and maybe a colour; rules/items.json), made here. A weapon: its grip
+ * at the origin, standing along +y out of the fist's thumb side, its edge along +x (the knuckles' way). A shield: its
+ * back at the origin, its face along +z. null: nothing to show (fists).
+ */
+export function makeWeapon(model, look) {
+  const g = new THREE.Group();
+  const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
+  const flat = (pts, depth) => new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y))), { depth, bevelEnabled: false }).translate(0, 0, -depth / 2);
+  const steel = weaponMat(HEX6.test(look || '') ? look : '#b8bfc8', 0.35, 0.85), iron = weaponMat('#4a4d52', 0.45, 0.7);
+  const wood = weaponMat('#6b4a2c', 0.85, 0), leather = weaponMat('#3a2a1c', 0.9, 0);
+  if (model === 'sword') {
+    add(new THREE.CylinderGeometry(0.014, 0.015, 0.15, 8), leather, 0, -0.005, 0);
+    add(new THREE.SphereGeometry(0.022, 10, 8), iron, 0, -0.095, 0);
+    add(new THREE.BoxGeometry(0.17, 0.02, 0.03), iron, 0, 0.08, 0);
+    add(flat([[-0.023, 0.085], [0.023, 0.085], [0.02, 0.74], [0, 0.82], [-0.02, 0.74]], 0.008), steel, 0, 0, 0);
+  } else if (model === 'axe') {
+    add(new THREE.CylinderGeometry(0.015, 0.018, 0.76, 8), wood, 0, 0.26, 0);
+    add(new THREE.BoxGeometry(0.055, 0.075, 0.045), iron, 0, 0.56, 0);
+    add(flat([[0.02, -0.03], [0.11, -0.085], [0.15, -0.1], [0.15, 0.1], [0.11, 0.07], [0.02, 0.03]], 0.02), steel, 0, 0.56, 0);
+  } else if (model === 'mace') {
+    add(new THREE.CylinderGeometry(0.015, 0.017, 0.6, 8), wood, 0, 0.18, 0);
+    add(new THREE.CylinderGeometry(0.024, 0.024, 0.05, 10), iron, 0, 0.47, 0);
+    add(new THREE.IcosahedronGeometry(0.058, 0), steel, 0, 0.53, 0);
+  } else if (model === 'shield') {
+    const board = weaponMat(HEX6.test(look || '') ? look : '#8a6a42', 0.85, 0);
+    add(new THREE.CylinderGeometry(0.29, 0.29, 0.02, 28).rotateX(Math.PI / 2), board, 0, 0, 0.01);
+    add(new THREE.TorusGeometry(0.29, 0.012, 6, 28), iron, 0, 0, 0.01);
+    add(new THREE.SphereGeometry(0.06, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(Math.PI / 2), iron, 0, 0, 0.02);
+  } else return null;
+  return g;
+}
 /** a tool, made here: its grip at the origin, standing along +y out of the fist's thumb side (the ladle hangs down) */
 export function makeTool(kind) {
   const wood = TOOL_MAT.wood ||= new THREE.MeshStandardMaterial({ color: 0x6b4a2c, roughness: 0.85 });
@@ -237,6 +276,48 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
     hand.add(tool);
   }
 
+  // what a player holds (the house says: {main, off}, each {model, look} or null): a weapon in the fist, a shield on
+  // the left forearm. The fingers close round a grip as the woodcutter's do round the axe (chop's first moment).
+  const FINGERS = { r: /^(thumb|index|middle|ring|pinky)(_\d+)?_r$/, l: /^(thumb|index|middle|ring|pinky)(_\d+)?_l$/ };
+  let heldKey = 'null', heldObjs = [], grips = [];
+  function held(h) {
+    const key = JSON.stringify(h || null);
+    if (key === heldKey) return;
+    heldKey = key;
+    for (const o of heldObjs) o.removeFromParent();
+    heldObjs = []; grips = [];
+    for (const [place, side] of [['main', 'r'], ['off', 'l']]) {
+      const w = h && h[place];
+      const hand = bones['hand_' + side], mid = bones['middle_01_' + side], idx = bones['index_01_' + side], pinky = bones['pinky_01_' + side], arm = bones['lowerarm_' + side];
+      const mesh = w && hand && mid && idx && pinky && arm ? makeWeapon(w.model, w.look) : null;
+      if (!mesh) continue;
+      const F = mid.position.clone().normalize();
+      const A = idx.position.clone().sub(pinky.position); A.addScaledVector(F, -A.dot(F)).normalize();
+      const N = new THREE.Vector3().crossVectors(F, A);
+      const palm = side === 'r' ? N : N.clone().negate();   // (the left hand is the right one mirrored: the cross turns round)
+      const s = new THREE.Vector3();
+      if (w.model === 'shield') {
+        // strapped to the forearm: its face the way the back of the hand looks, its middle a hand's width above the wrist
+        const D = hand.position.clone().normalize(), B = palm.clone().negate().applyQuaternion(hand.quaternion);
+        B.addScaledVector(D, -B.dot(D)).normalize();
+        mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(D, B), D, B));
+        mesh.position.copy(hand.position).multiplyScalar(0.62).addScaledVector(B, 0.06);
+        arm.getWorldScale(s); mesh.scale.setScalar(1 / (s.x || 1));
+        arm.add(mesh);
+      } else {
+        mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(F, A, N));
+        mesh.position.copy(mid.position).multiplyScalar(0.8).addScaledVector(palm, TOOL_IN);
+        hand.getWorldScale(s); mesh.scale.setScalar(1 / (s.x || 1));
+        hand.add(mesh);
+      }
+      heldObjs.push(mesh);
+      for (const t of acts.chop ? acts.chop.getClip().tracks : []) {
+        const [name, what] = t.name.split('.');
+        if (what === 'quaternion' && FINGERS[side].test(name) && bones[name]) grips.push([bones[name], new THREE.Quaternion().fromArray(t.values)]);
+      }
+    }
+  }
+
   // the arm (or both) of one who carries: the pose's, laid over whatever clip plays
   const carryPose = {};
   function carry(act) {
@@ -277,6 +358,8 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
 
   return {
     obj, body, mixer, bones,
+    /** what the house says this player holds ({main, off}; null: nothing) */
+    held,
     /** (dev) the clip it plays and where in it, what its hands hold */
     playing() { return { clip: cur, time: cur && acts[cur] ? acts[cur].time : 0, scale: cur && acts[cur] ? acts[cur].timeScale : 0, size, hand: toolKind || (logs && logs.visible ? 'wood' : null) }; },
     /** how tall it stands (metres), and how fast it goes for that (1: the standard body) */
@@ -398,6 +481,7 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
       play(clip, scale, one, one ? clock - shot.at : 0);
       mixer.update(dt);
       if (CARRY[act]) carry(act);
+      for (const [b, q] of grips) b.quaternion.copy(q);
       // a seat higher or lower than the clip's: standing it is on the ground, seated on the seat, between as the hips go
       if (state.lift && shot && (shot.name === 'sit_down' || shot.name === 'stand_up') && (act === 2 || act === 10))
         obj.position.y = pos.y - state.lift * (1 - (cur === shot.name ? seated(shot.name) : shot.name === 'sit_down' ? 1 : 0));

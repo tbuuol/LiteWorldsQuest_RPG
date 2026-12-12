@@ -56,6 +56,9 @@ export function connect(url, on) {
     say(text) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'say', text })); },
     /** how this player chose to look (creator.js); the house checks it, keeps it and shows it to everyone */
     look(look) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'look', look })); },
+    /** put a thing of the bag on (its number) / take off what is worn at a place; the house answers 'rec' (the book anew) or 'no' */
+    wear(uid) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'wear', uid })); },
+    unwear(slot) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'unwear', slot })); },
     // only a house in dev mode answers this (local tests, screenshots)
     tp(x, z) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'tp', x, z })); },
     /** (dev house only) set the hour of the game day */

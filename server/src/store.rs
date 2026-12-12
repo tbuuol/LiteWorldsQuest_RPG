@@ -14,6 +14,9 @@ pub struct Saved {
     /// how the player chose to look (look.rs); none until the creator was used
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<serde_json::Value>,
+    /// the player's book (book.rs); none for one from before there were books
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub book: Option<crate::book::Book>,
 }
 
 pub enum Job {

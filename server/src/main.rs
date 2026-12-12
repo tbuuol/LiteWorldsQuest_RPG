@@ -12,6 +12,7 @@
 //!   LWQ_ORIGINS  pages allowed to connect, comma-separated (https://arcade.liteworlds.quest)
 //!   LWQ_DEV      1: no arcade, players name themselves (?as=name); only for a local test, never in service
 
+mod book;
 mod ground;
 mod look;
 mod pace;
@@ -210,7 +211,14 @@ async fn main() {
     };
     // where a new traveller first stands: the place's baked spawn (the elder's hall), else the middle of the world
     let spawn = places.spawn.unwrap_or([0.0, 0.0, 0.0]);
-    let mut world = world::World::new(ground, places, store, looks, heights, spawn);
+    let rules = match book::Rules::load(&content) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("lwq-house: {e}");
+            std::process::exit(1);
+        }
+    };
+    let mut world = world::World::new(ground, places, store, looks, rules, heights, spawn);
     world.dev = cfg.dev;
     let sim = tokio::spawn(world.run(rx));
     let listener = match TcpListener::bind(&bind).await {

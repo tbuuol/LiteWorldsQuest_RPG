@@ -65,6 +65,7 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
       body.obj.rotation.copy(r.obj.rotation);
       scene.remove(r.obj);
       r.body = body;
+      if (!npc) body.held(r.msg.hold);
       r.obj = body.obj;
       scene.add(r.obj);
     });
@@ -96,6 +97,12 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
       const r = all.get(id); if (!r || r.npc) return;
       r.msg = { ...r.msg, look };
       if (contentBase) dress(r.msg, r);
+    },
+    /** what a player holds changed ({main, off}; figure.js held) */
+    setHold(id, hold) {
+      const r = all.get(id); if (!r || r.npc) return;
+      r.msg = { ...r.msg, hold };
+      if (r.body) r.body.held(hold);
     },
     /** how often the house steps (welcome.hz) */
     setHz(hz) { if (hz > 0) period = 1000 / hz; ahead = null; },

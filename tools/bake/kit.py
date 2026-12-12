@@ -95,7 +95,7 @@ WEAR_ALL = {
     'tunic': ('suits02', 'rehmanpolanski_viking_tunic', '#6f747a', ['torso', 'over'], None),
     'pants': ('suits02', 'rehmanpolanski_viking_pants', '#7a5a3c', ['legs'], None),
     'boots': ('suits02', 'rehmanpolanski_viking_boots', '#6a4a30', ['feet'], None),
-    'robe': ('suits02', 'donitz_monk_robe', '#4a3020', ['torso', 'legs', 'over'], None),
+    'robe': ('suits02', 'donitz_monk_robe', '#4a3020', ['torso', 'over'], None),
     'hood': ('suits02', 'donitz_monk_robe_hood', '#4a3020', ['head'], 'robe'),
     'woolpants': ('pants01', 'toigo_wool_pants', '#3a3a40', ['legs'], None),
     'skirt': ('skirts01', 'toigo_long_full_skirt', '#5a7a3a', ['legs', 'over'], 'linen'),

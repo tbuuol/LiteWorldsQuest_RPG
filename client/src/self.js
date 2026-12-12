@@ -49,7 +49,7 @@ export function createSelf(scene, contentBase, camera = null) {
   const q = new THREE.Quaternion(), qp = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), side = new THREE.Vector3();
   const head = new THREE.Vector3();
   const camWas = new THREE.Vector3(), glideFrom = new THREE.Vector3();
-  let actWas = 0, glide = 1, pace = 1;
+  let actWas = 0, glide = 1, pace = 1, holding = null;
 
   /** turn a bone by a world-space rotation (about its own head) */
   function turn(bone, axis, angle) {
@@ -71,6 +71,7 @@ export function createSelf(scene, contentBase, camera = null) {
         if (!g || want !== key) return;
         if (body) scene.remove(body.obj);
         body = createBody(g, { yawBase: Math.PI, own: true, fp: true, faceLook: true });
+        body.held(holding);
         pace = body.pace;
         const meshes = [];
         body.body.traverse(o => { if (o.isSkinnedMesh) meshes.push(o); });
@@ -81,6 +82,8 @@ export function createSelf(scene, contentBase, camera = null) {
         if (camera) { camera.near = NEAR; camera.updateProjectionMatrix(); }
       });
     },
+    /** what the house says the own hands hold ({main, off}) */
+    hold(h) { holding = h || null; if (body) body.held(holding); },
     /** resolves when the own body is in the scene */
     ready() { return loading; },
     /** how fast the own body goes for its height (figure.js paceOf; 1 until it is there) */

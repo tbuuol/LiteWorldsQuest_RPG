@@ -26,6 +26,7 @@ import { openCreator } from './creator.js';
 import { createBoot } from './boot.js';
 import { createQuality, firstLevel, LEVELS } from './quality.js';
 import { createMenu } from './menu.js';
+import { createBook } from './book.js';
 import { createGrade } from './grade.js';
 import { setCanopy, moodFrame, canopyU } from './mood.js';
 import { createWater } from './water.js';
@@ -161,7 +162,14 @@ async function start() {
        onPropose: (to, fps, from) => menu.propose(to, from) });
   // the graphics menu (G): the player chooses the level; while it is open the keys do not walk
   const menu = createMenu({ quality, levels: LEVELS, touch: TOUCH,
-    blocked: () => !player || $('#chat').style.display === 'block' || !!document.getElementById('creator'),
+    blocked: () => !player || book.open || $('#chat').style.display === 'block' || !!document.getElementById('creator'),
+    onOpen: () => { player.setTyping(true); document.exitPointerLock && document.exitPointerLock(); },
+    onClose: () => player.setTyping(false) });
+
+  // the player's book (I or Tab): worn, bag, skills (book.js); while it is open the keys do not walk
+  let myBook = null;
+  const book = createBook({ contentBase: CONTENT, net: { wear: uid => net.wear(uid), unwear: slot => net.unwear(slot) }, touch: TOUCH,
+    blocked: () => !player || !myBook || menu.open || $('#chat').style.display === 'block' || !!document.getElementById('creator'),
     onOpen: () => { player.setTyping(true); document.exitPointerLock && document.exitPointerLock(); },
     onClose: () => player.setTyping(false) });
 
@@ -196,12 +204,17 @@ async function start() {
       things.set(m.things || []);
       myLook = m.look || null;
       own.set(m.id, myLook);
+      own.hold(m.hold);
       $('#who').textContent = m.tag ? '@' + m.tag : 'guest';
-      line(null, TOUCH ? 'Welcome to LiteWorldsQuest. Left thumb to walk, right thumb to look around, the buttons to jump, run, talk to villagers and chat.'
-        : 'Welcome to LiteWorldsQuest. WASD to walk, Shift to run, Space to jump, Enter to chat, E to speak to villagers and open doors, M for sound on/off.');
+      line(null, TOUCH ? 'Welcome to LiteWorldsQuest. Left thumb to walk, right thumb to look around, the buttons to jump, run, talk to villagers and chat, 🎒 for your character.'
+        : 'Welcome to LiteWorldsQuest. WASD to walk, Shift to run, Space to jump, Enter to chat, E to speak to villagers and open doors, I for your character, M for sound on/off.');
     },
     spawn(m) { remotes.spawn(m); },
     despawn(m) { remotes.despawn(m); },
+    // the own book (what is worn, owned, learnt), told anew whenever it changes; 'no': the house refused, and why
+    rec(m) { myBook = m.rec; book.set(m.rec); },
+    no(m) { book.no(m.why); },
+    hold(m) { if (me && m.id === me.id) own.hold(m.hold); else remotes.setHold(m.id, m.hold); },
     look(m) { if (me && m.id === me.id) { myLook = m.look; own.set(me.id, m.look); } else remotes.setLook(m.id, m.look); },
     snap(tick, list) { remotes.snap(list, tick); },
     fix(seq, x, y, z) { player.fix(x, y, z); },
@@ -229,11 +242,12 @@ async function start() {
   // chat
   const chat = $('#chat'), hint = $('#hint');
   // how one looks: chosen on first entering, changed with C (creator.js; the house keeps it)
-  const creator = () => openCreator({ contentBase: CONTENT, id: me.id, look: myLook, player,
+  // (the clothes are chosen there once: after that they are things of the book)
+  const creator = () => openCreator({ contentBase: CONTENT, id: me.id, look: myLook, player, clothes: !myLook,
     onDone: rec => { myLook = rec; net.look(rec); own.set(me.id, rec); } });
   let near = null;   // the villager one could talk to now, or the door one could open or shut (near.door)
   addEventListener('keydown', e => {
-    if ((e.code === 'Enter' || e.key === 'Enter') && !menu.open) {   // an on-screen keyboard often sends no code
+    if ((e.code === 'Enter' || e.key === 'Enter') && !menu.open && !book.open) {   // an on-screen keyboard often sends no code
       if (chat.style.display === 'block') {
         if (chat.value.trim()) net.say(chat.value.trim());
         chat.value = ''; chat.style.display = 'none'; player.setTyping(false); chat.blur();
@@ -241,7 +255,7 @@ async function start() {
         chat.style.display = 'block'; player.setTyping(true); document.exitPointerLock && document.exitPointerLock(); chat.focus();
       }
       e.preventDefault();
-    } else if (e.code === 'KeyC' && chat.style.display !== 'block' && me && !menu.open && !document.getElementById('creator')) {
+    } else if (e.code === 'KeyC' && chat.style.display !== 'block' && me && !menu.open && !book.open && !document.getElementById('creator')) {
       creator();
     } else if (e.code === 'KeyE' && chat.style.display !== 'block' && near) {
       if (near.door) net.use(near.door.id); else if (near.candles) net.use(near.candles.id); else if (near.seat) net.sit(near.seat.id); else net.talk(near.id);
@@ -251,6 +265,10 @@ async function start() {
       menu.toggle();
     } else if (e.code === 'Escape' && menu.open) {
       menu.close();
+    } else if ((e.code === 'KeyI' || e.code === 'Tab') && chat.style.display !== 'block' && !document.getElementById('creator')) {
+      book.toggle(); e.preventDefault();
+    } else if (e.code === 'Escape' && book.open) {
+      book.close();
     }
   });
 

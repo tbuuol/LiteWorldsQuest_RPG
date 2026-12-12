@@ -78,3 +78,44 @@ body.touch #menu .box { zoom: var(--ui, 1); }
   color: inherit; font: inherit; cursor: pointer; }
 #gfxnote { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); z-index: 40; max-width: 80vw; padding: 7px 12px; border-radius: 6px;
   border: 1px solid rgba(201,163,90,.55); background: rgba(14,17,20,.85); color: #f2ead8; font: 13px system-ui, sans-serif; pointer-events: none; }
+/* the player's book (book.js): worn, bag, skills */
+#bookbtn { position: absolute; left: 12px; top: 60px; z-index: 40; padding: 2px 8px; border-radius: 4px; border: 1px solid rgba(255,255,255,.25);
+  background: rgba(0,0,0,.35); color: #f2ead8; font: 12px system-ui, sans-serif; opacity: .75; cursor: pointer; }
+#bookbtn:hover { opacity: 1; }
+body.touch #bookbtn { zoom: var(--ui, 1); top: 72px; padding: 6px 10px; font-size: 16px; }
+#book { position: absolute; inset: 0; z-index: 45; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.35); }
+#book.on { display: flex; }
+#book .box { width: min(1040px, 96vw); max-height: 92vh; display: flex; flex-direction: column; padding: 16px 18px; border-radius: 8px;
+  border: 1px solid rgba(201,163,90,.55); background: rgba(14,17,20,.92); color: #f2ead8; font: 13px/1.35 system-ui, sans-serif; }
+/* phones and tablets: the box is zoomed like the rest of the interface and still fits the screen; bigger things to tap */
+body.touch #book .box { zoom: var(--ui, 1); width: min(1040px, calc(96vw / var(--ui, 1))); max-height: calc(92vh / var(--ui, 1)); padding: 12px 12px; font-size: 15px; }
+body.touch #book .row, body.touch #book .thing { padding: 10px 10px; margin-top: 5px; }
+body.touch #book .thing span, body.touch #book .skill span { font-size: 13px; }
+body.touch #book .shut { padding: 10px 22px; }
+#book .head { font: 600 18px Georgia, 'Times New Roman', serif; letter-spacing: .06em; color: #f0c66a; }
+#book .note { min-height: 18px; color: #e8a08a; }
+/* the columns stand side by side where there is room, else one under the other; the list scrolls under a finger
+   (the page itself takes no touch gestures: html, body touch-action none) */
+#book .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 16px; overflow-y: auto; min-height: 0;
+  touch-action: pan-y; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+#book .title { margin: 10px 0 4px; font: 600 13px Georgia, 'Times New Roman', serif; letter-spacing: .08em; text-transform: uppercase; color: #c9a35a; }
+#book .col > .title:first-child { margin-top: 0; }
+#book .row, #book .thing { display: grid; gap: 2px 8px; align-items: baseline; width: 100%; margin-top: 3px; padding: 5px 8px; text-align: left; border-radius: 5px;
+  border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.04); color: inherit; font: inherit; cursor: pointer; }
+#book .row { grid-template-columns: 96px 1fr; }
+#book .row.none { opacity: .45; cursor: default; }
+#book .row .place { opacity: .7; }
+#book .thing { grid-template-columns: 14px 1fr auto; }
+#book .thing b { grid-column: 2; }
+#book .thing .dye { grid-column: 1; width: 12px; height: 12px; border-radius: 3px; border: 1px solid rgba(255,255,255,.4); align-self: center; }
+#book .thing .tag { grid-column: 3; font-style: normal; font-size: 11px; color: #9fd08a; }
+#book .thing span { grid-column: 2 / 4; opacity: .7; font-size: 12px; }
+#book .thing span:empty { display: none; }
+#book .row:not(.none):hover, #book .thing:hover { border-color: rgba(255,255,255,.5); }
+#book .thing.on { border-color: #f0c66a; background: rgba(201,163,90,.18); }
+#book .stat { margin-top: 3px; opacity: .85; }
+#book .skill { display: grid; grid-template-columns: 1fr auto; gap: 1px 8px; margin-top: 4px; }
+#book .skill span { opacity: .7; font-size: 12px; }
+#book .skill .bar { grid-column: 1 / 3; height: 3px; border-radius: 2px; background: linear-gradient(90deg, #c9a35a calc(var(--k, 0) * 100%), rgba(255,255,255,.12) 0); }
+#book .shut { align-self: flex-start; margin-top: 12px; padding: 6px 14px; border-radius: 6px; border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.06);
+  color: inherit; font: inherit; cursor: pointer; }

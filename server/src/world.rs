@@ -2,6 +2,7 @@
 //! the single place where anything about the game changes, so there are no locks around the game state.
 
 use crate::ground::Ground;
+use crate::book::{Book, Rules};
 use crate::look::Looks;
 use crate::pace::Heights;
 use crate::places::{self, Places};
@@ -83,6 +84,8 @@ struct Player {
     talked: HashMap<u32, usize>,
     /// how this player looks (a checked recipe), once chosen
     look: Option<Value>,
+    /// what it can do and owns (book.rs)
+    book: Book,
     /// how fast this body walks (pace.rs): the speeds it may not exceed are times this
     pace: f32,
     /// the seat it sits on
@@ -106,7 +109,7 @@ impl Player {
     fn saved(&self) -> Saved {
         // (one who sits is kept as standing before the seat: coming back, it stands)
         let pos = self.seat.as_ref().map(|s| s.stand).unwrap_or(self.pos);
-        Saved { zone: "world".into(), pos, yaw: self.yaw as f32 / proto::TURN, look: self.look.clone() }
+        Saved { zone: "world".into(), pos, yaw: self.yaw as f32 / proto::TURN, look: self.look.clone(), book: Some(self.book.clone()) }
     }
 }
 
@@ -117,6 +120,7 @@ pub struct World {
     places: Places,
     store: Store,
     looks: Looks,
+    rules: Rules,
     heights: Heights,
     spawn: [f32; 3],
     players: HashMap<u64, Player>, // by connection
@@ -135,7 +139,7 @@ fn cell_of(x: f32, z: f32) -> (i32, i32) {
 }
 
 impl World {
-    pub fn new(ground: Arc<Ground>, places: Places, store: Store, looks: Looks, heights: Heights, spawn: [f32; 3]) -> World {
+    pub fn new(ground: Arc<Ground>, places: Places, store: Store, looks: Looks, rules: Rules, heights: Heights, spawn: [f32; 3]) -> World {
         let mut places = places;
         if let Some(m) = store.load_doors() {
             places.set_door_states(&m);
@@ -146,6 +150,7 @@ impl World {
             places,
             store,
             looks,
+            rules,
             heights,
             spawn,
             players: HashMap::new(),
@@ -254,6 +259,10 @@ impl World {
                     self.set_look(conn, &v["look"]);
                     return;
                 }
+                if v["t"] == "wear" || v["t"] == "unwear" {
+                    self.wear(conn, &v);
+                    return;
+                }
                 if v["t"] == "door" || v["t"] == "use" {
                     // use what one stands by: a door opens or shuts (everyone walks against it shut), candles go on
                     // or out; everyone sees it, and it is kept
@@ -325,7 +334,14 @@ impl World {
         }
         let saved = self.store.load(&ident.key);
         // a look saved earlier is checked again (the catalogue may have changed since)
-        let look = saved.as_ref().and_then(|s| s.look.as_ref()).and_then(|l| self.looks.check(l));
+        let mut look = saved.as_ref().and_then(|s| s.look.as_ref()).and_then(|l| self.looks.check(l));
+        // the book: a new one for a new player and for one from before there were books; the clothes of the look
+        // become things once, and from then on the figure wears what the book says is worn
+        let mut book = saved.as_ref().and_then(|s| s.book.clone()).unwrap_or_else(|| self.rules.fresh());
+        if let Some(l) = look.as_mut() {
+            self.rules.dress(&mut book, &l["wear"]);
+            l["wear"] = Value::Object(self.rules.wear(&book));
+        }
         let pace = self.heights.of_look(look.as_ref());
         let (pos, yaw) = match saved {
             Some(s) if self.ground.inside(s.pos[0], s.pos[2]) => (s.pos, s.yaw),
@@ -355,24 +371,72 @@ impl World {
             saved_at: now,
             talked: HashMap::new(),
             look,
+            book,
             pace,
             seat: None,
             rise: 0,
         };
-        p.send_text(json!({"t": "welcome", "id": id, "tag": p.tag, "zone": "world", "pos": pos, "yaw": yaw, "hz": HZ, "look": p.look, "doors": self.places.door_states(), "switches": self.places.switch_states(), "things": self.places.things.list()}));
+        p.send_text(json!({"t": "welcome", "id": id, "tag": p.tag, "zone": "world", "pos": pos, "yaw": yaw, "hz": HZ, "look": p.look, "hold": self.rules.hold(&p.book), "doors": self.places.door_states(), "switches": self.places.switch_states(), "things": self.places.things.list()}));
+        p.send_text(json!({"t": "rec", "rec": self.rules.view(&p.book)}));
         eprintln!("join {} ({}), {} playing", if p.tag.is_empty() { "guest" } else { &p.tag }, ident.address, self.players.len() + 1);
         self.players.insert(conn, p);
     }
 
+    /// The player puts a thing of the bag on ({"t": "wear", "uid"}) or takes off what is worn at a place ({"t":
+    /// "unwear", "slot"}). The book decides (book.rs); the player is told the book anew (or why not), and everyone who
+    /// sees the player sees the clothes and what is in the hands.
+    fn wear(&mut self, conn: u64, v: &Value) {
+        let Some(p) = self.players.get_mut(&conn) else { return };
+        let (worn, held) = (self.rules.wear(&p.book), self.rules.hold(&p.book));
+        let done = if v["t"] == "wear" {
+            self.rules.equip(&mut p.book, v["uid"].as_u64().unwrap_or(0) as u32).map(|_| ())
+        } else {
+            self.rules.unequip(&mut p.book, v["slot"].as_str().unwrap_or(""))
+        };
+        if let Err(why) = done {
+            p.send_text(json!({"t": "no", "why": why}));
+            return;
+        }
+        p.send_text(json!({"t": "rec", "rec": self.rules.view(&p.book)}));
+        let (id, key, tag) = (p.id, p.key.clone(), p.tag.clone());
+        let mut said = Vec::new();
+        let now = self.rules.wear(&p.book);
+        if now != worn {
+            if let Some(l) = p.look.as_mut() {
+                l["wear"] = Value::Object(now);
+                said.push(json!({"t": "look", "id": id, "look": l}));
+            }
+        }
+        let hold = self.rules.hold(&p.book);
+        if hold != held {
+            said.push(json!({"t": "hold", "id": id, "hold": hold}));
+        }
+        self.store.save(&key, &tag, p.saved());
+        for q in self.players.values() {
+            if q.id == id || q.known.contains(&id) {
+                for m in &said {
+                    q.send_text(m.clone());
+                }
+            }
+        }
+    }
+
     /// The player chose how to look (the creator): checked, kept, and shown to everyone who sees the player.
     fn set_look(&mut self, conn: u64, rec: &Value) {
-        let Some(look) = self.looks.check(rec) else { return };
+        let Some(mut look) = self.looks.check(rec) else { return };
         let pace = self.heights.of_look(Some(&look));
         let Some(p) = self.players.get_mut(&conn) else { return };
+        // the first look's clothes become things (book.rs); after that the creator changes the body, not the clothes
+        let first = !p.book.dressed;
+        self.rules.dress(&mut p.book, &look["wear"]);
+        look["wear"] = Value::Object(self.rules.wear(&p.book));
         p.look = Some(look.clone());
         p.pace = pace;
         let (id, key, tag, saved) = (p.id, p.key.clone(), p.tag.clone(), p.saved());
         p.send_text(json!({"t": "look", "id": id, "look": look}));
+        if first {
+            p.send_text(json!({"t": "rec", "rec": self.rules.view(&p.book)}));
+        }
         self.store.save(&key, &tag, saved);
         let msg = json!({"t": "look", "id": id, "look": look});
         for q in self.players.values() {
@@ -767,7 +831,7 @@ impl World {
                         seen.insert(q.id);
                         let new = !p.known.contains(&q.id);
                         if new {
-                            texts.push(json!({"t": "spawn", "id": q.id, "kind": "player", "tag": q.tag, "look": q.look}));
+                            texts.push(json!({"t": "spawn", "id": q.id, "kind": "player", "tag": q.tag, "look": q.look, "hold": self.rules.hold(&q.book)}));
                         }
                         if new || full || q.changed {
                             snap.push(SnapEntry { id: q.id, x: q.pos[0], y: q.pos[1], z: q.pos[2], yaw: q.yaw, pitch: q.pitch, anim: q.anim });
@@ -859,7 +923,7 @@ mod tests {
         std::fs::write(dir.join("core/people/kit/kit.json"), "{}").unwrap();
         let ground = Arc::new(Ground::flat(100.0, 2.0));
         let places = Places::of(&[place], &ground, &H);
-        let mut w = World::new(ground, places, Store::open(&dir.join("data")).unwrap(), Looks::load(&dir).unwrap(), H, [0.0, 0.0, 0.0]);
+        let mut w = World::new(ground, places, Store::open(&dir.join("data")).unwrap(), Looks::load(&dir).unwrap(), crate::book::tests::rules(), H, [0.0, 0.0, 0.0]);
         w.dev = true;
         hour_is(&mut w, hour);
         w
@@ -906,6 +970,41 @@ mod tests {
         for _ in 0..n {
             w.step();
         }
+    }
+
+    #[test]
+    fn what_a_player_puts_on_is_kept_and_seen() {
+        let mut w = world(r#"{"id": "t"}"#, 12.0);
+        let (mut a, mut b) = (join(&mut w, 1, "ann"), join(&mut w, 2, "bob"));
+        let first = texts(&mut a);
+        // told the book on coming in: the sword waits in the bag, the hands are empty
+        let rec = first.iter().find(|m| m["t"] == "rec").expect("the book");
+        assert_eq!(rec["rec"]["bag"], json!([[1, "training_sword", null]]));
+        assert_eq!(first.iter().find(|m| m["t"] == "welcome").unwrap()["hold"], json!({"main": null, "off": null}));
+        steps(&mut w, 2);
+        let seen = texts(&mut b);
+        assert!(seen.iter().any(|m| m["t"] == "spawn" && m["tag"] == "ann" && m["hold"]["main"].is_null()));
+        texts(&mut a);
+        // the sword in hand: the owner is told the book, both are told what is held
+        send(&mut w, 1, json!({"t": "wear", "uid": 1}));
+        let (mine, theirs) = (texts(&mut a), texts(&mut b));
+        assert_eq!(mine.iter().find(|m| m["t"] == "rec").unwrap()["rec"]["eq"], json!({"main": 1}));
+        assert_eq!(mine.iter().find(|m| m["t"] == "hold").unwrap()["hold"]["main"]["model"], "sword");
+        assert_eq!(theirs.iter().find(|m| m["t"] == "hold").unwrap()["hold"]["main"]["model"], "sword");
+        // what is not there is refused, and said so; nobody else hears of it
+        send(&mut w, 1, json!({"t": "wear", "uid": 77}));
+        send(&mut w, 1, json!({"t": "unwear", "slot": "head"}));
+        assert_eq!(texts(&mut a).iter().filter(|m| m["t"] == "no").count(), 2);
+        assert!(texts(&mut b).is_empty());
+        // gone and back: the sword is still in hand
+        w.event(Event::Leave { conn: 1 });
+        w.store.flush();
+        let mut a = join(&mut w, 3, "ann");
+        let back = texts(&mut a);
+        assert_eq!(back.iter().find(|m| m["t"] == "rec").unwrap()["rec"]["eq"], json!({"main": 1}));
+        assert_eq!(back.iter().find(|m| m["t"] == "welcome").unwrap()["hold"]["main"]["model"], "sword");
+        send(&mut w, 3, json!({"t": "unwear", "slot": "main"}));
+        assert_eq!(texts(&mut a).iter().find(|m| m["t"] == "hold").unwrap()["hold"]["main"], Value::Null);
     }
 
     fn mv(x: f32, z: f32, yaw: u16) -> proto::Move {
@@ -1249,7 +1348,7 @@ mod tests {
         let ground = Arc::new(Ground::load(&content.join("core/world")).unwrap());
         let heights = Heights::load(&content);
         let places = Places::load(&content, &ground, &heights);
-        let mut w = World::new(ground, places, Store::open(&dir.join("data")).unwrap(), Looks::load(&content).unwrap(), heights, [0.0, 0.0, 0.0]);
+        let mut w = World::new(ground, places, Store::open(&dir.join("data")).unwrap(), Looks::load(&content).unwrap(), Rules::load(&content).unwrap(), heights, [0.0, 0.0, 0.0]);
         hour_is(&mut w, 0.0);
         println!("at 0: {:?}", w.places.things.stores.iter().map(|s| (s.id.as_str(), s.n)).collect::<Vec<_>>());
         let mut rx = join(&mut w, 1, "day");
