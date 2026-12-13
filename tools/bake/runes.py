@@ -97,7 +97,7 @@ for item_id, it in items.items():
     if kind == 'taunt': r['last'] = a['last']
     if kind == 'heal': r['heal'] = {'base': 20, 'perLevel': 4, 'prof': 'herbalist', 'perInt': 1.5, 'learn': {'herbalism': 0.6, 'int': 0.2}}
     r['needs'] = {'weapons': a.get('weapons'), 'shield': bool(a.get('shield')), 'prof': a.get('req') or {},
-                  'cost': [[m, n] for m, n in (a.get('cost') or {}).items()]}
+                  'cost': []}  # the user 2026-12-13: no rune needs items
     r['parts'] = [[m, n] for m, n in parts[key].items()]
     if key in WAIT: r['wait'] = WAIT[key]
     for w in r['needs']['weapons'] or []:

@@ -13,6 +13,7 @@ import { loadClutter } from './clutter.js';
 import { createHerbs } from './herbs.js';
 import { createFar } from './far.js';
 import { createMirror } from './mirror.js';
+import { createLightPool } from './lightpool.js';
 import { createBudget } from './budget.js';
 import { GROUND_REACH } from './ground.js';
 import { loadPlaces, collide } from './places.js';
@@ -105,6 +106,7 @@ async function start() {
   }
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(70, (VW() / VH()) || 1, 0.1, 3000);
+  const lightPool = createLightPool(scene);   // the few real point lights for all the world's lights (lightpool.js): first, so their number never changes
 
   if (Q.has('time')) setClock({ hour: Number(Q.get('time')) });
   if (Q.has('day')) setClock({ day: Number(Q.get('day')) });
@@ -139,6 +141,7 @@ async function start() {
   const rain = createRain(scene, renderer);
   const audio = createAudio();
   const places = await loadPlaces(CONTENT, ground, scene, say);
+  lightPool.adopt();   // the places' lights become sources the pool moves to (every point light is made by the places, at once)
   const dummies = createDummies(scene, places.dummies);   // the practice dummies (fight.js)
   // what one can gather from: veins of ore (veins.js; solids like the place's), and with them trees and plants (gather.js)
   const veins = createVeins(scene, ground, CONTENT, places.solids);
@@ -651,6 +654,7 @@ async function start() {
       if (pw > 0) { carried.push([s, s.carry(camera, pw)]); const ob = own.object(); if (ob) carried.push([s, s.carry(ob, pw)]); }
       remotes.each(o => { const w = s.weight(o.position.x, o.position.y, o.position.z); if (w > 0) carried.push([s, s.carry(o, w)]); });
     }
+    lightPool.update(camera.position);   // after the places set their lights, before both pictures
     mirror.render();   // the water's picture of the world, before the world itself
     grade.render();
     for (const [s, k] of carried) s.restore(k);

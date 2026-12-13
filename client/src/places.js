@@ -636,17 +636,27 @@ function campfire(M, lights, group, x, y, z, R) {
 // own per material (a village: some 250 draw calls, and again for the shadow picture and the water's mirror); what
 // does not move is joined into one mesh per material, in the place's own space. Left as they are: the doors'
 // leaves (they swing), what is see-through or glows by blending (flames, panes), instanced things.
+// Joined only within a cell of the land (MERGE_CELL metres, by where a piece stands): a joined mesh as wide as the
+// world is drawn wherever one looks (nothing is left out by the view), and the game has places all over the land now.
+// What hangs in an LOD (the town wall's near and far) is left alone: joined, it would leave the LOD empty and both
+// its levels would be drawn always.
+const MERGE_CELL = 64;
 function mergeFixed(group, doors) {
   const moving = new Set();
   for (const d of doors) for (const l of d.leaves || []) l.g.traverse(o => moving.add(o));
-  const sets = new Map(), throwers = new Map();   // (throwers: which side the sun sees of them -> the joined meshes that throw a shadow)
+  const sets = new Map(), throwers = new Map();   // (throwers: which side the sun sees of them, and the cell -> the joined meshes that throw a shadow)
+  const mid = new THREE.Vector3(), cellOf = (o) => {
+    const ge = o.geometry; if (!ge.boundingBox) ge.computeBoundingBox();
+    ge.boundingBox.getCenter(mid).applyMatrix4(o.matrixWorld);
+    return Math.floor(mid.x / MERGE_CELL) + ',' + Math.floor(mid.z / MERGE_CELL);
+  };
   group.traverse(o => {
     if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || moving.has(o) || o.renderOrder || !o.visible) return;
     const m = o.material, ge = o.geometry;
     if (!m || Array.isArray(m) || m.transparent || m.blending !== THREE.NormalBlending) return;
     if (!ge.attributes.position || Object.keys(ge.morphAttributes).length) return;
-    for (let q = o.parent; q && q !== group; q = q.parent) if (!q.visible) return;
-    const key = [m.uuid, o.castShadow, o.receiveShadow, !!ge.index, Object.keys(ge.attributes).sort().join()].join('|');
+    for (let q = o.parent; q && q !== group; q = q.parent) if (!q.visible || q.isLOD) return;
+    const key = [m.uuid, o.castShadow, o.receiveShadow, !!ge.index, Object.keys(ge.attributes).sort().join(), cellOf(o)].join('|');
     if (!sets.has(key)) sets.set(key, []);
     sets.get(key).push(o);
   });
@@ -663,16 +673,17 @@ function mergeFixed(group, doors) {
     group.add(mesh); mesh.updateMatrixWorld(true);
     const m = mesh.material;
     if (mesh.castShadow && !m.alphaTest && !mesh.customDepthMaterial) {
-      const side = m.shadowSide ?? m.side;
-      if (!throwers.has(side)) throwers.set(side, []);
-      throwers.get(side).push(mesh);
+      const side = m.shadowSide ?? m.side, tk = side + '|' + cellOf(mesh);
+      if (!throwers.has(tk)) throwers.set(tk, []);
+      throwers.get(tk).push(mesh);
     }
   }
   // The shadow picture asks for the shape alone, not for what a thing is made of: all that was joined above throws
   // its shadow as one mesh (one for each side the sun may see), instead of one draw call per material there too.
   // That mesh is drawn into the picture itself as well, writing nothing (three.js has no mesh for the shadow alone).
-  for (const [side, list] of throwers) {
+  for (const list of throwers.values()) {
     if (list.length < 2) continue;
+    const side = list[0].material.shadowSide ?? list[0].material.side;
     const parts = list.map(o => { const g = new THREE.BufferGeometry(), p = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry;
       g.setAttribute('position', p.attributes.position.clone()); if (p !== o.geometry) p.dispose(); return g; });
     let merged = null;
