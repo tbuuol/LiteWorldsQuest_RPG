@@ -274,9 +274,9 @@ export function createGrass(ground, scene) {
     /** where no grass grows: {data: Uint8Array (255 = none), w, h, x0, z0, res (m per texel)} */
     setMask(m) {
       if (!m) return;
-      const tex = new THREE.DataTexture(m.data, m.w, m.h, THREE.RedFormat, THREE.UnsignedByteType);
-      tex.magFilter = tex.minFilter = THREE.NearestFilter;
-      tex.needsUpdate = true;
+      // (one picture at a time: main.js hands over the nearest place's as one walks; each is made a texture once)
+      if (!m.tex) { m.tex = new THREE.DataTexture(m.data, m.w, m.h, THREE.RedFormat, THREE.UnsignedByteType); m.tex.magFilter = m.tex.minFilter = THREE.NearestFilter; m.tex.needsUpdate = true; }
+      const tex = m.tex;
       shared.uMask.value = tex;
       shared.uMaskExt.value.set(m.x0, m.z0, m.w * m.res, m.h * m.res);
     },

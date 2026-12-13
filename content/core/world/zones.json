@@ -1,0 +1,241 @@
+{
+ "about": "The named stretches of the world and where the fallen wake (tools/bake/zones.py, from the old game). zones: rectangles [x0, z0, x1, z1] in world metres; the first in the list that holds a point names it, outside all \"else\"; a zone with \"y\": [lowest, highest] lies under the land (a cave): one is in it only between those heights, and it goes before the zones of the land. revives: one wakes at the revive whose \"near\" is nearest to where one fell, at \"at\" (checked: on land, in no tree or rock), looking along \"yaw\", and \"text\" is said (none: the place has its own way).",
+ "zones": [
+  {
+   "id": "spider_cave",
+   "name": "Spider Cave",
+   "rect": [
+    -326.0,
+    4.0,
+    -260.0,
+    68.0
+   ],
+   "y": [
+    10.3,
+    18.8
+   ]
+  },
+  {
+   "id": "pirate_ship",
+   "name": "The Pirate Ship",
+   "rect": [
+    -57.7,
+    -657.0,
+    -36.8,
+    -561.0
+   ]
+  },
+  {
+   "id": "blockshire",
+   "name": "Blockshire",
+   "rect": [
+    -30,
+    -30,
+    30,
+    40
+   ]
+  },
+  {
+   "id": "raider_camp",
+   "name": "Raider Camp",
+   "rect": [
+    -87.0,
+    93.0,
+    -33.0,
+    147.0
+   ]
+  },
+  {
+   "id": "saltwind",
+   "name": "Saltwind",
+   "rect": [
+    170,
+    -520,
+    280,
+    -400
+   ]
+  },
+  {
+   "id": "mermaid_cove",
+   "name": "Mermaid Cove",
+   "rect": [
+    -200,
+    -500,
+    60,
+    -300
+   ]
+  },
+  {
+   "id": "beach",
+   "name": "Beach",
+   "rect": [
+    -260,
+    -700,
+    240,
+    -200
+   ]
+  },
+  {
+   "id": "goblin_village",
+   "name": "Goblin Village",
+   "rect": [
+    490,
+    -820,
+    800,
+    -490
+   ]
+  },
+  {
+   "id": "valley",
+   "name": "Valley",
+   "rect": [
+    -20,
+    -1320,
+    700,
+    -900
+   ]
+  },
+  {
+   "id": "troll_clifftop",
+   "name": "Troll Clifftop",
+   "rect": [
+    760,
+    -1540,
+    1320,
+    -920
+   ]
+  },
+  {
+   "id": "minotaur_fortress",
+   "name": "Minotaur Fortress",
+   "rect": [
+    1520,
+    -1380,
+    2200,
+    -900
+   ]
+  },
+  {
+   "id": "unicorn_glade",
+   "name": "Unicorn Glade",
+   "rect": [
+    840,
+    -960,
+    1700,
+    -280
+   ]
+  },
+  {
+   "id": "harpy_nest",
+   "name": "Harpy Nest",
+   "rect": [
+    1700,
+    -820,
+    2440,
+    -220
+   ]
+  },
+  {
+   "id": "naga_swamp",
+   "name": "Naga Swamp",
+   "rect": [
+    1800,
+    -220,
+    2472,
+    468
+   ]
+  },
+  {
+   "id": "old_cemetery",
+   "name": "Old Cemetery",
+   "rect": [
+    1200,
+    -260,
+    1800,
+    420
+   ]
+  },
+  {
+   "id": "genesis",
+   "name": "Genesis",
+   "rect": [
+    508,
+    -214,
+    1131,
+    168
+   ]
+  },
+  {
+   "id": "mountains",
+   "name": "Mountains",
+   "rect": [
+    1300,
+    -1580,
+    2472,
+    -820
+   ]
+  }
+ ],
+ "else": "Greenwood",
+ "revives": [
+  {
+   "at": [
+    -290.0,
+    -28.0
+   ],
+   "near": [
+    -293.0,
+    36.0
+   ],
+   "yaw": 3.1416,
+   "text": "You wake in the grass before the cave's mouth. Something skitters away in the dark below."
+  },
+  {
+   "at": [
+    0,
+    16
+   ],
+   "near": [
+    0,
+    0
+   ],
+   "yaw": 0
+  },
+  {
+   "at": [
+    246,
+    -460
+   ],
+   "near": [
+    242,
+    -460
+   ],
+   "yaw": 0,
+   "text": "The fishers of Saltwind pull you out of the surf and lay you by the fire."
+  },
+  {
+   "at": [
+    -40.0,
+    -658.0
+   ],
+   "near": [
+    -50.2,
+    -587
+   ],
+   "yaw": 3.1416,
+   "text": "You wake on the pirates' dock, soaked. The sea spat you back."
+  },
+  {
+   "at": [
+    572.0,
+    -40
+   ],
+   "near": [
+    790,
+    -40
+   ],
+   "yaw": -1.5708,
+   "text": "You wake inside the west gate of Genesis. A watchman nods and walks on."
+  }
+ ]
+}

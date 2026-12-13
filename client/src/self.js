@@ -62,6 +62,8 @@ export function createSelf(scene, contentBase, camera = null) {
   }
 
   return {
+    /** one's own figure in the picture, if it is there */
+    object() { return body ? body.obj : null; },
     /** the own id is known (welcome), and the look if one was chosen: put on the person the others see */
     set(id, look = null) {
       const key = JSON.stringify([id, look]);

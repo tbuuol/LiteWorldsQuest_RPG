@@ -62,6 +62,9 @@ pub struct Kind {
     /// it goes for a player who comes this near (metres); 0: peaceful until struck
     #[serde(default)]
     pub aggro: f32,
+    /// it lives in the shallows and on the beach ("water": true): it wades where land creatures stay out
+    #[serde(default)]
+    pub water: bool,
     /// it gives up this far outside its area (metres), goes home and is whole again
     #[serde(default = "leash")]
     pub leash: f32,
@@ -74,9 +77,24 @@ pub struct Kind {
     /// the skills this kind teaches: a codex reward for it goes to one of them (none named: any of the codex's)
     #[serde(default)]
     pub codex: Vec<String>,
+    /// one of the mighty: one to an area, always the kind as it stands (no maturity), named by its own name; felled,
+    /// it leaves runes
+    #[serde(default)]
+    pub boss: bool,
+    /// the runes a boss leaves: [rune, chance], each rolled by itself, at the first rank
+    #[serde(default)]
+    pub runes: Vec<(String, f64)>,
+    /// seconds until a boss is there again (none: `respawn`)
+    #[serde(default)]
+    pub back: Option<f32>,
 }
 
 impl Kind {
+    /// seconds until another comes in its place (a boss: its own `back`, if it names one)
+    pub fn again(&self) -> f32 {
+        self.back.filter(|b| self.boss && *b > 0.0).unwrap_or(self.respawn)
+    }
+
     /// how fast it goes after someone (a file that says nothing: twice its walk)
     pub fn runs(&self) -> f32 {
         if self.run > 0.0 {
@@ -153,6 +171,14 @@ pub struct Area {
     pub r: f32,
     /// how many live there
     pub n: usize,
+    /// the area lies on the floors of a place (a cave, a deck), about this height (absolute): its creatures live on
+    /// what there is to stand on there, not on the terrain above or below
+    #[serde(default)]
+    pub y: Option<f32>,
+    /// the place it lies in (for whoever reads the file; the house finds the place by where the area is)
+    #[allow(dead_code)]
+    #[serde(default)]
+    pub place: Option<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -203,12 +229,22 @@ impl Creatures {
         if c.maturity.iter().any(|m| !(m.hp > 0.0 && m.dmg > 0.0 && m.scale > 0.0 && m.share >= 0.0)) || c.maturity.iter().map(|m| m.share).sum::<f64>() <= 0.0 {
             return Err("maturity: hp, dmg and scale must be more than 0, some share too".into());
         }
-        for a in &c.areas {
+        for a in &mut c.areas {
             if !c.kinds.contains_key(&a.kind) || !(a.r > 0.0) {
                 return Err(format!("an area of '{}': no such kind, or no reach", a.kind));
             }
+            // one of the mighty is alone in its area
+            if c.kinds[&a.kind].boss {
+                a.n = a.n.min(1);
+            }
         }
         Ok(c)
+    }
+
+    /// the maturity that leaves a kind as it stands (a boss is always that): the first with no factor on hit points
+    /// and damage, else the first
+    pub fn plain(&self) -> usize {
+        self.maturity.iter().position(|m| m.hp == 1.0 && m.dmg == 1.0).unwrap_or(0)
     }
 
     /// the maturity a roll (0..1) draws, by the shares
@@ -250,6 +286,9 @@ mod tests {
         assert_eq!((c.home, c.chase, c.sleep), (1.4, 25.0, 150.0));
         assert!(Creatures::of(&ok.replace("\"kind\": \"boar\"", "\"kind\": \"wolf\"")).is_err());
         assert!(Creatures::of(&ok.replace("\"hp\": 60", "\"hp\": 0")).is_err());
+        // one of the mighty: alone in its area, the kind as it stands, back after its own while; an area on a floor
+        let boss = Creatures::of(&ok.replace("\"more\": 1", "\"boss\": true, \"runes\": [[\"rune_heavy\", 0.5]], \"back\": 600").replace("\"n\": 3", "\"n\": 3, \"y\": -4, \"place\": \"cave\"")).unwrap();
+        assert_eq!((boss.areas[0].n, boss.areas[0].y, boss.plain(), boss.kinds["boar"].again(), c.kinds["boar"].again(), c.areas[0].y), (1, Some(-4.0), 1, 600.0, 25.0, None));
     }
 
     /// the rules the game ships (LWQ_CONTENT), if it ships any: they load, and what creatures leave are things the game knows

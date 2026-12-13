@@ -18,6 +18,9 @@ use crate::gather::{self, Gather};
 /// how near one must stand: to a thing of the land (to its bark, its surface), to a vein (metres)
 const NEAR: f32 = 3.0;
 const NEAR_VEIN: f32 = 3.5;
+/// what stands on the land is gathered only by one within this height of the ground it stands on, where floors lie
+/// above or below the land (a cave, a deck)
+const GATHER_TALL: f32 = 2.0;
 /// a step further than this from where the work began breaks it off
 const STEP: f32 = 0.5;
 /// who is this near a vein is told that it is spent (metres); the old game's sight of the land
@@ -189,6 +192,10 @@ impl World {
             return no("there is nothing to gather");
         };
         let Some(k) = h.rules.kinds.get(&kind) else { return no("there is nothing to gather") };
+        // what grows and lies on the land is not reached from a hall under it or a deck over it
+        if self.places.layered(px, pz) && (p.pos[1] - self.ground.height(at[0], at[1])).abs() >= GATHER_TALL {
+            return no(NOTHING);
+        }
         if far > k.reach.unwrap_or(near) {
             return no("you are too far away to reach it");
         }

@@ -1,0 +1,487 @@
+{
+ "id": "caravan",
+ "title": "Caravan",
+ "origin": [
+  0,
+  0
+ ],
+ "note": "the old game's caravan camp before Genesis; baked by tools/bake/site.py from tools/bake/sites/caravan.py",
+ "fire": {
+  "pos": [
+   522,
+   -11
+  ]
+ },
+ "paths": {
+  "circles": [
+   [
+    522,
+    -11,
+    4.5
+   ]
+  ],
+  "strips": [
+   [
+    522,
+    -15,
+    522,
+    -24,
+    2.4
+   ]
+  ]
+ },
+ "props": [
+  {
+   "kind": "wagon",
+   "pos": [
+    512,
+    -18
+   ],
+   "rot": -10,
+   "color": "#2e4a6a"
+  },
+  {
+   "kind": "wagon",
+   "pos": [
+    532,
+    -18
+   ],
+   "rot": 10,
+   "color": "#6a5a2e"
+  },
+  {
+   "kind": "crate",
+   "pos": [
+    519,
+    -17
+   ]
+  },
+  {
+   "kind": "crate",
+   "pos": [
+    520,
+    -18
+   ]
+  },
+  {
+   "kind": "barrel",
+   "pos": [
+    525,
+    -17
+   ]
+  },
+  {
+   "kind": "barrel",
+   "pos": [
+    526,
+    -18
+   ]
+  },
+  {
+   "kind": "lamppost",
+   "pos": [
+    524,
+    -20
+   ]
+  },
+  {
+   "kind": "tent",
+   "pos": [
+    515,
+    -10
+   ],
+   "rot": -81.9,
+   "color": "#2e4a6a"
+  },
+  {
+   "kind": "tent",
+   "pos": [
+    529,
+    -9
+   ],
+   "rot": 74.1,
+   "color": "#6a5a2e"
+  },
+  {
+   "kind": "tent",
+   "pos": [
+    522,
+    -4
+   ],
+   "rot": 0.0,
+   "color": "#5a2e5a"
+  },
+  {
+   "kind": "bench",
+   "pos": [
+    524.19,
+    -8.81
+   ],
+   "rot": 45
+  }
+ ],
+ "seats": [
+  {
+   "id": "caravan_bench1a",
+   "at": [
+    524.42,
+    -9.43
+   ],
+   "yaw": -2.3562,
+   "lift": -0.025,
+   "open": true
+  },
+  {
+   "id": "caravan_bench1b",
+   "at": [
+    523.99,
+    -9.01
+   ],
+   "yaw": -2.3562,
+   "lift": -0.025,
+   "open": true
+  },
+  {
+   "id": "caravan_bench1c",
+   "at": [
+    523.57,
+    -8.58
+   ],
+   "yaw": -2.3562,
+   "lift": -0.025,
+   "open": true
+  }
+ ],
+ "clips": {
+  "sit_down": 1.6,
+  "stand_up": 1.3,
+  "sit_ahead": 0.16
+ },
+ "npcs": [
+  {
+   "id": "merchant_ysolde",
+   "name": "Ysolde the Merchant",
+   "pos": [
+    521,
+    -15
+   ],
+   "lookAt": [
+    522,
+    -24
+   ],
+   "talkTurn": true,
+   "role": "merchant",
+   "look": {
+    "person": "f",
+    "skin": "#c98b62",
+    "pants": "#3b2f25",
+    "shirt": "#2e4a6a",
+    "hair": "#1a1a1a",
+    "hood": "#5a2e5a"
+   },
+   "lines": [
+    "Silks from the coast, iron from the hills, salt from Saltwind -- whatever Genesis needs, we bring it.",
+    "We camp outside the wall. The city's levy is ten in a hundred, and we'd rather keep that tenth.",
+    "Once the shops in town are open, we'll trade with them. Until then, the road is our market."
+   ],
+   "body": {
+    "gender": 0.0,
+    "age": 0.4,
+    "muscle": 0.4,
+    "weight": 0.45,
+    "height": 0.5,
+    "skin": "young_caucasian_female",
+    "hair": "long01"
+   },
+   "wear": [
+    {
+     "piece": "robe",
+     "color": "#2e4a6a"
+    },
+    {
+     "piece": "hood",
+     "color": "#5a2e5a"
+    },
+    {
+     "piece": "shoes",
+     "color": "#3b2f25"
+    }
+   ],
+   "day": [
+    {
+     "from": 0,
+     "at": [
+      522,
+      -4
+     ],
+     "face": [
+      522.0,
+      1.0
+     ],
+     "do": "sleep",
+     "lift": 0.1
+    },
+    {
+     "from": 6.6,
+     "at": [
+      521,
+      -15
+     ],
+     "face": [
+      522,
+      -24
+     ],
+     "do": "stand"
+    },
+    {
+     "from": 13.0,
+     "at": [
+      519.9,
+      -11.0
+     ],
+     "face": [
+      522,
+      -11
+     ],
+     "do": "stand"
+    },
+    {
+     "from": 13.7,
+     "at": [
+      521,
+      -15
+     ],
+     "face": [
+      522,
+      -24
+     ],
+     "do": "stand"
+    },
+    {
+     "from": 19.0,
+     "at": [
+      523.99,
+      -9.01
+     ],
+     "face": [
+      522,
+      -11
+     ],
+     "do": "sit",
+     "lift": -0.025
+    },
+    {
+     "from": 21.8,
+     "at": [
+      522,
+      -4
+     ],
+     "face": [
+      522.0,
+      1.0
+     ],
+     "do": "sleep",
+     "lift": 0.1
+    }
+   ]
+  }
+ ],
+ "solids": [
+  [
+   519.0,
+   -17.0,
+   0.45,
+   0.45,
+   0,
+   1.2
+  ],
+  [
+   520.0,
+   -18.0,
+   0.45,
+   0.45,
+   0,
+   1.2
+  ],
+  [
+   525.0,
+   -17.0,
+   0.35,
+   0.35,
+   0,
+   1.2
+  ],
+  [
+   526.0,
+   -18.0,
+   0.35,
+   0.35,
+   0,
+   1.2
+  ],
+  [
+   524.19,
+   -8.81,
+   0.95,
+   0.11,
+   45,
+   0.51
+  ],
+  [
+   522,
+   -11,
+   0.9,
+   0.9,
+   0,
+   0.3
+  ],
+  [
+   522,
+   -11,
+   0.9,
+   0.9,
+   45,
+   0.3
+  ],
+  [
+   512.0,
+   -18.0,
+   0.95,
+   2.0,
+   350,
+   2.2
+  ],
+  [
+   532.0,
+   -18.0,
+   0.95,
+   2.0,
+   10,
+   2.2
+  ],
+  [
+   514.824,
+   -11.238,
+   0.35,
+   1.7,
+   278.1,
+   2.0
+  ],
+  [
+   515.176,
+   -8.762,
+   0.35,
+   1.7,
+   278.1,
+   2.0
+  ],
+  [
+   513.357,
+   -9.766,
+   1.6,
+   0.06,
+   278.1,
+   2.0
+  ],
+  [
+   516.481,
+   -11.372,
+   0.45,
+   0.06,
+   278.1,
+   2.0
+  ],
+  [
+   516.805,
+   -9.095,
+   0.45,
+   0.06,
+   278.1,
+   2.0
+  ],
+  [
+   528.658,
+   -7.798,
+   0.35,
+   1.7,
+   74.1,
+   2.0
+  ],
+  [
+   529.342,
+   -10.202,
+   0.35,
+   1.7,
+   74.1,
+   2.0
+  ],
+  [
+   530.596,
+   -8.545,
+   1.6,
+   0.06,
+   74.1,
+   2.0
+  ],
+  [
+   527.088,
+   -8.349,
+   0.45,
+   0.06,
+   74.1,
+   2.0
+  ],
+  [
+   527.719,
+   -10.561,
+   0.45,
+   0.06,
+   74.1,
+   2.0
+  ],
+  [
+   520.75,
+   -4.0,
+   0.35,
+   1.7,
+   0.0,
+   2.0
+  ],
+  [
+   523.25,
+   -4.0,
+   0.35,
+   1.7,
+   0.0,
+   2.0
+  ],
+  [
+   522.0,
+   -2.34,
+   1.6,
+   0.06,
+   0.0,
+   2.0
+  ],
+  [
+   520.85,
+   -5.66,
+   0.45,
+   0.06,
+   0.0,
+   2.0
+  ],
+  [
+   523.15,
+   -5.66,
+   0.45,
+   0.06,
+   0.0,
+   2.0
+  ]
+ ],
+ "doors": [],
+ "switches": [],
+ "level": 7.0,
+ "baked_by": "site.py"
+}

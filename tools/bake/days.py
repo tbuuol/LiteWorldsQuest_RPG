@@ -323,7 +323,32 @@ priest = d['priest']
 priest['day'] = [st(0, **PRIEST_POST), st(6.0, **bed('elder', 1)), st(19.6, **PRIEST_POST)]
 priest['pos'], priest['face'] = priest['day'][0]['at'], priest['day'][0]['face']
 priest.setdefault('role', 'priest')
-everyone = {**{i: people[i]['day'] for i in days_of}, **{g: guards[g]['day'] for g in guards}, priest['id']: priest['day']}
+# The rune scholar (user 2026-12-12: runes come only from bosses; the rune scholar makes one stronger rune of three
+# alike: "fuses": true, read by the house). The old game had no such man (its runes were fused at a rune table), so he
+# is new: Osric, an old man in a dark blue robe. By day he stands in the elder's hall, at the bundles of herbs on the
+# back wall beside the elder's seat, and looks into the room. He has no bed of his own: he sleeps in the hall's
+# second bed by night, which is Brother Anselm's by day (Anselm is up from 19.6 to 6, Osric lies from 21 to 5.7).
+_hall = huts['elder']
+_at = lambda lx, lz: [round(_hall['pos'][0] + rot(lx, lz, _hall.get('rot', 0))[0], 2), round(_hall['pos'][1] + rot(lx, lz, _hall.get('rot', 0))[1], 2)]
+SCHOLAR_POST = {'at': _at(2.0, 2.9), 'face': _at(0.5, 0.5), 'do': 'stand'}
+if 'osric' not in people:
+    people['osric'] = {'id': 'osric', 'name': 'Osric the Rune Scholar', 'pos': SCHOLAR_POST['at'], 'lookAt': SCHOLAR_POST['face'], 'talkTurn': True,
+                       'look': {'person': 'i', 'skin': '#dcb08c', 'shirt': '#2a3460', 'pants': '#3b2f25', 'hair': '#c8c8c8', 'beard': '#d4d4d4', 'hood': '#3a3a40', 'robe': '#2a3460'},
+                       'lines': ['A rune is a word that was never spoken aloud. The great ones of the wild carry them, and nobody else.',
+                                 'Bring me three runes that are alike, of one rank, and I will make one of them that is stronger. Five ranks there are; I know no sixth.',
+                                 'Nobody makes a rune. Whoever tells you otherwise sells you a pebble.'],
+                       'body': {'gender': 1.0, 'age': 0.85, 'muscle': 0.3, 'weight': 0.4, 'height': 0.55, 'skin': 'old_caucasian_male', 'hair': 'long01', 'beard': 'goatee'},
+                       'role': 'scholar', 'fuses': True}
+    d['npcs'].append(people['osric'])
+osric = people['osric']
+osric['fuses'] = True
+osric['pos'], osric['lookAt'] = SCHOLAR_POST['at'], SCHOLAR_POST['face']
+osric['day'] = [st(0, **bed('elder', 1)), st(5.7, **SCHOLAR_POST), st(21.0, **bed('elder', 1))]
+assert not inside(*SCHOLAR_POST['at'], r=0.4), f"the rune scholar: {SCHOLAR_POST['at']} is in something solid"
+assert all(math.dist(SCHOLAR_POST['at'], q['at']) > 1.2 for i in ('bram',) for q in people[i]['day']), 'the rune scholar stands in the elder'
+# (the bed is one man's at a time: the priest lies in it from 6 to 19.6)
+assert priest['day'][1]['from'] >= 5.7 + 0.2 and priest['day'][2]['from'] <= 21.0 - 0.2, 'the hall\'s second bed: two in it at once'
+everyone = {**{i: people[i]['day'] for i in days_of}, **{g: guards[g]['day'] for g in guards}, priest['id']: priest['day'], 'osric': osric['day']}
 R_THING = {'wood': 0.32, 'bucket': 0.17}     # what a thing takes on the ground (as the client walks players round it)
 # what is drawn of it (client/src/things.js), half sizes across and along the way its store looks: a pile's logs lie
 # across, three deep, between four stakes; a bucket
@@ -601,6 +626,7 @@ WEAR = {
     'tobin': [('shirt', '#2f6b3a'), ('woolpants', '#3a2c20'), ('boots', '#5a4030'), ('gloves', '#6b4a2e')],
     'odo': [('shirt', '#4a3a2a'), ('pants', '#2a2620'), ('boots', '#3a2a1a'), ('gloves', '#3a2a1a')],
     'pip': [('shirt', '#d8a630'), ('pants', '#4a6a8a'), ('shoes', '#6a4a30')],
+    'osric': [('robe', '#2a3460'), ('hood', '#3a3a40'), ('shoes', '#3b2f25')],
     'g1': [('tunic', '#9aa1ab'), ('pants', '#3a3a40'), ('boots', '#4a3a2a'), ('gloves', '#5a4a3a')],
     'g2': [('tunic', '#9aa1ab'), ('pants', '#33333a'), ('boots', '#4a3a2a'), ('gloves', '#5a4a3a')],
     'g3': [('tunic', '#9aa1ab'), ('pants', '#3a3a40'), ('boots', '#4a3a2a'), ('gloves', '#5a4a3a')],

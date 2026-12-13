@@ -57,6 +57,13 @@ impl Ground {
         Ground { x0: -size, z0: -size, x1: size, z1: size, step: size, nx: 3, nz: 3, base: y, sea: 0.0, h: vec![0; 9] }
     }
 
+    /// (tests) land with water through its middle: `y` at x = -size and +size, `mid` along x = 0; the sea at 0
+    #[cfg(test)]
+    pub fn valley(size: f32, y: f32, mid: f32) -> Ground {
+        let (e, m) = (((y - mid) * 100.0) as u16, 0u16);
+        Ground { x0: -size, z0: -size, x1: size, z1: size, step: size, nx: 3, nz: 3, base: mid, sea: 0.0, h: vec![e, m, e, e, m, e, e, m, e] }
+    }
+
     fn at(&self, ix: usize, iz: usize) -> f32 {
         self.base + self.h[iz.min(self.nz - 1) * self.nx + ix.min(self.nx - 1)] as f32 / 100.0
     }

@@ -31,7 +31,7 @@ function vnoise(x, y, z, s) {
 }
 
 // a rock: a sphere pushed by layered noise, a flat-ish bottom, wider than high; box-projected UVs
-function rockGeometry(seed, detail = 4, shape = [1.25, 0.72, 1]) {
+export function rockGeometry(seed, detail = 4, shape = [1.25, 0.72, 1]) {
   const g = mergeVertices(new THREE.IcosahedronGeometry(1, detail));
   const p = g.attributes.position, v = new THREE.Vector3();
   for (let i = 0; i < p.count; i++) {
@@ -270,8 +270,7 @@ export async function loadClutter(contentBase, ground, scene, say = () => {}, fl
 
   let scale = 1, lastX = 1e9, lastZ = 1e9, time = 0, fernK = 1, mask = null;
   const masked = (x, z) => {   // inside a house, the smithy, the well, the fire (places.js's mask, as the grass's)
-    const i = Math.floor((x - mask.x0) / mask.res), j = Math.floor((z - mask.z0) / mask.res);
-    return i >= 0 && j >= 0 && i < mask.w && j < mask.h && mask.data[j * mask.w + i] > 0;
+    return mask.at(x, z);   // (every place's picture)
   };
   function showAll() {
     for (const v of all) for (const im of v.meshes) {

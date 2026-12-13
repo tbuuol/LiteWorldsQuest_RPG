@@ -9,6 +9,16 @@
 //! a tick for all creatures together, the way kept until its goal moved 2 m). Where no way is found it gives up:
 //! the chase (it goes home), going home (it stays), a spot to wander to (it stays).
 //!
+//! An area may lie on the floors of a place (a cave under the hills, a deck; "y" in creatures.json): its creatures
+//! live on what there is to stand on there. They go straight where a walker can (never more than a step up or down),
+//! else by the place's own way search over floors and stairs; so one follows its prey up a cave's mouth as far as
+//! its leash, but none is ever on the terrain above its hall by chance. Those above and those below do not see each
+//! other: a creature of the land goes for nobody under the ground, one of a cave for nobody more than 4 m above or
+//! below it.
+//!
+//! One of the mighty (a kind with "boss": true) is alone in its area, the kind as it stands, named by its own name;
+//! felled, it leaves the runes of its list, each by its own chance, at the first rank.
+//!
 //! As in the old game a creature rests while nobody is near: beyond `sleep` (150 m) from every player it stands still and the
 //! house does not think for it; an area nobody has come near yet has no creatures at all.
 
@@ -61,6 +71,8 @@ pub struct Beast {
     area: Option<usize>,
     home: [f32; 2],
     r: f32,
+    /// it lives on the floors of a place, about this height (its area's "y"); none: on the land
+    floor: Option<f32>,
     pub(super) hp: f32,
     pub(super) max: f32,
     /// the tick from which its next blow may fall
@@ -118,7 +130,7 @@ fn ticks(s: f32) -> u32 {
 
 impl Wild {
     fn name(k: &Kind, m: &Maturity) -> String {
-        if m.name.is_empty() {
+        if m.name.is_empty() || k.boss {
             k.name.clone()
         } else {
             format!("{} {}", m.name, k.name)
@@ -128,18 +140,24 @@ impl Wild {
     /// what a newcomer is told of a creature
     pub fn spawn_text(&self, b: &Beast) -> Value {
         let (k, m) = (&self.rules.kinds[&b.kind], &self.rules.maturity[b.mat]);
-        json!({"t": "spawn", "id": b.id, "kind": "beast", "beast": b.kind, "model": k.model, "name": Wild::name(k, m), "scale": (m.scale as f64 * 100.0).round() / 100.0,
-            "hp": [b.hp.ceil() as i64, b.max.ceil() as i64], "down": b.gone != 0})
+        let mut v = json!({"t": "spawn", "id": b.id, "kind": "beast", "beast": b.kind, "model": k.model, "name": Wild::name(k, m), "scale": (m.scale as f64 * 100.0).round() / 100.0,
+            "hp": [b.hp.ceil() as i64, b.max.ceil() as i64], "down": b.gone != 0});
+        if k.boss {
+            v["boss"] = json!(true);
+        }
+        v
     }
 
     /// one more creature of a kind and maturity, standing at (x, z)
     #[allow(clippy::too_many_arguments)]
-    fn make(&mut self, ground: &Ground, kind: &str, mat: usize, area: Option<usize>, home: [f32; 2], r: f32, x: f32, z: f32, yaw: u16) {
+    fn make(&mut self, ground: &Ground, kind: &str, mat: usize, area: Option<usize>, home: [f32; 2], r: f32, x: f32, z: f32, yaw: u16, floor: Option<(f32, f32)>) {
+        // (one of the mighty is the kind as it stands)
+        let mat = if self.rules.kinds[kind].boss { self.rules.plain() } else { mat };
         let (k, m) = (&self.rules.kinds[kind], &self.rules.maturity[mat]);
         let max = (k.hp * m.hp).round().max(1.0);
         self.beasts.push(Beast {
             id: BEAST_ID0 + self.no % (1 << 20),
-            pos: [x, ground.height(x, z), z],
+            pos: [x, floor.map_or_else(|| ground.height(x, z), |f| f.1), z],
             yaw,
             anim: 0,
             changed: true,
@@ -148,6 +166,7 @@ impl Wild {
             area,
             home,
             r,
+            floor: floor.map(|f| f.0),
             hp: max,
             max,
             blow_at: 0,
@@ -173,17 +192,22 @@ struct Terrain<'a> {
     places: &'a Places,
     ground: &'a Ground,
     land: Option<&'a crate::land::Land>,
+    /// the lowest ground it goes on (a land creature: a little above the sea; one of the shallows: WADE below it)
+    low: f32,
 }
+
+/// how deep under the sea's level a creature of the shallows goes (a kind with "water": true; metres)
+const WADE: f32 = 1.0;
 
 impl Terrain<'_> {
     /// may a creature stand at (x, z)? On the land, out of the water, in nothing solid (trees and rocks: `room` off).
     fn free(&self, x: f32, z: f32, room: f32) -> bool {
-        self.ground.inside(x, z) && self.ground.height(x, z) >= self.ground.sea + SHORE && !self.places.is_inside(x, z) && !self.land.is_some_and(|l| l.hit(x, z, room))
+        self.ground.inside(x, z) && self.ground.height(x, z) >= self.low && !self.places.is_inside(x, z) && !self.land.is_some_and(|l| l.hit(x, z, room))
     }
 
     /// the same for the search: the places by their grid of ways (as fast as the land's)
     fn free_cell(&self, x: f32, z: f32) -> bool {
-        self.ground.inside(x, z) && self.ground.height(x, z) >= self.ground.sea + SHORE && self.places.cell_free(x, z) && !self.land.is_some_and(|l| l.hit(x, z, ROOM))
+        self.ground.inside(x, z) && self.ground.height(x, z) >= self.low && self.places.cell_free(x, z) && !self.land.is_some_and(|l| l.hit(x, z, ROOM))
     }
 
     /// is the straight way from a toward b free for `len` metres? (looked at every 25 cm)
@@ -375,6 +399,117 @@ fn walk(t: Terrain, tick: u32, searches: &mut u32, b: &mut Beast, to: [f32; 2], 
     Went::Walks
 }
 
+/// how far from its area's height the floor may lie that one of a floor area is born on or wanders to (metres)
+const FLOOR_NEAR: f32 = 1.5;
+/// those of the land and those of the floors do not go for one this far above or below them (metres)
+const SEES: f32 = 4.0;
+
+/// what one of a floor area may stand on at (x, z) with its feet at `feet`: a step up or down at most, in nothing solid
+fn on_floor(places: &Places, ground: &Ground, x: f32, z: f32, feet: f32) -> Option<f32> {
+    let h = places.stand(ground, x, z, feet)?;
+    // (only where a floor or a hole of a place lies: never out onto the open land beside it)
+    (places.layered(x, z) && (h - feet).abs() <= places::STEP && !places.inside_at(x, z, h)).then_some(h)
+}
+
+/// a spot of a floor area: what there is to stand on at (x, z) near the area's height `y`, with room for a body
+pub(super) fn floor_spot(places: &Places, ground: &Ground, x: f32, z: f32, y: f32) -> Option<f32> {
+    let h = places.spot_y(ground, x, z, Some(y));
+    ((h - y).abs() <= FLOOR_NEAR && places.layered(x, z) && places.stand(ground, x, z, h + 0.05).is_some_and(|s| (s - h).abs() < 0.01) && !places.inside_at(x, z, h)).then_some(h)
+}
+
+/// One tick's walk of a creature of the floors straight toward `to`, standing on what carries it.
+fn step3(places: &Places, ground: &Ground, b: &mut Beast, to: [f32; 2], speed: f32, keep: f32) -> bool {
+    let (dx, dz) = (to[0] - b.pos[0], to[1] - b.pos[2]);
+    let d = dx.hypot(dz);
+    if d > 0.01 {
+        b.yaw = places::yaw_toward(b.pos, to[0], to[1]);
+    }
+    if d <= keep + 0.01 {
+        return false;
+    }
+    let s = (speed / HZ as f32).min(d - keep);
+    let (x, z) = (b.pos[0] + dx / d * s, b.pos[2] + dz / d * s);
+    match on_floor(places, ground, x, z, b.pos[1]) {
+        Some(h) => {
+            b.pos = [x, h, z];
+            true
+        }
+        None => false,
+    }
+}
+
+/// One tick's walk of a creature of the floors toward `to` on the surface at `to_y` until it is `keep` from it:
+/// straight where a walker can go, else by the place's way over floors and stairs.
+#[allow(clippy::too_many_arguments)]
+fn walk3(places: &Places, ground: &Ground, tick: u32, searches: &mut u32, b: &mut Beast, to: [f32; 2], to_y: f32, speed: f32, keep: f32) -> Went {
+    let here = [b.pos[0], b.pos[2]];
+    let d = (to[0] - here[0]).hypot(to[1] - here[1]);
+    if d <= keep + 0.01 {
+        b.way.clear();
+        if d > 0.01 {
+            b.yaw = places::yaw_toward(b.pos, to[0], to[1]);
+        }
+        return Went::There;
+    }
+    if (to[0] - b.way_to[0]).hypot(to[1] - b.way_to[1]) > WAY_MOVED {
+        b.way.clear();
+        b.straight_until = 0;
+    }
+    if b.way.is_empty() && tick >= b.straight_until {
+        if places.clear3(ground, b.pos, to).is_some_and(|y| (y - to_y).abs() < TALL) {
+            (b.straight_until, b.way_to) = (tick + STRAIGHT_FOR, to);
+        } else if tick < b.search_at || *searches == 0 {
+            return Went::Waits;
+        } else {
+            *searches -= 1;
+            b.search_at = tick + WAY_EVERY;
+            if !places.same_grid(here, to) {
+                return Went::Stuck;
+            }
+            // (the place's way: first point first; kept here with the next point last)
+            let (mut way, _) = places.way3(ground, b.pos, to, Some(to_y));
+            way.reverse();
+            if way.is_empty() {
+                return Went::Stuck;
+            }
+            (b.way, b.way_to) = (way, to);
+        }
+    }
+    let stopped = |b: &mut Beast| {
+        b.way.clear();
+        b.straight_until = 0;
+        b.stopped += 1;
+        if b.stopped > 4 {
+            b.stopped = 0;
+            Went::Stuck
+        } else {
+            Went::Waits
+        }
+    };
+    let Some(&next) = b.way.last() else {
+        if !step3(places, ground, b, to, speed, keep) {
+            return stopped(b);
+        }
+        b.stopped = 0;
+        return Went::Walks;
+    };
+    // (the last point of a way is the goal itself: there it keeps its distance)
+    let last = b.way.len() == 1;
+    if !step3(places, ground, b, next, speed, if last { keep } else { 0.0 }) {
+        let left = (next[0] - b.pos[0]).hypot(next[1] - b.pos[2]);
+        if left <= if last { keep + 0.02 } else { 0.02 } {
+            b.way.pop();
+            return if b.way.is_empty() { Went::There } else { Went::Walks };
+        }
+        return stopped(b);
+    }
+    b.stopped = 0;
+    if !last && (next[0] - b.pos[0]).hypot(next[1] - b.pos[2]) <= 0.02 {
+        b.way.pop();
+    }
+    Went::Walks
+}
+
 impl World {
     /// The rules of the creatures (creatures.json), or none: then there are none.
     pub fn set_creatures(&mut self, c: Option<Creatures>) {
@@ -390,7 +525,9 @@ impl World {
             let (x, z) = (p.pos[0] - a.sin() * 6.0, p.pos[2] - a.cos() * 6.0);
             let mat = mat.filter(|m| *m < wild.rules.maturity.len()).unwrap_or_else(|| wild.rules.draw(self.dice.roll()));
             let yaw = places::yaw_toward([x, 0.0, z], p.pos[0], p.pos[2]);
-            wild.make(&self.ground, kind, mat, None, [x, z], OWN_R, x, z, yaw);
+            // (put on a floor, it is one of the floors there)
+            let floor = (self.places.layered(x, z) && (p.pos[1] - self.ground.height(x, z)).abs() >= TALL).then(|| floor_spot(&self.places, &self.ground, x, z, p.pos[1]).map(|h| (p.pos[1], h))).flatten();
+            wild.make(&self.ground, kind, mat, None, [x, z], OWN_R, x, z, yaw, floor);
         }
         self.wild = Some(wild);
     }
@@ -404,10 +541,19 @@ impl World {
             id: u32,
             pos: [f32; 3],
             up: bool,
+            /// on the land (not on a deck above it, not in a hall under it)
+            land: bool,
         }
-        let pls: Vec<Pl> = self.players.values().map(|p| Pl { conn: p.conn, id: p.id, pos: p.pos, up: p.down_until == 0 }).collect();
+        let pls: Vec<Pl> = self
+            .players
+            .values()
+            .map(|p| Pl { conn: p.conn, id: p.id, pos: p.pos, up: p.down_until == 0, land: !self.places.layered(p.pos[0], p.pos[2]) || (p.pos[1] - self.ground.height(p.pos[0], p.pos[2])).abs() < TALL })
+            .collect();
+        let (places, ground) = (&self.places, &self.ground);
         let (sleep, chase, haste) = (wild.rules.sleep, wild.rules.chase, wild.rules.home);
-        let terrain = Terrain { places: &self.places, ground: &self.ground, land: self.land.as_ref() };
+        let land = Terrain { places: &self.places, ground: &self.ground, land: self.land.as_ref(), low: self.ground.sea + SHORE };
+        // (the ground of a kind: one of the shallows wades)
+        let of = |water: bool| if water { Terrain { low: self.ground.sea - WADE, ..land } } else { land };
         let mut searches = WAYS_A_TICK;
         // a creature's blows on players: who, by which creature, the roll (less than 0: it missed), its level
         let mut blows: Vec<(u64, u32, i64, f64)> = Vec::new();
@@ -419,7 +565,7 @@ impl World {
                 continue;
             }
             let have = wild.beasts.iter().filter(|b| b.area == Some(i)).count();
-            let respawn = wild.rules.kinds[&a.kind].respawn;
+            let respawn = wild.rules.kinds[&a.kind].again();
             while have + wild.areas[i].due.len() < a.n {
                 let at = if wild.areas[i].started { tick.wrapping_add(ticks(respawn)) } else { tick };
                 wild.areas[i].due.push(at);
@@ -432,15 +578,19 @@ impl World {
                 let spot = (0..8).find_map(|_| {
                     let (ang, far) = (self.dice.roll() as f32 * std::f32::consts::TAU, (self.dice.roll() as f32).sqrt() * a.r);
                     let (x, z) = (a.at[0] + ang.sin() * far, a.at[1] + ang.cos() * far);
-                    terrain.free(x, z, ROOM).then_some((x, z))
+                    match a.y {
+                        // (an area on a place's floors: on what there is to stand on at its height)
+                        Some(y) => floor_spot(places, ground, x, z, y).map(|h| (x, z, Some((y, h)))),
+                        None => of(wild.rules.kinds[&a.kind].water).free(x, z, ROOM).then_some((x, z, None)),
+                    }
                 });
-                let Some((x, z)) = spot else {
+                let Some((x, z, floor)) = spot else {
                     wild.areas[i].due.push(tick + HZ);
                     continue;
                 };
                 let mat = wild.rules.draw(self.dice.roll());
                 let yaw = (self.dice.roll() * 65536.0) as u32 as u16;
-                wild.make(&self.ground, &a.kind, mat, Some(i), a.at, a.r, x, z, yaw);
+                wild.make(&self.ground, &a.kind, mat, Some(i), a.at, a.r, x, z, yaw, floor);
             }
         }
 
@@ -465,17 +615,25 @@ impl World {
             let (k, m) = (&rules.kinds[&b.kind], &rules.maturity[b.mat]);
             let far = |b: &Beast, p: &Pl| (p.pos[0] - b.pos[0]).hypot(p.pos[2] - b.pos[2]);
             let outside = |b: &Beast, x: f32, z: f32| ((x - b.home[0]).hypot(z - b.home[1]) - b.r).max(0.0);
+            // whom it can be after at all: one of the land nobody under the ground or up on a deck, one of the floors
+            // nobody far above or below it
+            let sees = |b: &Beast, p: &Pl| if b.floor.is_some() { (p.pos[1] - b.pos[1]).abs() < SEES } else { p.land };
+            // (its walk: on the floors of its place, or over the land)
+            let go = |searches: &mut u32, b: &mut Beast, to: [f32; 2], to_y: f32, speed: f32, keep: f32| match b.floor {
+                Some(_) => walk3(places, ground, tick, searches, b, to, to_y, speed, keep),
+                None => walk(of(k.water), tick, searches, b, to, speed, keep),
+            };
             // the one it is after: still there, near enough, and it not too far out of its land
             let mut tgt: Option<usize> = None;
             if let Some(a) = b.aggro {
-                tgt = pls.iter().position(|p| p.id == a && p.up && far(b, p) <= chase);
+                tgt = pls.iter().position(|p| p.id == a && p.up && far(b, p) <= chase && sees(b, p));
                 if tgt.is_none() || outside(b, b.pos[0], b.pos[2]) > k.leash {
                     (b.aggro, b.evade, tgt) = (None, true, None);
                 }
             }
             if tgt.is_none() && !b.evade && k.aggro > 0.0 {
                 tgt = (0..pls.len())
-                    .filter(|&j| pls[j].up && far(b, &pls[j]) < k.aggro && outside(b, pls[j].pos[0], pls[j].pos[2]) < TRESPASS)
+                    .filter(|&j| pls[j].up && far(b, &pls[j]) < k.aggro && outside(b, pls[j].pos[0], pls[j].pos[2]) < TRESPASS && sees(b, &pls[j]))
                     .min_by(|&x, &y| far(b, &pls[x]).total_cmp(&far(b, &pls[y])));
                 b.aggro = tgt.map(|j| pls[j].id);
             }
@@ -483,14 +641,15 @@ impl World {
                 // home, and whole again
                 b.hp = b.max;
                 let home = b.home;
-                match walk(terrain, tick, &mut searches, b, home, k.runs() * haste, HOME_NEAR) {
+                let home_y = b.floor.unwrap_or(0.0);
+                match go(&mut searches, b, home, home_y, k.runs() * haste, HOME_NEAR) {
                     Went::Walks => b.anim = 2,
                     Went::Waits => b.anim = 0,
                     Went::There | Went::Stuck => (b.evade, b.anim, b.goal, b.stay_until) = (false, 0, None, tick + ticks(STAY[0])),
                 }
             } else if let Some(j) = tgt {
                 let p = &pls[j];
-                let went = walk(terrain, tick, &mut searches, b, [p.pos[0], p.pos[2]], k.runs(), ARM.max(k.reach * 0.85));
+                let went = go(&mut searches, b, [p.pos[0], p.pos[2]], p.pos[1], k.runs(), ARM.max(k.reach * 0.85));
                 let reaches = far(b, p) <= ARM.max(k.reach) + 0.3 && (p.pos[1] - b.pos[1]).abs() < TALL;
                 if went == Went::Walks {
                     b.anim = 2;
@@ -518,10 +677,14 @@ impl World {
                     let (ang, far) = (self.dice.roll() as f32 * std::f32::consts::TAU, (self.dice.roll() as f32).sqrt() * b.r);
                     let g = [b.home[0] + ang.sin() * far, b.home[1] + ang.cos() * far];
                     // (a spot in the water or in a rock is no goal)
-                    b.goal = terrain.free(g[0], g[1], ROOM).then_some(g);
+                    b.goal = match b.floor {
+                        Some(y) => floor_spot(places, ground, g[0], g[1], y).map(|_| g),
+                        None => of(k.water).free(g[0], g[1], ROOM).then_some(g),
+                    };
                 }
+                let home_y = b.floor.unwrap_or(0.0);
                 let went = match b.goal {
-                    Some(g) => walk(terrain, tick, &mut searches, b, g, k.speed, 0.3),
+                    Some(g) => go(&mut searches, b, g, home_y, k.speed, 0.3),
                     None => Went::There,
                 };
                 if went == Went::There || went == Went::Stuck {
@@ -636,8 +799,10 @@ impl World {
         b.gone = tick.wrapping_add(ticks(LIE)).max(1);
         (b.anim, b.changed) = (0, true);
         said.push((vec![b.id], json!({"t": "down", "id": b.id})));
-        // one more of its kind in the codex
-        p.book.cx.entry(b.kind.clone()).or_insert([0, 0])[0] += 1;
+        // one more of its kind in the codex (one of the mighty only if its kind teaches something)
+        if !k.boss || !k.codex.is_empty() {
+            p.book.cx.entry(b.kind.clone()).or_insert([0, 0])[0] += 1;
+        }
         let mut got: Vec<Value> = Vec::new();
         for (item, chance) in &k.loot {
             if self.rules.material(item) != Some(true) {
@@ -646,6 +811,20 @@ impl World {
             if self.dice.roll() < *chance {
                 *p.book.mat.entry(item.clone()).or_insert(0) += 1;
                 got.push(json!([item, 1]));
+            }
+        }
+        // one of the mighty: the runes it leaves, each by its own chance, at the first rank (as the bosses stationed
+        // at places do, gate.rs)
+        if k.boss {
+            for (rune, chance) in &k.runes {
+                if self.rules.material(rune) != Some(false) {
+                    continue;
+                }
+                if self.dice.roll() < *chance {
+                    p.book.bag.push(crate::book::Entry(p.book.n, rune.clone(), json!({"rk": 1, "rx": 0})));
+                    p.book.n += 1;
+                    got.push(json!([rune, 1]));
+                }
             }
         }
         if !got.is_empty() {

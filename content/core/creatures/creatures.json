@@ -57,5 +57,384 @@
   "source": "https://poly.pizza/m/yRYJiAJyiM (Spider, by Quaternius)",
   "licence": "CC0",
   "bytes": 345196
+ },
+ "goblin": {
+  "height": 1.25,
+  "length": 0.569,
+  "width": 0.933,
+  "clips": {
+   "idle": {
+    "dur": 3.333
+   },
+   "walk": {
+    "dur": 2.0,
+    "speed": 0.46
+   },
+   "run": {
+    "dur": 0.667,
+    "speed": 2.44
+   },
+   "attack": {
+    "dur": 0.5,
+    "impact": 0.333,
+    "reach": 0.587
+   },
+   "hit": {
+    "dur": 0.208
+   },
+   "die": {
+    "dur": 0.625
+   }
+  },
+  "tris": 2912,
+  "bytes": 149472,
+  "source": "https://poly.pizza/m/OdCOFSmEhl (Goblin, by Quaternius)",
+  "licence": "CC0",
+  "placeholder": true
+ },
+ "troll": {
+  "height": 2.6,
+  "length": 1.422,
+  "width": 2.785,
+  "clips": {
+   "idle": {
+    "dur": 1.0
+   },
+   "walk": {
+    "dur": 1.0,
+    "speed": 1.84
+   },
+   "run": {
+    "dur": 0.542,
+    "speed": 4.58
+   },
+   "attack": {
+    "dur": 0.833,
+    "impact": 0.458,
+    "reach": 1.2
+   },
+   "hit": {
+    "dur": 0.583
+   },
+   "die": {
+    "dur": 0.75
+   }
+  },
+  "tris": 7344,
+  "bytes": 281264,
+  "source": "https://poly.pizza/m/5vO2YJsPEf (Orc, by Quaternius): an orc stands in for the troll",
+  "licence": "CC0",
+  "placeholder": true
+ },
+ "unicorn": {
+  "height": 2.45,
+  "length": 2.679,
+  "width": 0.666,
+  "clips": {
+   "idle": {
+    "dur": 3.333
+   },
+   "walk": {
+    "dur": 1.167,
+    "speed": 1.25
+   },
+   "run": {
+    "dur": 0.583,
+    "speed": 4.81
+   },
+   "attack": {
+    "dur": 1.0,
+    "impact": 0.5,
+    "reach": 0.207
+   },
+   "hit": {
+    "dur": 0.667
+   },
+   "die": {
+    "dur": 1.0
+   }
+  },
+  "tris": 2200,
+  "bytes": 327656,
+  "source": "https://poly.pizza/m/bEdE4rmZy9 (White Horse, by Quaternius): a horse with a horn set on here",
+  "licence": "CC0",
+  "placeholder": true
+ },
+ "boar": {
+  "height": 1.1,
+  "length": 1.935,
+  "width": 0.603,
+  "clips": {
+   "idle": {
+    "dur": 3.333
+   },
+   "walk": {
+    "dur": 1.167,
+    "speed": 0.64
+   },
+   "run": {
+    "dur": 0.583,
+    "speed": 2.45
+   },
+   "attack": {
+    "dur": 1.0,
+    "impact": 0.542,
+    "reach": 0.02
+   },
+   "hit": {
+    "dur": 0.667
+   },
+   "die": {
+    "dur": 1.0
+   }
+  },
+  "tris": 2146,
+  "bytes": 310376,
+  "source": "https://poly.pizza/m/a8PIIYwF7r (Bull, by Quaternius): a bull without its horns, dyed brown, stands in for the boar",
+  "licence": "CC0",
+  "placeholder": true
+ },
+ "naga": {
+  "height": 2.8,
+  "length": 2.684,
+  "width": 0.957,
+  "clips": {
+   "idle": {
+    "dur": 2.083
+   },
+   "walk": {
+    "dur": 0.833,
+    "speed": 1.0
+   },
+   "attack": {
+    "dur": 0.667,
+    "impact": 0.25,
+    "reach": 0.775
+   },
+   "die": {
+    "dur": 0.833
+   }
+  },
+  "tris": 1618,
+  "bytes": 161932,
+  "source": "https://poly.pizza/m/x9x0viZs8V (Snake, by Quaternius): a snake stands in for the naga; its death is made here",
+  "licence": "CC0",
+  "placeholder": true
+ },
+ "harpy": {
+  "height": 2.8,
+  "length": 2.656,
+  "width": 3.919,
+  "clips": {
+   "idle": {
+    "dur": 1.167
+   },
+   "run": {
+    "dur": 0.833,
+    "speed": 4.0
+   },
+   "attack": {
+    "dur": 1.167,
+    "impact": 0.333,
+    "reach": 1.078
+   },
+   "hit": {
+    "dur": 0.458
+   },
+   "die": {
+    "dur": 0.667
+   }
+  },
+  "tris": 4784,
+  "bytes": 194656,
+  "source": "https://poly.pizza/m/Mo2ky6vkf8 (Demon, by Quaternius): a flying demon stands in for the harpy",
+  "licence": "CC0",
+  "placeholder": true
+ },
+ "crab": {
+  "height": 0.305,
+  "length": 0.781,
+  "width": 1.127,
+  "clips": {
+   "idle": {
+    "dur": 2.0
+   },
+   "walk": {
+    "dur": 0.667,
+    "speed": 0.6
+   },
+   "run": {
+    "dur": 0.333,
+    "speed": 1.6
+   },
+   "attack": {
+    "dur": 0.667,
+    "impact": 0.292,
+    "reach": 0.047
+   },
+   "hit": {
+    "dur": 0.333
+   },
+   "die": {
+    "dur": 0.833
+   }
+  },
+  "tris": 1568,
+  "bytes": 70612,
+  "source": "made in tools/bake/creatures.py (build_crab) from simple shapes",
+  "licence": "CC0",
+  "placeholder": true
+ },
+ "broodmother": {
+  "height": 1.225,
+  "length": 3.168,
+  "width": 3.75,
+  "clips": {
+   "idle": {
+    "dur": 4.167
+   },
+   "walk": {
+    "dur": 0.833,
+    "speed": 1.96
+   },
+   "attack": {
+    "dur": 0.75,
+    "impact": 0.5,
+    "reach": 0.643
+   },
+   "die": {
+    "dur": 1.042
+   }
+  },
+  "tris": 2712,
+  "bytes": 344888,
+  "source": "https://poly.pizza/m/yRYJiAJyiM (Spider, by Quaternius): the forest spider at 2.5 times its size",
+  "licence": "CC0",
+  "placeholder": true
+ },
+ "goblin_chief": {
+  "height": 1.65,
+  "length": 0.75,
+  "width": 1.232,
+  "clips": {
+   "idle": {
+    "dur": 3.333
+   },
+   "walk": {
+    "dur": 2.0,
+    "speed": 0.61
+   },
+   "run": {
+    "dur": 0.667,
+    "speed": 3.22
+   },
+   "attack": {
+    "dur": 0.5,
+    "impact": 0.333,
+    "reach": 0.775
+   },
+   "hit": {
+    "dur": 0.208
+   },
+   "die": {
+    "dur": 0.625
+   }
+  },
+  "tris": 2912,
+  "bytes": 149896,
+  "source": "https://poly.pizza/m/OdCOFSmEhl (Goblin, by Quaternius): the goblin at 1.65 m for its chief",
+  "licence": "CC0",
+  "placeholder": true
+ },
+ "troll_elder": {
+  "height": 3.6,
+  "length": 1.969,
+  "width": 3.856,
+  "clips": {
+   "idle": {
+    "dur": 1.0
+   },
+   "walk": {
+    "dur": 1.0,
+    "speed": 2.55
+   },
+   "run": {
+    "dur": 0.542,
+    "speed": 6.35
+   },
+   "attack": {
+    "dur": 0.833,
+    "impact": 0.458,
+    "reach": 1.662
+   },
+   "hit": {
+    "dur": 0.583
+   },
+   "die": {
+    "dur": 0.75
+   }
+  },
+  "tris": 7344,
+  "bytes": 280856,
+  "source": "https://poly.pizza/m/5vO2YJsPEf (Orc, by Quaternius): an orc stands in for the troll: the troll's orc at 3.6 m for the troll elder",
+  "licence": "CC0",
+  "placeholder": true
+ },
+ "harpy_matriarch": {
+  "height": 3.98,
+  "length": 3.774,
+  "width": 5.569,
+  "clips": {
+   "idle": {
+    "dur": 1.167
+   },
+   "run": {
+    "dur": 0.833,
+    "speed": 5.68
+   },
+   "attack": {
+    "dur": 1.167,
+    "impact": 0.333,
+    "reach": 1.532
+   },
+   "hit": {
+    "dur": 0.458
+   },
+   "die": {
+    "dur": 0.667
+   }
+  },
+  "tris": 4784,
+  "bytes": 194656,
+  "source": "https://poly.pizza/m/Mo2ky6vkf8 (Demon, by Quaternius): a flying demon stands in for the harpy: the harpy's demon at 2.7 m for the matriarch",
+  "licence": "CC0",
+  "placeholder": true
+ },
+ "naga_queen": {
+  "height": 4.0,
+  "length": 3.834,
+  "width": 1.367,
+  "clips": {
+   "idle": {
+    "dur": 2.083
+   },
+   "walk": {
+    "dur": 0.833,
+    "speed": 1.43
+   },
+   "attack": {
+    "dur": 0.667,
+    "impact": 0.25,
+    "reach": 1.108
+   },
+   "die": {
+    "dur": 0.833
+   }
+  },
+  "tris": 1618,
+  "bytes": 161692,
+  "source": "https://poly.pizza/m/x9x0viZs8V (Snake, by Quaternius): a snake stands in for the naga; its death is made here: the naga's snake at 4 m for the queen",
+  "licence": "CC0",
+  "placeholder": true
  }
 }

@@ -328,7 +328,7 @@ export function createHerbs(ground, flora, clutter, scene, file = null) {
   // what was picked (the house says: spent): not drawn and not to be picked until its time is over
   let gone = [];   // [x, z, until (performance.now)]
   const picked = (x, z) => { for (const g of gone) if (Math.abs(g[0] - x) < 0.6 && Math.abs(g[1] - z) < 0.6 && Math.hypot(g[0] - x, g[1] - z) < 0.6) return true; return false; };
-  const masked = (x, z) => { const i = Math.floor((x - mask.x0) / mask.res), j = Math.floor((z - mask.z0) / mask.res); return i >= 0 && j >= 0 && i < mask.w && j < mask.h && mask.data[j * mask.w + i] > 0; };
+  const masked = (x, z) => mask.at(x, z);   // (every place's picture)
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
   function refill(px, pz) {
     const n = meshes.map(() => [0, 0]), R = REACH * Math.max(0.5, Math.min(1.4, scale)), cr = Math.ceil(R / CELL), ci = Math.floor(px / CELL), cj = Math.floor(pz / CELL);

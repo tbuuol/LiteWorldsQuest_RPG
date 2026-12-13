@@ -112,7 +112,16 @@ if abilities:
 if not runes:
     raise SystemExit('runes.py: items.json has no runes')
 
+RANKS = 5   # the user's (the old game's RUNE_MAX was 10)
 ABOUT = (
+    "CHANGED BY THE USER 2026-12-12 (this goes before everything below that says otherwise): RUNES COME ONLY FROM BOSSES "
+    "(foes.json kinds: 'runes' [[rune item id, chance]]); nobody makes one, no quest gives one, there is no rune table "
+    "and a rune cannot be taken apart. RANKS: 1 to 5 ('rank'.max). FUSING: the rune scholar (a villager with 'fuses': "
+    "true) takes 'fuse'.count (3) runes of the same item id AND the same rank and gives one of the next rank, rank 5 at "
+    "most; {'t':'fuse','with':<npc id>,'uid':u} names one of the three, the house takes two more like it, answers "
+    "'fused' {rune, rank} and 'rec'. A RUNE NO LONGER GROWS BY USE ('rank'.need is gone, rx is not counted): its rank "
+    "rises only by fusing. What follows is the old game's text. "
+
     "The ability bar and the runes, carried over unchanged from the old game (rpg.js, engine.js, combat.js at e467c82) by "
     "tools/bake/runes.py. EVERY ABILITY IS A THING: a rune, a bag entry [uid, '<rune item id>', {rk, rx}] (rk: its rank, 1 "
     "at least; rx: uses since it reached that rank; an entry without them is rank 1, rx 0). THE BAR: 'bar' places (6); the "
@@ -179,9 +188,11 @@ ABOUT = (
 out = {
     'about': ABOUT,
     'bar': 6,
-    'rank': {'max': MAX, 'need': [round(8 * rk ** 1.6) for rk in range(1, MAX)], 'needBase': 8, 'needPower': 1.6,
-             'perRankEffect': 0.06, 'perRankCooldown': 0.03},
-    'fuse': {'station': 'rune', 'learn': {'runecraft': 4, 'int': 0.3}},
+    # (user 2026-12-12: ranks 1 to 5; runes come only from bosses; the rune scholar makes one of three alike)
+    # (no 'need': a rune no longer grows by use, its rank rises only by fusing)
+    'rank': {'max': RANKS, 'perRankEffect': 0.06, 'perRankCooldown': 0.03},
+    # ('station' stays as a word only, for a reader that still asks for it: there is no rune table any more)
+    'fuse': {'station': 'scholar', 'count': 3, 'by': 'fuses', 'learn': {'runecraft': 4, 'int': 0.3}},
     'runes': runes,
 }
 path = os.path.join(RULES, 'runes.json')
@@ -189,6 +200,6 @@ with open(path, 'w', encoding='utf-8') as f:
     json.dump(out, f, indent=1, ensure_ascii=False)
     f.write('\n')
 os.chmod(path, 0o644)
-print('runes.json: %d runes, need %s' % (len(runes), out['rank']['need']))
+print('runes.json: %d runes, rank %s, fuse %s' % (len(runes), out['rank'], out['fuse']))
 for k, r in runes.items():
     print(' ', k, r['kind'], r['target'], 'cd', r['cd'], 'range', r['range'], {x: r[x] for x in ('mul', 'most', 'around', 'stun', 'dot', 'buff', 'last') if x in r}, r['needs'])

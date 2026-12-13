@@ -1,0 +1,5 @@
+Source: https://poly.pizza/m/yRYJiAJyiM
+File: https://static.poly.pizza/4259fbdb-afb5-4d40-9108-363625dd6b6e.glb
+Author: Quaternius
+Licence: CC0 1.0 (as stated on the model page, "Licence":"CC0 1.0", fetched 2026-12-12; page kept as ../m-yRYJiAJyiM.html)
+A placeholder: it stands in until the game has a model of its own look.

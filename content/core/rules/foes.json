@@ -614,5 +614,1246 @@
    20,
    6
   ]
+ },
+ "kinds": {
+  "raider_captain": {
+   "name": "Grimwald the Raider Captain",
+   "hp": 272,
+   "def": 3,
+   "dmg": [
+    8,
+    11
+   ],
+   "hit": 1.0,
+   "evade": 0.0,
+   "speed": 2.3,
+   "swing": 1.45,
+   "reach": 1.4,
+   "level": 6,
+   "skill": "axe",
+   "loot": [
+    [
+     "scrap_iron",
+     1.0
+    ],
+    [
+     "leather_scrap",
+     0.6
+    ],
+    [
+     "torn_cloth",
+     0.6
+    ]
+   ],
+   "boss": true,
+   "hold": {
+    "main": {
+     "model": "axe",
+     "look": "#8f9aa6"
+    },
+    "off": {
+     "model": "shield",
+     "look": "#3a2a20"
+    }
+   },
+   "holds": [
+    {
+     "main": {
+      "model": "axe",
+      "look": "#8f9aa6"
+     },
+     "off": {
+      "model": "shield",
+      "look": "#3a2a20"
+     }
+    }
+   ],
+   "wear": [
+    [
+     {
+      "piece": "tunic",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "pants",
+      "color": "#4a3020"
+     },
+     {
+      "piece": "boots",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "hood",
+      "color": "#8a2a22"
+     },
+     {
+      "piece": "gloves",
+      "color": "#4a3020"
+     }
+    ]
+   ],
+   "runes": [
+    [
+     "rune_heavy",
+     0.5
+    ],
+    [
+     "rune_battlecry",
+     0.25
+    ]
+   ]
+  },
+  "camp_raider": {
+   "name": "Raider",
+   "hp": 68,
+   "def": 1,
+   "dmg": [
+    5,
+    7
+   ],
+   "hit": 1.0,
+   "evade": 0.0,
+   "speed": 2.3,
+   "swing": 1.45,
+   "reach": 1.4,
+   "level": 3,
+   "skill": "axe",
+   "hold": {
+    "main": {
+     "model": "axe"
+    },
+    "off": null
+   },
+   "wear": [
+    [
+     {
+      "piece": "shirt",
+      "color": "#5a3a6a"
+     },
+     {
+      "piece": "pants",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "boots",
+      "color": "#4a3020"
+     },
+     {
+      "piece": "hood",
+      "color": "#6a4a30"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#2a3460"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#8a2a22"
+     },
+     {
+      "piece": "boots",
+      "color": "#4a3020"
+     }
+    ],
+    [
+     {
+      "piece": "robe",
+      "color": "#8a2a22"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#2f5a4a"
+     },
+     {
+      "piece": "shoes",
+      "color": "#8a2a22"
+     }
+    ],
+    [
+     {
+      "piece": "robe",
+      "color": "#6a4a30"
+     },
+     {
+      "piece": "pants",
+      "color": "#4a3020"
+     },
+     {
+      "piece": "boots",
+      "color": "#2f5a4a"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#7a5a3c"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "boots",
+      "color": "#4a3020"
+     }
+    ],
+    [
+     {
+      "piece": "tunic",
+      "color": "#8a2a22"
+     },
+     {
+      "piece": "pants",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "boots",
+      "color": "#2f5a4a"
+     },
+     {
+      "piece": "hood",
+      "color": "#6a4a30"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#5a3a6a"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#7a5a3c"
+     },
+     {
+      "piece": "boots",
+      "color": "#7a5a3c"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#2f5a4a"
+     },
+     {
+      "piece": "skirt",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "boots",
+      "color": "#8a2a22"
+     },
+     {
+      "piece": "hood",
+      "color": "#2a3460"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#5a3a6a"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#8a2a22"
+     },
+     {
+      "piece": "shoes",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "hood",
+      "color": "#8a2a22"
+     }
+    ],
+    [
+     {
+      "piece": "tunic",
+      "color": "#7a5a3c"
+     },
+     {
+      "piece": "pants",
+      "color": "#6a4a30"
+     },
+     {
+      "piece": "shoes",
+      "color": "#3a3a40"
+     }
+    ],
+    [
+     {
+      "piece": "robe",
+      "color": "#7a5a3c"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#2a3460"
+     },
+     {
+      "piece": "boots",
+      "color": "#4a3020"
+     },
+     {
+      "piece": "gloves",
+      "color": "#8a2a22"
+     }
+    ],
+    [
+     {
+      "piece": "robe",
+      "color": "#8a2a22"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#7a5a3c"
+     },
+     {
+      "piece": "boots",
+      "color": "#8a2a22"
+     },
+     {
+      "piece": "gloves",
+      "color": "#7a5a3c"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#8a2a22"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#5a3a6a"
+     },
+     {
+      "piece": "shoes",
+      "color": "#2f5a4a"
+     },
+     {
+      "piece": "hood",
+      "color": "#5a3a6a"
+     }
+    ],
+    [
+     {
+      "piece": "robe",
+      "color": "#5a3a6a"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#6a4a30"
+     },
+     {
+      "piece": "boots",
+      "color": "#6a4a30"
+     }
+    ],
+    [
+     {
+      "piece": "tunic",
+      "color": "#7a5a3c"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#4a3020"
+     },
+     {
+      "piece": "shoes",
+      "color": "#4a3020"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#5a3a6a"
+     },
+     {
+      "piece": "pants",
+      "color": "#6a4a30"
+     },
+     {
+      "piece": "boots",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "hood",
+      "color": "#5a3a6a"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#8a2a22"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#5a3a6a"
+     },
+     {
+      "piece": "boots",
+      "color": "#2a3460"
+     },
+     {
+      "piece": "gloves",
+      "color": "#7a5a3c"
+     }
+    ],
+    [
+     {
+      "piece": "tunic",
+      "color": "#5a3a6a"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#8a2a22"
+     },
+     {
+      "piece": "shoes",
+      "color": "#2a3460"
+     },
+     {
+      "piece": "hood",
+      "color": "#8a2a22"
+     },
+     {
+      "piece": "gloves",
+      "color": "#7a5a3c"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#6a4a30"
+     },
+     {
+      "piece": "boots",
+      "color": "#2f5a4a"
+     }
+    ],
+    [
+     {
+      "piece": "tunic",
+      "color": "#2f5a4a"
+     },
+     {
+      "piece": "pants",
+      "color": "#4a3020"
+     },
+     {
+      "piece": "boots",
+      "color": "#2a3460"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#2a3460"
+     },
+     {
+      "piece": "skirt",
+      "color": "#8a2a22"
+     },
+     {
+      "piece": "boots",
+      "color": "#5a3a6a"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#6a4a30"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "boots",
+      "color": "#5a3a6a"
+     },
+     {
+      "piece": "hood",
+      "color": "#3a3a40"
+     }
+    ],
+    [
+     {
+      "piece": "robe",
+      "color": "#2f5a4a"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#8a2a22"
+     },
+     {
+      "piece": "boots",
+      "color": "#2f5a4a"
+     }
+    ],
+    [
+     {
+      "piece": "tunic",
+      "color": "#5a3a6a"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#4a3020"
+     },
+     {
+      "piece": "shoes",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "hood",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "gloves",
+      "color": "#8a2a22"
+     }
+    ],
+    [
+     {
+      "piece": "robe",
+      "color": "#7a5a3c"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#2f5a4a"
+     },
+     {
+      "piece": "shoes",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "hood",
+      "color": "#7a5a3c"
+     }
+    ],
+    [
+     {
+      "piece": "tunic",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#2a3460"
+     },
+     {
+      "piece": "boots",
+      "color": "#5a3a6a"
+     },
+     {
+      "piece": "gloves",
+      "color": "#4a3020"
+     }
+    ],
+    [
+     {
+      "piece": "robe",
+      "color": "#2f5a4a"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#2a3460"
+     },
+     {
+      "piece": "shoes",
+      "color": "#8a2a22"
+     }
+    ],
+    [
+     {
+      "piece": "tunic",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "pants",
+      "color": "#2a3460"
+     },
+     {
+      "piece": "shoes",
+      "color": "#2a3460"
+     },
+     {
+      "piece": "hood",
+      "color": "#2f5a4a"
+     },
+     {
+      "piece": "gloves",
+      "color": "#6a4a30"
+     }
+    ]
+   ],
+   "loot": [
+    [
+     "torn_cloth",
+     0.35
+    ],
+    [
+     "scrap_iron",
+     0.2
+    ],
+    [
+     "leather_scrap",
+     0.2
+    ]
+   ],
+   "holds": [
+    {
+     "main": {
+      "model": "axe"
+     },
+     "off": null
+    },
+    {
+     "main": {
+      "model": "axe",
+      "look": "#9a6b4b"
+     },
+     "off": null
+    },
+    {
+     "main": {
+      "model": "axe",
+      "look": "#6f747a"
+     },
+     "off": {
+      "model": "shield",
+      "look": "#6a4a30"
+     }
+    },
+    {
+     "main": {
+      "model": "sword",
+      "look": "#9a6b4b"
+     },
+     "off": null
+    },
+    {
+     "main": {
+      "model": "sword",
+      "look": "#8f9aa6"
+     },
+     "off": null
+    },
+    {
+     "main": {
+      "model": "sword",
+      "look": "#6f747a"
+     },
+     "off": {
+      "model": "shield",
+      "look": "#4a3020"
+     }
+    },
+    {
+     "main": {
+      "model": "mace"
+     },
+     "off": null
+    },
+    {
+     "main": {
+      "model": "mace",
+      "look": "#9a6b4b"
+     },
+     "off": null
+    },
+    {
+     "main": {
+      "model": "mace",
+      "look": "#6f747a"
+     },
+     "off": {
+      "model": "shield",
+      "look": "#7a5a3c"
+     }
+    }
+   ]
+  },
+  "pirate": {
+   "name": "Pirate",
+   "hp": 130,
+   "def": 1,
+   "dmg": [
+    12,
+    14
+   ],
+   "hit": 1.0,
+   "evade": 0.0,
+   "speed": 2.45,
+   "swing": 1.45,
+   "reach": 1.4,
+   "level": 11,
+   "skill": "sword",
+   "loot": [
+    [
+     "torn_cloth",
+     0.3
+    ],
+    [
+     "sea_salt",
+     0.3
+    ],
+    [
+     "pearl",
+     0.05
+    ],
+    [
+     "tricorn_hat",
+     0.03
+    ],
+    [
+     "boarding_axe",
+     0.02
+    ]
+   ],
+   "hold": {
+    "main": {
+     "model": "sword",
+     "look": "#c8ced6"
+    },
+    "off": null
+   },
+   "holds": [
+    {
+     "main": {
+      "model": "sword",
+      "look": "#c8ced6"
+     },
+     "off": null
+    },
+    {
+     "main": {
+      "model": "sword",
+      "look": "#8f9aa6"
+     },
+     "off": null
+    },
+    {
+     "main": {
+      "model": "sword",
+      "look": "#9a6b4b"
+     },
+     "off": null
+    },
+    {
+     "main": {
+      "model": "axe",
+      "look": "#8f9aa6"
+     },
+     "off": null
+    },
+    {
+     "main": {
+      "model": "axe",
+      "look": "#6f747a"
+     },
+     "off": null
+    },
+    {
+     "main": {
+      "model": "sword",
+      "look": "#6f747a"
+     },
+     "off": {
+      "model": "shield",
+      "look": "#4a3020"
+     }
+    }
+   ],
+   "wear": [
+    [
+     {
+      "piece": "shirt",
+      "color": "#8a2a22"
+     },
+     {
+      "piece": "pants",
+      "color": "#2a3460"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#2a3460"
+     },
+     {
+      "piece": "pants",
+      "color": "#6a4a30"
+     },
+     {
+      "piece": "boots",
+      "color": "#4a3020"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#8a2a22"
+     },
+     {
+      "piece": "pants",
+      "color": "#2a3460"
+     },
+     {
+      "piece": "boots",
+      "color": "#4a3020"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#e8e2d0"
+     },
+     {
+      "piece": "pants",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "shoes",
+      "color": "#3a3a40"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#e8e2d0"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#6a4a30"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#e8e2d0"
+     },
+     {
+      "piece": "pants",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "shoes",
+      "color": "#4a3020"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#e8e2d0"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#4a3020"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#b8a888"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "boots",
+      "color": "#4a3020"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#3a5a8a"
+     },
+     {
+      "piece": "pants",
+      "color": "#2a3460"
+     },
+     {
+      "piece": "shoes",
+      "color": "#4a3020"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#e8e2d0"
+     },
+     {
+      "piece": "pants",
+      "color": "#3a3a40"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#b8642a"
+     },
+     {
+      "piece": "pants",
+      "color": "#6f747a"
+     },
+     {
+      "piece": "shoes",
+      "color": "#4a3020"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#2a3460"
+     },
+     {
+      "piece": "pants",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "shoes",
+      "color": "#3a3a40"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#3a5a8a"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#6a4a30"
+     },
+     {
+      "piece": "shoes",
+      "color": "#3a3a40"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#b8642a"
+     },
+     {
+      "piece": "pants",
+      "color": "#6a4a30"
+     },
+     {
+      "piece": "shoes",
+      "color": "#3a3a40"
+     }
+    ]
+   ],
+   "aggro": 8
+  },
+  "pirate_bosun": {
+   "name": "Pirate Bosun",
+   "hp": 170,
+   "def": 2,
+   "dmg": [
+    14,
+    16
+   ],
+   "hit": 1.0,
+   "evade": 0.0,
+   "speed": 2.3,
+   "swing": 1.45,
+   "reach": 1.4,
+   "level": 12,
+   "skill": "axe",
+   "loot": [
+    [
+     "sea_salt",
+     0.4
+    ],
+    [
+     "pearl",
+     0.08
+    ],
+    [
+     "boarding_axe",
+     0.05
+    ],
+    [
+     "tricorn_hat",
+     0.05
+    ]
+   ],
+   "hold": {
+    "main": {
+     "model": "axe",
+     "look": "#9aa4ae"
+    },
+    "off": null
+   },
+   "holds": [
+    {
+     "main": {
+      "model": "axe",
+      "look": "#9aa4ae"
+     },
+     "off": null
+    }
+   ],
+   "wear": [
+    [
+     {
+      "piece": "shirt",
+      "color": "#2a3460"
+     },
+     {
+      "piece": "pants",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "boots",
+      "color": "#4a3020"
+     },
+     {
+      "piece": "gloves",
+      "color": "#4a3020"
+     }
+    ]
+   ],
+   "aggro": 8
+  },
+  "pirate_captain": {
+   "name": "Captain Blackgill",
+   "hp": 650,
+   "def": 3,
+   "dmg": [
+    22,
+    24
+   ],
+   "hit": 1.0,
+   "evade": 0.0,
+   "speed": 2.3,
+   "swing": 1.45,
+   "reach": 1.4,
+   "level": 14,
+   "skill": "sword",
+   "loot": [
+    [
+     "pirate_cutlass",
+     0.45
+    ],
+    [
+     "tricorn_hat",
+     0.4
+    ],
+    [
+     "captains_coat",
+     0.25
+    ],
+    [
+     "pearl",
+     1.0
+    ]
+   ],
+   "hold": {
+    "main": {
+     "model": "sword",
+     "look": "#e8eef4"
+    },
+    "off": null
+   },
+   "holds": [
+    {
+     "main": {
+      "model": "sword",
+      "look": "#e8eef4"
+     },
+     "off": null
+    }
+   ],
+   "wear": [
+    [
+     {
+      "piece": "tunic",
+      "color": "#2a3460"
+     },
+     {
+      "piece": "pants",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "boots",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "gloves",
+      "color": "#4a3020"
+     }
+    ]
+   ],
+   "aggro": 9,
+   "boss": true,
+   "runes": [
+    [
+     "rune_crush",
+     0.5
+    ],
+    [
+     "rune_whirlwind",
+     0.25
+    ]
+   ]
+  },
+  "drowned": {
+   "name": "Drowned Sailor",
+   "hp": 100,
+   "def": 1,
+   "dmg": [
+    10,
+    12
+   ],
+   "hit": 1.0,
+   "evade": 0.0,
+   "speed": 1.69,
+   "swing": 1.45,
+   "reach": 1.4,
+   "level": 9,
+   "skill": "sword",
+   "loot": [
+    [
+     "torn_cloth",
+     0.4
+    ],
+    [
+     "scrap_iron",
+     0.3
+    ],
+    [
+     "sea_salt",
+     0.3
+    ],
+    [
+     "pearl",
+     0.04
+    ]
+   ],
+   "hold": {
+    "main": {
+     "model": "sword",
+     "look": "#7a6a5a"
+    },
+    "off": null
+   },
+   "holds": [
+    {
+     "main": {
+      "model": "sword",
+      "look": "#7a6a5a"
+     },
+     "off": null
+    }
+   ],
+   "wear": [
+    [
+     {
+      "piece": "shirt",
+      "color": "#6f747a"
+     },
+     {
+      "piece": "pants",
+      "color": "#3a3a40"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#3a3a40"
+     },
+     {
+      "piece": "woolpants",
+      "color": "#6f747a"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#2f5a4a"
+     },
+     {
+      "piece": "pants",
+      "color": "#3a3a40"
+     }
+    ]
+   ],
+   "aggro": 7,
+   "placeholder": true,
+   "skin": "#8fa8a0"
+  },
+  "siren": {
+   "name": "Siren",
+   "hp": 110,
+   "def": 1,
+   "dmg": [
+    12,
+    14
+   ],
+   "hit": 1.0,
+   "evade": 0.0,
+   "speed": 2.3,
+   "swing": 1.45,
+   "reach": 1.4,
+   "level": 10,
+   "skill": "unarmed",
+   "loot": [
+    [
+     "siren_scale",
+     0.5
+    ],
+    [
+     "coral",
+     0.35
+    ],
+    [
+     "pearl",
+     0.08
+    ]
+   ],
+   "hold": {
+    "main": null,
+    "off": null
+   },
+   "holds": [
+    {
+     "main": null,
+     "off": null
+    }
+   ],
+   "wear": [
+    [
+     {
+      "piece": "shirt",
+      "color": "#2f5a4a"
+     },
+     {
+      "piece": "skirt",
+      "color": "#3a5a8a"
+     }
+    ],
+    [
+     {
+      "piece": "shirt",
+      "color": "#3a5a8a"
+     },
+     {
+      "piece": "skirt",
+      "color": "#2f5a4a"
+     }
+    ]
+   ],
+   "aggro": 8,
+   "placeholder": true,
+   "body": "f"
+  }
  }
 }

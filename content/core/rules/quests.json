@@ -30,13 +30,41 @@
     ]
    }
   },
+  "boars": {
+   "name": "A Boar for the Pot",
+   "giver": "mara",
+   "after": [],
+   "offer": "The stew wants meat. Four boars roam the meadows east and south of the village. Bring them down, and I will stitch you a jerkin from the hides.",
+   "wait": "It is not done yet.",
+   "done": "That will feed the whole village! Here is your jerkin, still warm.",
+   "goals": [
+    {
+     "type": "kill",
+     "what": "boar",
+     "n": 4
+    }
+   ],
+   "reward": {
+    "things": [
+     "hide_jerkin"
+    ],
+    "mat": [],
+    "bp": [],
+    "points": [
+     [
+      "anatomy",
+      1.5
+     ]
+    ]
+   }
+  },
   "forge": {
    "name": "Steel for the Gate",
    "giver": "bram",
    "after": [
     "smith1"
    ],
-   "offer": "The wilds grow bolder every night, and the village needs metal. Go to the forge east of the square and pour a copper bar with your own hands.",
+   "offer": "The wilds grow bolder every night, and the village needs metal. Go to the forge west of the square and pour a copper bar with your own hands.",
    "wait": "It is not done yet.",
    "done": "A bar of your own! The village is stronger for every one. Take this shield; you will need it.",
    "goals": [
@@ -63,8 +91,10 @@
   "wolves": {
    "name": "Wolves at Night",
    "giver": "pip",
-   "after": [],
-   "offer": "I heard wolves howling in the Greenwood north of the village! Three of them! Can you make them stop? Please?",
+   "after": [
+    "boars"
+   ],
+   "offer": "I heard wolves howling in the Greenwood north-west of the village! Three of them! Can you make them stop? Please?",
    "wait": "It is not done yet.",
    "done": "It is quiet now! You can have my lucky coin. It is very lucky. Mostly.",
    "goals": [
@@ -94,7 +124,7 @@
    "after": [
     "wolves"
    ],
-   "offer": "West of the village, deep in the Greenwood, the forest grows dark. Spiders nest there and take our herb gatherers. Kill three and bring peace back.",
+   "offer": "South-east of the village, deep in the Greenwood, the forest grows dark. Spiders nest there and take our herb gatherers. Kill three and bring peace back.",
    "wait": "It is not done yet.",
    "done": "You have done Blockshire a great service. These gloves were woven from their own silk -- wear them with pride.",
    "goals": [
@@ -110,12 +140,139 @@
     ],
     "mat": [
      [
-      "wild_herb",
+      "comfrey",
       3
      ]
     ],
     "bp": [],
     "points": [
+     [
+      "toughness",
+      3.0
+     ]
+    ]
+   }
+  },
+  "crabs": {
+   "name": "Crab Stew",
+   "giver": "marisol",
+   "after": [],
+   "offer": "Six shore crabs, that's all I need. South along the sand from here, where the shore bends towards Blockshire. They pinch, so mind your fingers.",
+   "wait": "It is not done yet.",
+   "done": "Look at these! Stew for the whole harbour. Here, take some sea salt for your trouble -- and a pearl I found in one.",
+   "goals": [
+    {
+     "type": "kill",
+     "what": "crab",
+     "n": 6
+    }
+   ],
+   "reward": {
+    "things": [],
+    "mat": [
+     [
+      "pearl",
+      1
+     ],
+     [
+      "sea_salt",
+      2
+     ]
+    ],
+    "bp": [],
+    "points": [
+     [
+      "evade",
+      2.0
+     ]
+    ]
+   }
+  },
+  "sirens": {
+   "name": "Songs in the Shallows",
+   "giver": "ysolde",
+   "after": [
+    "crabs"
+   ],
+   "offer": "Sirens sing on the shoal off the north strand, knee-deep in the cove, and our fishermen walk into the sea. Silence four of them before we lose another boat.",
+   "wait": "It is not done yet.",
+   "done": "Quiet at last. Their charms are said to sharpen the mind. Wear this one.",
+   "goals": [
+    {
+     "type": "kill",
+     "what": "siren",
+     "n": 4
+    }
+   ],
+   "reward": {
+    "things": [
+     "siren_charm"
+    ],
+    "mat": [],
+    "bp": [],
+    "points": [
+     [
+      "evade",
+      2.5
+     ]
+    ]
+   }
+  },
+  "drowned": {
+   "name": "Rest for the Drowned",
+   "giver": "finn",
+   "after": [],
+   "offer": "My old crew lies on the north strand, west of the black ship's dock. Something won't let them rest. Put four of them back in the sand, will you?",
+   "wait": "It is not done yet.",
+   "done": "Thank you. Here, my old sea boots. They've seen more storms than you have.",
+   "goals": [
+    {
+     "type": "kill",
+     "what": "drowned",
+     "n": 4
+    }
+   ],
+   "reward": {
+    "things": [
+     "sea_boots"
+    ],
+    "mat": [],
+    "bp": [],
+    "points": [
+     [
+      "anatomy",
+      2.5
+     ]
+    ]
+   }
+  },
+  "captain": {
+   "name": "The Black Sails",
+   "giver": "ysolde",
+   "after": [
+    "sirens"
+   ],
+   "offer": "That ship at the old dock on the north shore flies black sails. Captain Blackgill raids our boats every week. Take the shore path with friends, board her and end him.",
+   "wait": "It is not done yet.",
+   "done": "Blackgill is gone? Then Saltwind can fish in peace. Take his coat -- it suits a hero better than a thief.",
+   "goals": [
+    {
+     "type": "kill",
+     "what": "pirate_captain",
+     "n": 1
+    }
+   ],
+   "reward": {
+    "things": [
+     "captains_coat"
+    ],
+    "mat": [],
+    "bp": [],
+    "points": [
+     [
+      "sword",
+      4.0
+     ],
      [
       "toughness",
       3.0
@@ -190,6 +347,388 @@
     "points": [
      [
       "smithing",
+      1.0
+     ]
+    ]
+   }
+  },
+  "smith3": {
+   "name": "Cloth and Shell",
+   "giver": "odo",
+   "after": [
+    "smith2"
+   ],
+   "offer": "Last thing: two bundles of flax and two crab shells from the shore. My cousin on the coast wants them, and pays in good iron.",
+   "wait": "It is not done yet.",
+   "done": "That is all I can teach. The rest of the plans you'll work out at the bench yourself -- or buy them off someone who did.",
+   "goals": [
+    {
+     "type": "have",
+     "item": "flax",
+     "n": 2,
+     "take": true
+    },
+    {
+     "type": "have",
+     "item": "crab_shell",
+     "n": 2,
+     "take": true
+    }
+   ],
+   "reward": {
+    "things": [],
+    "mat": [
+     [
+      "iron_ore",
+      4
+     ]
+    ],
+    "bp": [],
+    "points": [
+     [
+      "smithing",
+      1.0
+     ]
+    ]
+   }
+  },
+  "gw_wolves": {
+   "name": "Wolf Trouble",
+   "giver": "hunter_wynn",
+   "after": [],
+   "offer": "The wolves of Greenwood North have grown bold. Bring down six of them, and I'll give you a mantle of their skins.",
+   "wait": "It is not done yet.",
+   "done": "Six! The forest is quieter already. Here -- it'll keep the rain off.",
+   "goals": [
+    {
+     "type": "kill",
+     "what": "wolf",
+     "n": 6
+    }
+   ],
+   "reward": {
+    "things": [
+     "wolfskin_mantle"
+    ],
+    "mat": [],
+    "bp": [],
+    "points": [
+     [
+      "anatomy",
+      1.5
+     ]
+    ]
+   }
+  },
+  "gw_fangs": {
+   "name": "A Ring of Fangs",
+   "giver": "hunter_wynn",
+   "after": [
+    "gw_wolves"
+   ],
+   "offer": "Wolf fangs make a fine ring, if you know how. Bring me four, and I'll give you one of mine.",
+   "wait": "It is not done yet.",
+   "done": "Good fangs, sharp ones. Here -- one I made earlier. Keep it on, it brings luck in the hunt.",
+   "goals": [
+    {
+     "type": "have",
+     "item": "wolf_fang",
+     "n": 4,
+     "take": true
+    }
+   ],
+   "reward": {
+    "things": [
+     "fang_ring"
+    ],
+    "mat": [],
+    "bp": [],
+    "points": [
+     [
+      "anatomy",
+      1.0
+     ]
+    ]
+   }
+  },
+  "gw_oak": {
+   "name": "Oak for Genesis",
+   "giver": "foreman_tamsin",
+   "after": [],
+   "offer": "Genesis needs beams, and my crew is short. Fell ten oaks round the camp and bring me the logs.",
+   "wait": "It is not done yet.",
+   "done": "Ten good logs. That's a roof for somebody. Take this axe, it's better than the one you've got.",
+   "goals": [
+    {
+     "type": "have",
+     "item": "oak_log",
+     "n": 10,
+     "take": true
+    }
+   ],
+   "reward": {
+    "things": [
+     "copper_axe"
+    ],
+    "mat": [
+     [
+      "stone_block",
+      4
+     ]
+    ],
+    "bp": [],
+    "points": [
+     [
+      "woodcutting",
+      2.0
+     ]
+    ]
+   }
+  },
+  "gw_boars": {
+   "name": "Boars in the Fields",
+   "giver": "farmer_hal",
+   "after": [],
+   "offer": "Eight boars, every night, in my fields. Thin them out for me, and you'll have boots fit for mud.",
+   "wait": "It is not done yet.",
+   "done": "Ha! Maybe I'll get a harvest this year after all. The boots are yours.",
+   "goals": [
+    {
+     "type": "kill",
+     "what": "boar",
+     "n": 8
+    }
+   ],
+   "reward": {
+    "things": [
+     "leather_boots"
+    ],
+    "mat": [
+     [
+      "flax",
+      3
+     ]
+    ],
+    "bp": [],
+    "points": [
+     [
+      "anatomy",
+      1.0
+     ]
+    ]
+   }
+  },
+  "gw_camp": {
+   "name": "The Raiders' Camp",
+   "giver": "sentry_ulf",
+   "after": [],
+   "offer": "Every night I light the beacon because of them. Go to their camp south-west of Blockshire and break it: six raiders.",
+   "wait": "It is not done yet.",
+   "done": "Six fewer to watch for. You fight well -- better than I did at your age.",
+   "goals": [
+    {
+     "type": "kill",
+     "what": "camp_raider",
+     "n": 6
+    }
+   ],
+   "reward": {
+    "things": [
+     "iron_helm"
+    ],
+    "mat": [],
+    "bp": [],
+    "points": [
+     [
+      "toughness",
+      1.5
+     ]
+    ]
+   }
+  },
+  "gw_chief": {
+   "name": "Grimwald",
+   "giver": "sentry_ulf",
+   "after": [
+    "gw_camp"
+   ],
+   "offer": "Their captain is Grimwald. As long as he lives, they'll keep coming. End it.",
+   "wait": "It is not done yet.",
+   "done": "Grimwald is gone? Then tonight I'll sleep. Take this ring -- it was my captain's.",
+   "goals": [
+    {
+     "type": "kill",
+     "what": "raider_captain",
+     "n": 1
+    }
+   ],
+   "reward": {
+    "things": [
+     "iron_ring",
+     "lucky_coin"
+    ],
+    "mat": [],
+    "bp": [],
+    "points": [
+     [
+      "toughness",
+      2.0
+     ]
+    ]
+   }
+  },
+  "gw_spiders": {
+   "name": "Into the Dark",
+   "giver": "hennick",
+   "after": [],
+   "offer": "Travellers vanish near the black trees in the west. There's a cave there, full of spiders. Kill ten, and come tell me what you saw.",
+   "wait": "It is not done yet.",
+   "done": "A whole nest, under our feet... Here, something for your trouble, and keep your lantern lit.",
+   "goals": [
+    {
+     "type": "kill",
+     "what": "cave_spider",
+     "n": 10
+    }
+   ],
+   "reward": {
+    "things": [
+     "leather_cap"
+    ],
+    "mat": [
+     [
+      "comfrey",
+      4
+     ]
+    ],
+    "bp": [],
+    "points": [
+     [
+      "evade",
+      1.5
+     ]
+    ]
+   }
+  },
+  "gw_brood": {
+   "name": "The Broodmother",
+   "giver": "hennick",
+   "after": [
+    "gw_spiders"
+   ],
+   "offer": "Where there are that many, there's a mother. Deep in that cave, past the long gallery. Kill her, if you can.",
+   "wait": "It is not done yet.",
+   "done": "You did it? Then Greenwood owes you more than I can pay. Take this, at least.",
+   "goals": [
+    {
+     "type": "kill",
+     "what": "broodmother",
+     "n": 1
+    }
+   ],
+   "reward": {
+    "things": [
+     "bone_amulet"
+    ],
+    "mat": [
+     [
+      "pearl",
+      2
+     ]
+    ],
+    "bp": [],
+    "points": [
+     [
+      "toughness",
+      2.5
+     ]
+    ]
+   }
+  },
+  "gw_silk": {
+   "name": "Silk for the Road",
+   "giver": "merchant_ysolde",
+   "after": [],
+   "offer": "Spider silk sells well on the coast. Bring me six, and I'll give you a pair of silk gloves from my stock.",
+   "wait": "It is not done yet.",
+   "done": "Beautiful, strong silk. The gloves, as promised.",
+   "goals": [
+    {
+     "type": "have",
+     "item": "spider_silk",
+     "n": 6,
+     "take": true
+    }
+   ],
+   "reward": {
+    "things": [
+     "silk_gloves"
+    ],
+    "mat": [],
+    "bp": [],
+    "points": [
+     [
+      "evade",
+      1.0
+     ]
+    ]
+   }
+  },
+  "rf_carpenter": {
+   "name": "Planks and Handles",
+   "giver": "foreman_tamsin",
+   "after": [],
+   "offer": "A log is no use to a carpenter until it's sawn. Bring me four oak logs and I'll teach you to make planks.",
+   "wait": "It is not done yet.",
+   "done": "There you are. Saw, plane, and mind the grain -- planks are where it starts. Handles and boards you'll work out yourself.",
+   "goals": [
+    {
+     "type": "have",
+     "item": "oak_log",
+     "n": 4,
+     "take": true
+    }
+   ],
+   "reward": {
+    "things": [],
+    "mat": [],
+    "bp": [
+     [
+      "oak_plank",
+      0
+     ]
+    ],
+    "points": [
+     [
+      "woodworking",
+      1.0
+     ]
+    ]
+   }
+  },
+  "gw_lists": {
+   "name": "Prove Yourself",
+   "giver": "aldric",
+   "after": [],
+   "offer": "Words are cheap in the lists. Show me what you can do: two goblins from the Goblin Bridgehead in the north.",
+   "wait": "It is not done yet.",
+   "done": "Not bad at all. The city will have need of fighters like you. Take this shield.",
+   "goals": [
+    {
+     "type": "kill",
+     "what": "goblin",
+     "n": 2
+    }
+   ],
+   "reward": {
+    "things": [
+     "oak_shield"
+    ],
+    "mat": [],
+    "bp": [],
+    "points": [
+     [
+      "toughness",
       1.0
      ]
     ]

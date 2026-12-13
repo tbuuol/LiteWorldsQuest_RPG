@@ -55,6 +55,8 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
   const npcDefs = new Map();   // villager id -> its description in the places (body, look, role, seed)
   const v = new THREE.Vector3(), p = new THREE.Vector3();
   let onCrank = null;
+  // the floor a seated one's seat stands on (a place's floor, else the land: levels.js)
+  const floorUnder = (x, z, y) => { const h = places && places.levels ? places.levels.stand(x, z, y + 0.3) : null; return h === null || h === undefined ? ground.height(x, z) : h; };
   const sinking = [];   // fallen foes on their way into the ground: {obj, t, y}
   const SINK = 0.4, SINK_S = 1.2;
   // a foe's bar is always there; anyone else's only while it is hurt
@@ -115,7 +117,8 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
       const obj = beast ? new THREE.Group() : figure(hue);
       scene.add(obj);
       const npc = m.kind === 'npc' || beast, foe = beast || (npc && !!m.foe);
-      const label = document.createElement('div'); label.className = 'nametag' + (foe ? ' foe' : ''); label.textContent = m.name || (m.tag ? '@' + m.tag : 'guest');
+      const label = document.createElement('div'); label.className = 'nametag' + (foe ? ' foe' : '') + (foe && m.boss ? ' boss' : '');   // (a boss: its name over a wider bar)
+      label.textContent = m.name || (m.tag ? '@' + m.tag : 'guest');
       const bar = document.createElement('i'); bar.className = 'hpbar'; bar.appendChild(document.createElement('b')); label.appendChild(bar);
       // (a villager with a quest to give or to take: the house's mark before its name)
       const mark = document.createElement('em'); mark.className = 'mark'; mark.textContent = npc && !foe ? marksNow[m.id] || '' : ''; label.prepend(mark);
@@ -190,6 +193,8 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
     },
     /** what a villager of the place is called, by its id there (rules name villagers so); null if it is not known */
     villagerName(fid) { const n = npcDefs.get(fid); return (n && n.name) || null; },
+    /** is this one (as the house numbers it) a rune scholar: a villager whose place says it fuses? */
+    fuses(id) { const r = all.get(id), n = r && r.npc && !r.foe ? npcDefs.get(r.msg.figure) : null; return !!(n && n.fuses); },
     /** the villagers' descriptions (places.npcs), to make each as it is written */
     people(list) { for (const n of list || []) npcDefs.set(n.id, n); },
     /** the file in which the villager speaks this line of its (tools/bake/voices.py), or null: it has no voice */
@@ -255,7 +260,7 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
             yaw = face;
           }
           // the seat's height over the clips' seat (the house has the seated there); how long it has been at its act
-          const lift = sits && ground ? p.y - ground.height(p.x, p.z) : 0;
+          const lift = sits && ground ? p.y - floorUnder(p.x, p.z, p.y) : 0;
           const since = r.actAt !== null ? Math.max(0, (now - DELAY - r.actAt) / 1000) : undefined;
           if (near) r.body.update(p, yaw, r.npc ? { mode: b.anim & 3, air: false, talk: now < r.talkUntil || (flag && act !== 15), act, bucket: flag,
               since, lift, seated: !!seat, kind: act === 14 ? nearest(stores, p.x, p.z, 1.6)?.kind : undefined }
@@ -325,6 +330,8 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
       return best;
     },
     get count() { return all.size; },
+    /** everyone's figure, as it stands in the picture (the ship moves those aboard: main.js) */
+    each(fn) { for (const r of all.values()) if (r.obj) fn(r.obj); },
     /** the figures asked for so far: {done, total}; ready() when none is still loading */
     figures() { return { done: loaded, total: loaded + loading.size }; },
     ready() { return Promise.all([...loading]); },

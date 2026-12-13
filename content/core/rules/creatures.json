@@ -1,5 +1,5 @@
 {
- "about": "The creatures of the Greenwood (the old game's wild block and combat.js, unchanged where it had a value). kinds: speed is its wandering pace, run its pace after someone; aggro: metres at which it goes for a player (0: only when struck); leash: metres outside its area at which it gives up, goes home (home: times run) and is whole again; chase: it also gives up when the one it is after is further than this. Beyond sleep metres from every player a creature rests. areas: world metres (checked by tools/bake/creatures.py). The boar has no model yet (no free one found): it has rules, no area.",
+ "about": "The creatures of the Greenwood (the old game's wild block and combat.js, unchanged where it had a value). kinds: speed is its wandering pace, run its pace after someone; aggro: metres at which it goes for a player (0: only when struck); leash: metres outside its area at which it gives up, goes home (home: times run) and is whole again; chase: it also gives up when the one it is after is further than this. Beyond sleep metres from every player a creature rests. areas: world metres (checked by tools/bake/creatures.py). PLACEHOLDERS: every kind marked \"placeholder\" has a stand-in model (the boar is a bull, the troll an orc, the naga a snake, the harpy a flying demon, the unicorn a horse with a horn, the crab simple shapes); \"invented\": its values are not the old game's (it had no such creature); \"water\": it wades the shallows; \"fly\": it flies (the house walks it over the ground for now). BOSSES (\"boss\": true): each stands alone in one area, leaves \"runes\" [[rune, chance], each rolled by itself] and is back after \"back\" seconds; runes come from nowhere else. An area with \"place\" lies in or by that place; one with \"y\" lies on that place's floors at that height (a cave's room), not on the land above.",
  "kinds": {
   "boar": {
    "name": "Boar",
@@ -38,7 +38,8 @@
     "toughness",
     "anatomy",
     "str"
-   ]
+   ],
+   "placeholder": true
   },
   "wolf": {
    "name": "Grey Wolf",
@@ -112,6 +113,575 @@
     "evade",
     "toughness",
     "herbalism"
+   ]
+  },
+  "crab": {
+   "name": "Shore Crab",
+   "model": "crab",
+   "hp": 60,
+   "def": 2,
+   "dmg": [
+    6,
+    8
+   ],
+   "hit": 1.0,
+   "evade": 0.0,
+   "speed": 0.84,
+   "run": 2.4,
+   "swing": 1.6,
+   "reach": 1.0,
+   "level": 5,
+   "aggro": 0,
+   "leash": 20,
+   "respawn": 30,
+   "loot": [
+    [
+     "crab_shell",
+     0.6
+    ],
+    [
+     "sea_salt",
+     0.25
+    ],
+    [
+     "pearl",
+     0.03
+    ]
+   ],
+   "codex": [
+    "toughness",
+    "evade",
+    "sta"
+   ],
+   "placeholder": true,
+   "water": true
+  },
+  "goblin": {
+   "name": "Goblin Scout",
+   "model": "goblin",
+   "hp": 82,
+   "def": 0,
+   "dmg": [
+    8,
+    10
+   ],
+   "hit": 1.0,
+   "evade": 0.0,
+   "speed": 1.19,
+   "run": 3.4,
+   "swing": 1.6,
+   "reach": 1.3,
+   "level": 7,
+   "aggro": 7,
+   "leash": 20,
+   "respawn": 40,
+   "loot": [
+    [
+     "torn_cloth",
+     0.35
+    ],
+    [
+     "scrap_iron",
+     0.3
+    ]
+   ],
+   "codex": [
+    "melee",
+    "evade"
+   ],
+   "placeholder": true
+  },
+  "goblin_brute": {
+   "name": "Goblin Warrior",
+   "model": "goblin",
+   "hp": 108,
+   "def": 0,
+   "dmg": [
+    10,
+    12
+   ],
+   "hit": 1.0,
+   "evade": 0.0,
+   "speed": 1.05,
+   "run": 3.0,
+   "swing": 1.6,
+   "reach": 1.3,
+   "level": 8,
+   "aggro": 7,
+   "leash": 20,
+   "respawn": 20,
+   "loot": [
+    [
+     "torn_cloth",
+     0.3
+    ],
+    [
+     "scrap_iron",
+     0.4
+    ]
+   ],
+   "codex": [
+    "melee",
+    "toughness"
+   ],
+   "placeholder": true
+  },
+  "broodmother": {
+   "name": "The Broodmother",
+   "model": "broodmother",
+   "hp": 1800,
+   "def": 3,
+   "dmg": [
+    24,
+    26
+   ],
+   "hit": 1.0,
+   "evade": 0.0,
+   "speed": 0.91,
+   "run": 2.6,
+   "swing": 1.8,
+   "reach": 3.2,
+   "level": 16,
+   "aggro": 11,
+   "leash": 28,
+   "respawn": 600,
+   "loot": [
+    [
+     "broodfang",
+     0.3
+    ],
+    [
+     "silkweave_mantle",
+     0.3
+    ],
+    [
+     "venom_ring",
+     0.3
+    ],
+    [
+     "carapace_shield",
+     0.2
+    ],
+    [
+     "brood_carapace",
+     1.0
+    ],
+    [
+     "spider_silk",
+     1.0
+    ],
+    [
+     "venom_sac",
+     1.0
+    ]
+   ],
+   "codex": [
+    "evade",
+    "toughness",
+    "str"
+   ],
+   "placeholder": true,
+   "boss": true,
+   "back": 1800,
+   "runes": [
+    [
+     "rune_webshot",
+     0.5
+    ],
+    [
+     "rune_venom",
+     0.25
+    ]
+   ]
+  },
+  "troll": {
+   "name": "Cliff Troll",
+   "model": "troll",
+   "hp": 260,
+   "def": 3,
+   "dmg": [
+    18,
+    20
+   ],
+   "hit": 1.0,
+   "evade": 0.0,
+   "speed": 0.91,
+   "run": 2.6,
+   "swing": 2.2,
+   "reach": 2.6,
+   "level": 13,
+   "aggro": 8,
+   "leash": 20,
+   "respawn": 90,
+   "loot": [
+    [
+     "leather_scrap",
+     0.5
+    ],
+    [
+     "scrap_iron",
+     0.3
+    ],
+    [
+     "pearl",
+     0.05
+    ]
+   ],
+   "codex": [
+    "toughness",
+    "str",
+    "melee"
+   ],
+   "placeholder": true,
+   "invented": true
+  },
+  "unicorn": {
+   "name": "Unicorn",
+   "model": "unicorn",
+   "hp": 140,
+   "def": 0,
+   "dmg": [
+    10,
+    12
+   ],
+   "hit": 1.0,
+   "evade": 0.0,
+   "speed": 1.47,
+   "run": 4.2,
+   "swing": 1.6,
+   "reach": 1.9,
+   "level": 9,
+   "aggro": 0,
+   "leash": 20,
+   "respawn": 120,
+   "loot": [],
+   "codex": [
+    "dex",
+    "evade",
+    "int"
+   ],
+   "placeholder": true,
+   "invented": true
+  },
+  "harpy": {
+   "name": "Harpy",
+   "model": "harpy",
+   "hp": 120,
+   "def": 0,
+   "dmg": [
+    12,
+    14
+   ],
+   "hit": 1.0,
+   "evade": 0.1,
+   "speed": 1.4,
+   "run": 4.0,
+   "swing": 1.6,
+   "reach": 1.8,
+   "level": 12,
+   "aggro": 9,
+   "leash": 20,
+   "respawn": 60,
+   "loot": [
+    [
+     "torn_cloth",
+     0.3
+    ],
+    [
+     "pearl",
+     0.04
+    ]
+   ],
+   "codex": [
+    "evade",
+    "dex",
+    "anatomy"
+   ],
+   "placeholder": true,
+   "fly": true,
+   "invented": true
+  },
+  "naga": {
+   "name": "Naga",
+   "model": "naga",
+   "hp": 200,
+   "def": 2,
+   "dmg": [
+    15,
+    17
+   ],
+   "hit": 1.0,
+   "evade": 0.0,
+   "speed": 1.05,
+   "run": 3.0,
+   "swing": 1.6,
+   "reach": 2.2,
+   "level": 14,
+   "aggro": 7,
+   "leash": 20,
+   "respawn": 90,
+   "loot": [
+    [
+     "venom_sac",
+     0.4
+    ],
+    [
+     "siren_scale",
+     0.2
+    ]
+   ],
+   "codex": [
+    "toughness",
+    "herbalism",
+    "evade"
+   ],
+   "placeholder": true,
+   "water": true,
+   "invented": true
+  },
+  "cave_spider": {
+   "name": "Cave Spider",
+   "model": "spider",
+   "hp": 95,
+   "def": 1,
+   "dmg": [
+    11,
+    13
+   ],
+   "hit": 1.0,
+   "evade": 0.0,
+   "speed": 1.15,
+   "run": 3.3,
+   "swing": 1.6,
+   "reach": 1.5,
+   "level": 8,
+   "aggro": 8,
+   "leash": 20,
+   "respawn": 60,
+   "loot": [
+    [
+     "spider_silk",
+     0.6
+    ],
+    [
+     "venom_sac",
+     0.25
+    ]
+   ],
+   "codex": [
+    "evade",
+    "toughness",
+    "herbalism"
+   ]
+  },
+  "goblin_chief": {
+   "name": "Grukk the Goblin Chief",
+   "model": "goblin_chief",
+   "hp": 480,
+   "def": 2,
+   "dmg": [
+    16,
+    18
+   ],
+   "hit": 1.0,
+   "evade": 0.0,
+   "speed": 1.05,
+   "run": 3.0,
+   "swing": 1.6,
+   "reach": 1.7,
+   "level": 11,
+   "aggro": 8,
+   "leash": 24,
+   "respawn": 600,
+   "loot": [
+    [
+     "scrap_iron",
+     1.0
+    ],
+    [
+     "torn_cloth",
+     0.6
+    ],
+    [
+     "pearl",
+     0.2
+    ]
+   ],
+   "codex": [
+    "melee",
+    "toughness",
+    "str"
+   ],
+   "placeholder": true,
+   "boss": true,
+   "back": 1800,
+   "invented": true,
+   "runes": [
+    [
+     "rune_cleave",
+     0.5
+    ],
+    [
+     "rune_taunt",
+     0.25
+    ]
+   ]
+  },
+  "troll_elder": {
+   "name": "Stonejaw the Troll Elder",
+   "model": "troll_elder",
+   "hp": 1100,
+   "def": 4,
+   "dmg": [
+    26,
+    28
+   ],
+   "hit": 1.0,
+   "evade": 0.0,
+   "speed": 0.91,
+   "run": 2.6,
+   "swing": 2.4,
+   "reach": 3.4,
+   "level": 15,
+   "aggro": 9,
+   "leash": 26,
+   "respawn": 600,
+   "loot": [
+    [
+     "leather_scrap",
+     1.0
+    ],
+    [
+     "scrap_iron",
+     0.6
+    ],
+    [
+     "pearl",
+     0.3
+    ]
+   ],
+   "codex": [
+    "toughness",
+    "str",
+    "melee"
+   ],
+   "placeholder": true,
+   "boss": true,
+   "back": 1800,
+   "invented": true,
+   "runes": [
+    [
+     "rune_bash",
+     0.5
+    ],
+    [
+     "rune_cleave",
+     0.25
+    ]
+   ]
+  },
+  "harpy_matriarch": {
+   "name": "Shrike the Harpy Matriarch",
+   "model": "harpy_matriarch",
+   "hp": 700,
+   "def": 1,
+   "dmg": [
+    20,
+    22
+   ],
+   "hit": 1.0,
+   "evade": 0.1,
+   "speed": 1.4,
+   "run": 4.0,
+   "swing": 1.6,
+   "reach": 2.4,
+   "level": 14,
+   "aggro": 10,
+   "leash": 26,
+   "respawn": 600,
+   "loot": [
+    [
+     "torn_cloth",
+     0.6
+    ],
+    [
+     "pearl",
+     0.3
+    ]
+   ],
+   "codex": [
+    "evade",
+    "dex",
+    "anatomy"
+   ],
+   "placeholder": true,
+   "boss": true,
+   "back": 1800,
+   "fly": true,
+   "invented": true,
+   "runes": [
+    [
+     "rune_taunt",
+     0.5
+    ],
+    [
+     "rune_salve",
+     0.25
+    ]
+   ]
+  },
+  "naga_queen": {
+   "name": "Ssythra the Naga Queen",
+   "model": "naga_queen",
+   "hp": 1300,
+   "def": 3,
+   "dmg": [
+    24,
+    26
+   ],
+   "hit": 1.0,
+   "evade": 0.0,
+   "speed": 1.05,
+   "run": 3.0,
+   "swing": 1.8,
+   "reach": 3.0,
+   "level": 16,
+   "aggro": 9,
+   "leash": 26,
+   "respawn": 600,
+   "loot": [
+    [
+     "venom_sac",
+     1.0
+    ],
+    [
+     "siren_scale",
+     0.6
+    ],
+    [
+     "pearl",
+     0.4
+    ]
+   ],
+   "codex": [
+    "toughness",
+    "herbalism",
+    "evade"
+   ],
+   "placeholder": true,
+   "boss": true,
+   "back": 1800,
+   "water": true,
+   "invented": true,
+   "runes": [
+    [
+     "rune_venom",
+     0.5
+    ],
+    [
+     "rune_salve",
+     0.25
+    ]
    ]
   }
  },
@@ -236,6 +806,251 @@
    ],
    "r": 35,
    "n": 5
+  },
+  {
+   "kind": "boar",
+   "at": [
+    207,
+    -2
+   ],
+   "r": 30,
+   "n": 4
+  },
+  {
+   "kind": "boar",
+   "at": [
+    140,
+    -45
+   ],
+   "r": 30,
+   "n": 4
+  },
+  {
+   "kind": "boar",
+   "at": [
+    88,
+    147
+   ],
+   "r": 30,
+   "n": 3
+  },
+  {
+   "kind": "crab",
+   "at": [
+    196,
+    -282
+   ],
+   "r": 25,
+   "n": 4
+  },
+  {
+   "kind": "crab",
+   "at": [
+    138,
+    -599
+   ],
+   "r": 25,
+   "n": 4
+  },
+  {
+   "kind": "crab",
+   "at": [
+    -10,
+    -200
+   ],
+   "r": 25,
+   "n": 3
+  },
+  {
+   "kind": "goblin",
+   "at": [
+    441,
+    -443
+   ],
+   "r": 30,
+   "n": 3
+  },
+  {
+   "kind": "goblin",
+   "at": [
+    640,
+    -600
+   ],
+   "r": 30,
+   "n": 4
+  },
+  {
+   "kind": "troll",
+   "at": [
+    995,
+    -1219
+   ],
+   "r": 35,
+   "n": 2
+  },
+  {
+   "kind": "troll",
+   "at": [
+    1150,
+    -960
+   ],
+   "r": 35,
+   "n": 2
+  },
+  {
+   "kind": "unicorn",
+   "at": [
+    1200,
+    -600
+   ],
+   "r": 40,
+   "n": 3
+  },
+  {
+   "kind": "unicorn",
+   "at": [
+    1000,
+    -450
+   ],
+   "r": 40,
+   "n": 2
+  },
+  {
+   "kind": "harpy",
+   "at": [
+    2000,
+    -500
+   ],
+   "r": 35,
+   "n": 3
+  },
+  {
+   "kind": "harpy",
+   "at": [
+    2180,
+    -400
+   ],
+   "r": 35,
+   "n": 3
+  },
+  {
+   "kind": "naga",
+   "at": [
+    2110,
+    97
+   ],
+   "r": 35,
+   "n": 3
+  },
+  {
+   "kind": "naga",
+   "at": [
+    2250,
+    300
+   ],
+   "r": 35,
+   "n": 2
+  },
+  {
+   "kind": "troll_elder",
+   "at": [
+    1098,
+    -1118
+   ],
+   "r": 15,
+   "n": 1
+  },
+  {
+   "kind": "harpy_matriarch",
+   "at": [
+    2090,
+    -450
+   ],
+   "r": 15,
+   "n": 1
+  },
+  {
+   "kind": "naga_queen",
+   "at": [
+    2180,
+    200
+   ],
+   "r": 15,
+   "n": 1
+  },
+  {
+   "kind": "goblin_brute",
+   "at": [
+    578,
+    -665
+   ],
+   "r": 7,
+   "n": 4,
+   "place": "goblinvillage"
+  },
+  {
+   "kind": "goblin",
+   "at": [
+    578,
+    -644
+   ],
+   "r": 12,
+   "n": 4,
+   "place": "goblinvillage"
+  },
+  {
+   "kind": "goblin_chief",
+   "at": [
+    577,
+    -679
+   ],
+   "r": 4,
+   "n": 1,
+   "place": "goblinvillage"
+  },
+  {
+   "kind": "broodmother",
+   "at": [
+    -283.0,
+    53.0
+   ],
+   "r": 9.5,
+   "n": 1,
+   "y": 10.8,
+   "place": "spidercave"
+  },
+  {
+   "kind": "cave_spider",
+   "at": [
+    -314.0,
+    46.0
+   ],
+   "r": 6.5,
+   "n": 4,
+   "y": 11.6,
+   "place": "spidercave"
+  },
+  {
+   "kind": "cave_spider",
+   "at": [
+    -314.0,
+    10.0
+   ],
+   "r": 5.5,
+   "n": 3,
+   "y": 14.4,
+   "place": "spidercave"
+  },
+  {
+   "kind": "cave_spider",
+   "at": [
+    -268.5,
+    10.0
+   ],
+   "r": 4.5,
+   "n": 3,
+   "y": 14.4,
+   "place": "spidercave"
   }
  ]
 }

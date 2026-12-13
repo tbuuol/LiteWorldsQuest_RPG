@@ -252,3 +252,54 @@ body.touch #bar .place b { line-height: 46px; } body.touch #bar .place .left { l
 #book .thing.rune .slots button { min-width: 24px; padding: 2px 0; border-radius: 4px; border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.06); color: inherit; font: inherit; cursor: pointer; }
 #book .thing.rune .slots button.on { border-color: #f0c66a; background: rgba(201,163,90,.35); }
 body.touch #book .thing.rune .slots button { min-width: 38px; padding: 8px 0; }
+
+/* a boss: its name over a wider bar */
+.nametag.boss { font-size: 14px; color: #ffd08a; }
+.nametag.boss .hpbar { width: 84px; height: 6px; }
+/* a rune scholar's part of the talk panel: the runes one carries, three alike fused into the next rank */
+#talk .fuse { display: none; margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,.18); }
+#talk .fuse.on { display: block; }
+#talk .fuse .sub { font: 600 13px Georgia, 'Times New Roman', serif; letter-spacing: .06em; color: #f0c66a; margin-bottom: 5px; }
+#talk .fuse .none { opacity: .75; }
+#talk .fuse .row { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 3px 0; }
+#talk .fuse .row i { font-style: normal; opacity: .6; font-size: 12px; }
+#talk .fuse .row .go { width: auto; flex: none; padding: 5px 12px; }
+body.touch #talk .fuse .row .go { padding: 11px 14px; }
+
+/* the name of the part of the land one has come into: large and quiet in the upper middle, for 4 s */
+#zone { position: absolute; left: 50%; top: 15%; transform: translateX(-50%); max-width: 90%; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font: 500 34px Georgia, 'Times New Roman', serif; letter-spacing: .12em; color: #f3ead6; text-shadow: 0 1px 3px #000, 0 0 14px rgba(0,0,0,.6);
+  opacity: 0; pointer-events: none; z-index: 25; }
+#zone.on { animation: zonein 4s ease both; }
+@keyframes zonein { 0% { opacity: 0; letter-spacing: .2em; } 18% { opacity: .92; letter-spacing: .12em; } 78% { opacity: .92; } 100% { opacity: 0; } }
+body.touch #zone { font-size: 24px; top: 19%; }
+
+/* town plan (city.js): the clerk's sheet over the view */
+#talk .opt.plan { margin-top: 6px; }
+#townplan { position: absolute; left: 50%; top: 5%; transform: translateX(-50%); z-index: 46; display: none; flex-direction: column;
+  width: min(940px, 94vw); height: min(64vh, 640px); background: rgba(24,18,12,.94); border: 1px solid #6b5a3c; border-radius: 6px;
+  box-shadow: 0 6px 28px rgba(0,0,0,.6); color: #eadfc6; font: 14px Georgia, 'Times New Roman', serif; }
+#townplan.on { display: flex; }
+#townplan .head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 7px 10px; }
+#townplan .title { font: 600 16px Georgia, 'Times New Roman', serif; letter-spacing: .06em; color: #f0c66a; }
+#townplan .counts { display: flex; flex-wrap: wrap; gap: 4px 12px; flex: 1; }
+#townplan .counts .k i { display: inline-block; width: 11px; height: 11px; margin-right: 5px; border: 1px solid rgba(0,0,0,.5); vertical-align: -1px; }
+#townplan .counts .all { opacity: .75; }
+#townplan .x { background: #3a2c1a; color: #eadfc6; border: 1px solid #6b5a3c; border-radius: 4px; padding: 4px 10px; font: inherit; cursor: pointer; }
+#townplan canvas { flex: 1; min-height: 0; width: 100%; display: block; touch-action: none; cursor: grab; background: #d9cba6; }
+#townplan .info { padding: 6px 10px; min-height: 1.4em; }
+body.touch #townplan { top: 2%; width: 96vw; height: 62vh; }
+body.touch #townplan .x { padding: 9px 16px; font-size: 16px; }
+body.touch #talk .opt.plan { padding: 10px 12px; }
+/* dailies: the guild's orders in the talk panel (halls.js round: talk.js) */
+#talk .orders { display: none; margin: 8px 0 4px; padding-top: 8px; border-top: 1px solid rgba(240,198,106,.25); }
+#talk .orders.on { display: block; }
+#talk .orders .sub { font: 600 13px Georgia, 'Times New Roman', serif; letter-spacing: .08em; color: #f0c66a; margin-bottom: 5px; }
+#talk .orders .none { opacity: .7; font-style: italic; }
+#talk .orders .row { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+#talk .orders .row.claimed { opacity: .5; }
+#talk .orders .what { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#talk .orders .what i { font-style: normal; font-size: 12px; opacity: .75; }
+#talk .orders .state { font-style: italic; opacity: .7; }
+#talk .orders .opt.go { flex: none; width: auto; padding: 4px 14px; }
+body.touch #talk .orders .opt.go { padding: 10px 18px; font-size: 15px; }

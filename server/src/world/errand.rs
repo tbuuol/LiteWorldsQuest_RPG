@@ -34,10 +34,11 @@ fn matter_text(q: &Quests, id: &str, m: Matter) -> (String, Vec<Value>) {
 }
 
 /// The marks over villagers as this player is to see them, told if they changed.
-fn tell_marks(q: &Quests, places: &Places, p: &mut Player) {
+/// (Only of places that are awake: who sleeps is not there to be seen.)
+fn tell_marks(q: &Quests, places: &Places, awake: &[bool], p: &mut Player) {
     let mut marks = serde_json::Map::new();
     for (villager, mark) in q.marks(&p.book) {
-        if let Some(n) = places.npcs.iter().find(|n| n.figure == villager) {
+        if let Some(n) = places.npcs.iter().find(|n| n.figure == villager && awake.get(n.zone).copied().unwrap_or(true)) {
             marks.insert(n.id.to_string(), json!(mark));
         }
     }
@@ -59,6 +60,21 @@ impl World {
             }
         }
         self.quests = q;
+    }
+
+    /// The guild's daily orders (they are counted with the quests: without quests there are none).
+    pub fn set_dailies(&mut self, d: Option<crate::quests::Dailies>) {
+        let any = self.places.npcs.iter().any(|n| n.dailies);
+        match (self.quests.as_mut(), d) {
+            (Some(q), Some(d)) => {
+                if !any {
+                    eprintln!("dailies: no villager is a guild master yet (\"dailies\": true)");
+                }
+                q.daily = Some(d);
+            }
+            (None, Some(_)) => eprintln!("dailies: no quests, so no daily orders"),
+            _ => {}
+        }
     }
 
     /// The player speaks to a villager: if it has a quest's matter for this player, it speaks of that (true); else
@@ -98,8 +114,20 @@ impl World {
             options.push(option("bye".into(), "Farewell."));
             (line, options)
         };
-        p.send_text(json!({"t": "talk", "id": id, "name": n.name, "text": text, "options": options}));
-        tell_marks(q, &self.places, p);
+        let mut talk = json!({"t": "talk", "id": id, "name": n.name, "text": text, "options": options});
+        if n.fuses {
+            talk["fuse"] = json!(true);
+        }
+        if n.plots {
+            talk["plots"] = json!(true);
+        }
+        if n.dailies {
+            if let Some(d) = q.daily.as_ref() {
+                talk["dailies"] = d.list(&p.book);
+            }
+        }
+        p.send_text(talk);
+        tell_marks(q, &self.places, &self.awake, p);
         true
     }
 
@@ -162,7 +190,45 @@ impl World {
             p.send_text(json!({"t": "rec", "rec": self.rules.view(&p.book)}));
             self.store.save(&p.key, &p.tag, p.saved());
         }
-        tell_marks(q, &self.places, p);
+        tell_marks(q, &self.places, &self.awake, p);
+    }
+
+    /// The guild's daily orders ({"t": "daily", "id", "do": "take" | "claim"}), with the guild master near: taken, an
+    /// order counts from then on; claimed when done, it pays once. Answer: the day's list anew ({"t": "dailies",
+    /// "list"}), on a claim what was given ({"t": "daily", "id", "s": "done", "got"}) and the book; else why not.
+    pub(super) fn daily(&mut self, conn: u64, id: &str, what: &str) {
+        let tick = self.tick;
+        let Some(p) = self.players.get_mut(&conn) else { return };
+        let Some(d) = self.quests.as_ref().and_then(|q| q.daily.as_ref()) else {
+            return p.send_text(json!({"t": "no", "why": "there are no orders"}));
+        };
+        let awake = &self.awake;
+        let near = self.places.npcs.iter().any(|n| {
+            n.dailies && awake.get(n.zone).copied().unwrap_or(true) && n.anim >> 4 != places::ACT_SLEEP && (n.pos[0] - p.pos[0]).hypot(n.pos[2] - p.pos[2]) <= LEAVE
+        });
+        if !near || p.down_until != 0 {
+            return p.send_text(json!({"t": "no", "why": "the guild master is not with you"}));
+        }
+        let done = match what {
+            "take" => d.take(&mut p.book, id).map(|_| None),
+            "claim" => d.claim(&self.rules, &mut p.book, id).map(Some),
+            _ => Err("take it or claim it".to_string()),
+        };
+        match done {
+            Err(why) => p.send_text(json!({"t": "no", "why": why})),
+            Ok(got) => {
+                if let Some(got) = got {
+                    p.send_text(json!({"t": "daily", "id": id, "s": "done", "got": got}));
+                    p.max = self.rules.max_hp(&p.book);
+                } else {
+                    p.send_text(json!({"t": "daily", "id": id, "s": "on"}));
+                }
+                p.send_text(json!({"t": "dailies", "list": d.list(&p.book)}));
+                (p.learnt, p.rec_at) = (false, tick);
+                p.send_text(json!({"t": "rec", "rec": self.rules.view(&p.book)}));
+                self.store.save(&p.key, &p.tag, p.saved());
+            }
+        }
     }
 
     /// (dev) put a quest where one wants it ({"t": "quest", "id", "set": "on" | "ready" | "done" | "none"}).
@@ -178,14 +244,25 @@ impl World {
         }
         (p.learnt, p.rec_at) = (false, tick);
         p.send_text(json!({"t": "rec", "rec": self.rules.view(&p.book)}));
-        tell_marks(q, &self.places, p);
+        tell_marks(q, &self.places, &self.awake, p);
     }
 
     /// Each tick: a talk ends when the player walks away (or falls); the marks are looked at once a second (what is
     /// to be brought may have come into the bag meanwhile) and at once for one who was never told.
     pub(super) fn errand_tick(&mut self) {
-        let Some(q) = self.quests.as_ref() else { return };
         let tick = self.tick;
+        // the date of the daily orders: looked at once a second; a new day brings a new offer
+        if tick % HZ == 0 {
+            let day = self.date.clone().unwrap_or_else(|| {
+                crate::quests::utc_day(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0))
+            });
+            if let Some(d) = self.quests.as_mut().and_then(|q| q.daily.as_mut()) {
+                if d.set_day(&day) {
+                    eprintln!("dailies: {day}: {}", d.today.iter().map(|i| d.pool[*i].id.as_str()).collect::<Vec<_>>().join(", "));
+                }
+            }
+        }
+        let Some(q) = self.quests.as_ref() else { return };
         for p in self.players.values_mut() {
             if let Some(id) = p.talking {
                 let far = match id.checked_sub(places::NPC_ID0).and_then(|i| self.places.npcs.get(i as usize)) {
@@ -198,7 +275,7 @@ impl World {
                 }
             }
             if p.marks_told.is_none() || tick % HZ == 0 {
-                tell_marks(q, &self.places, p);
+                tell_marks(q, &self.places, &self.awake, p);
             }
         }
     }

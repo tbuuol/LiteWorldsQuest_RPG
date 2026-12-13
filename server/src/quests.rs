@@ -5,6 +5,20 @@
 //! when the quest is handed in (things of the bag that are not worn, and materials). The old game's rule (rpg.js,
 //! questProgress / questTurn): a count never passes its goal; what is brought is taken; the reward is given outright.
 
+//!
+//! The goals a quest may have (quests.json, "goals": [...]), each counted from the moment the quest is taken:
+//!   {"type": "kill", "what": "<kind>", "n": 3}      a creature's kind (rules/creatures.json: "wolf", "spider"), "raider"
+//!                                                    (one of a raid), or a stationed foe's kind (rules/foes.json "kinds":
+//!                                                    "camp_raider", "raider_captain", any boss), felled by the player
+//!   {"type": "have", "item": "<item or material>", "n": 3, "take": true}   owned when handing in; taken if "take"
+//!                                                    (the old game's "bring")
+//!   {"type": "make", "item": "<item or material>" | "weapon", "n": 1}      made at a bench by the player
+//!   {"type": "gather", "kind": "tree" | "herb" | "stone" | "<vein kind>", "n": 5}   takes that gave something
+//!   {"type": "talk", "to": "<villager id>", "say": "<what it says>"}       a word with a villager of any place
+//!   {"type": "reach", "zone": "<id of world/zones.json>"}                  the player comes into that land
+//!   {"type": "reach", "place": "<a place file's id>"}                      the player comes to that place (its box)
+//! "giver" and "turnin" are villager ids of any place. A reward never holds a rune.
+
 use crate::book::{Book, Entry, Rules};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -17,6 +31,8 @@ pub enum Goal {
     Make { item: String, n: u32 },
     Gather { kind: String, n: u32 },
     Talk { to: String, say: String },
+    /// come somewhere: "zone:<id>" or "place:<id>"
+    Reach { at: String },
 }
 
 #[derive(Default)]
@@ -41,6 +57,8 @@ pub struct Quest {
 
 pub struct Quests {
     pub quests: BTreeMap<String, Quest>,
+    /// the guild's daily orders, if the game has any (counted with the quests; their names carry `DAILY` before them)
+    pub daily: Option<Dailies>,
 }
 
 /// A player's standing in one quest (in the book).
@@ -65,6 +83,8 @@ pub enum Ev<'a> {
     /// a thing or material made, and how many of it
     Make(&'a str, u32),
     Gather(&'a str),
+    /// the player came somewhere: "zone:<id>" or "place:<id>"
+    Reach(&'a str),
 }
 
 /// What a villager has to say to a player about a quest.
@@ -83,6 +103,291 @@ pub const BP: &str = "bp:";
 
 fn text(v: &Value, k: &str) -> String {
     v[k].as_str().unwrap_or("").to_string()
+}
+
+/// One goal of a quest or of a daily order, as the data has it.
+fn goal_of(id: &str, g: &Value) -> Result<Goal, String> {
+    let n = |g: &Value| g["n"].as_u64().unwrap_or(1).max(1) as u32;
+    Ok(match g["type"].as_str().unwrap_or("") {
+        "kill" => Goal::Kill { what: text(g, "what"), n: n(g) },
+        "have" => Goal::Have { item: text(g, "item"), n: n(g), take: g["take"].as_bool().unwrap_or(false) },
+        "make" => Goal::Make { item: text(g, "item"), n: n(g) },
+        "gather" => Goal::Gather { kind: text(g, "kind"), n: n(g) },
+        "talk" => Goal::Talk { to: text(g, "to"), say: text(g, "say") },
+        "reach" => match (g["zone"].as_str(), g["place"].as_str()) {
+            (Some(z), _) => Goal::Reach { at: format!("zone:{z}") },
+            (None, Some(p)) => Goal::Reach { at: format!("place:{p}") },
+            _ => return Err(format!("{id}: a reach goal names neither zone nor place")),
+        },
+        other => return Err(format!("{id}: a goal of unknown type '{other}'")),
+    })
+}
+
+// ---- the daily orders of the adventurers' guild -----------------------------------------------------------------------
+// content/core/rules/dailies.json: {"orders": [{"id", "text", "goal": one goal as a quest has them (kill / have with
+// take / gather / make), "reward": {"points": {"<skill|attr>": n}, "items": [[id, n]], "mat": [[id, n]]}}]}. Each real
+// day (the UTC date) three of the pool are on offer, the same for everybody (drawn by the date). A player takes an
+// order at the guild master (a villager with "dailies": true), it counts from then on, and is claimed there once it is
+// done; the book keeps the day's standing (`dq`: {day, o: {id: {p, claimed}}}) and forgets it when the date changes.
+// The list is a list on purpose: later, orders posted by players can stand in it beside these.
+
+pub struct Daily {
+    pub id: String,
+    pub text: String,
+    pub goal: Goal,
+    pub reward: Reward,
+}
+
+pub struct Dailies {
+    pub pool: Vec<Daily>,
+    /// the date the offer is of ("2026-12-13"), and the orders on offer (indexes into the pool)
+    pub day: String,
+    pub today: Vec<usize>,
+}
+
+/// How one of the day's orders stands with a player: it is in the book only once taken.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+pub struct DailyStanding {
+    #[serde(default)]
+    pub p: u32,
+    #[serde(default)]
+    pub claimed: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+pub struct DailyBook {
+    #[serde(default)]
+    pub day: String,
+    #[serde(default)]
+    pub o: BTreeMap<String, DailyStanding>,
+}
+
+impl DailyBook {
+    pub fn is_empty(&self) -> bool {
+        self.o.is_empty()
+    }
+}
+
+/// orders on offer each day
+pub const PER_DAY: usize = 3;
+/// how a daily order is named where quests are named (the "ready" notice)
+pub const DAILY: &str = "daily:";
+
+/// The UTC date of a moment (seconds since 1970) as "YYYY-MM-DD".
+pub fn utc_day(unix: u64) -> String {
+    // (days to a civil date: Howard Hinnant's algorithm)
+    let z = (unix / 86400) as i64 + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+impl Dailies {
+    pub fn load(content: &Path) -> Option<Dailies> {
+        let f = content.join("core/rules/dailies.json");
+        match std::fs::read_to_string(&f).map_err(|e| e.to_string()).and_then(|s| Dailies::of(&s)) {
+            Ok(d) => {
+                eprintln!("dailies: {} orders, {} a day", d.pool.len(), PER_DAY.min(d.pool.len()));
+                Some(d)
+            }
+            Err(e) => {
+                eprintln!("lwq-house: {}: {e}: no daily orders", f.display());
+                None
+            }
+        }
+    }
+
+    pub fn of(s: &str) -> Result<Dailies, String> {
+        let v: Value = serde_json::from_str(s).map_err(|e| e.to_string())?;
+        let mut pool = Vec::new();
+        for o in v["orders"].as_array().ok_or("no orders list")? {
+            let id = text(o, "id");
+            if id.is_empty() || pool.iter().any(|d: &Daily| d.id == id) {
+                return Err(format!("an order without a name of its own ('{id}')"));
+            }
+            let goal = goal_of(&id, &o["goal"])?;
+            if matches!(goal, Goal::Talk { .. } | Goal::Reach { .. }) {
+                return Err(format!("{id}: a daily order is to fell, bring, gather or make"));
+            }
+            let r = &o["reward"];
+            let pairs = |v: &Value| -> Vec<(String, f64)> {
+                v.as_array().into_iter().flatten().filter_map(|x| Some((x.get(0)?.as_str()?.to_string(), x.get(1).and_then(|n| n.as_f64()).unwrap_or(1.0)))).collect()
+            };
+            // (points: a table {skill: n}, or pairs as quests have them)
+            let points = match r["points"].as_object() {
+                Some(t) => t.iter().filter_map(|(k, n)| Some((k.clone(), n.as_f64()?))).collect(),
+                None => pairs(&r["points"]),
+            };
+            let things = pairs(&r["items"]).into_iter().flat_map(|(k, n)| std::iter::repeat(k).take(n.max(0.0) as usize)).collect();
+            let mat = pairs(&r["mat"]).into_iter().map(|(k, n)| (k, n.max(0.0) as u32)).collect();
+            pool.push(Daily { id, text: text(o, "text"), goal, reward: Reward { things, mat, bp: Vec::new(), points } });
+        }
+        Ok(Dailies { pool, day: String::new(), today: Vec::new() })
+    }
+
+    /// The date is this now: a new date brings a new offer (true), drawn by the date alone.
+    pub fn set_day(&mut self, day: &str) -> bool {
+        if self.day == day {
+            return false;
+        }
+        self.day = day.to_string();
+        // (FNV-1a of the date seeds a small generator; a partial shuffle picks the day's orders)
+        let mut s = day.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+        let mut next = || {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (s >> 33) as usize
+        };
+        let mut all: Vec<usize> = (0..self.pool.len()).collect();
+        let n = PER_DAY.min(all.len());
+        for i in 0..n {
+            let j = i + next() % (all.len() - i);
+            all.swap(i, j);
+        }
+        all.truncate(n);
+        self.today = all;
+        true
+    }
+
+    fn at(&self, id: &str) -> Option<&Daily> {
+        self.today.iter().map(|i| &self.pool[*i]).find(|d| d.id == id)
+    }
+
+    /// The book's standing is of today, or it is forgotten.
+    fn fresh(&self, b: &mut Book) {
+        if b.dq.day != self.day {
+            b.dq = DailyBook { day: self.day.clone(), o: BTreeMap::new() };
+        }
+    }
+
+    fn n(g: &Goal) -> u32 {
+        match g {
+            Goal::Kill { n, .. } | Goal::Make { n, .. } | Goal::Gather { n, .. } | Goal::Have { n, .. } => *n,
+            Goal::Talk { .. } | Goal::Reach { .. } => 1,
+        }
+    }
+
+    /// How far a taken order is: what was counted, or (to bring) what the book holds of it now.
+    fn progress(d: &Daily, st: &DailyStanding, b: &Book) -> u32 {
+        match &d.goal {
+            Goal::Have { item, n, .. } => Quests::has(b, item).min(*n),
+            g => st.p.min(Dailies::n(g)),
+        }
+    }
+
+    fn reward_view(r: &Reward) -> Value {
+        let mut items: Vec<(String, u32)> = Vec::new();
+        for t in &r.things {
+            match items.iter_mut().find(|(k, _)| k == t) {
+                Some(e) => e.1 += 1,
+                None => items.push((t.clone(), 1)),
+            }
+        }
+        json!({"points": r.points, "items": items, "mat": r.mat})
+    }
+
+    /// The day's orders as this book stands with them: [{id, text, p, n, taken, done, claimed, reward}].
+    pub fn list(&self, b: &Book) -> Value {
+        let today = b.dq.day == self.day;
+        Value::Array(
+            self.today
+                .iter()
+                .map(|i| {
+                    let d = &self.pool[*i];
+                    let st = b.dq.o.get(&d.id).filter(|_| today);
+                    let (n, p) = (Dailies::n(&d.goal), st.map_or(0, |st| if st.claimed { Dailies::n(&d.goal) } else { Dailies::progress(d, st, b) }));
+                    json!({"id": d.id, "text": d.text, "p": p, "n": n, "taken": st.is_some(), "done": st.is_some() && p >= n,
+                           "claimed": st.is_some_and(|st| st.claimed), "reward": Dailies::reward_view(&d.reward)})
+                })
+                .collect(),
+        )
+    }
+
+    pub fn take(&self, b: &mut Book, id: &str) -> Result<(), String> {
+        let Some(d) = self.at(id) else { return Err("that order is not on the board today".into()) };
+        self.fresh(b);
+        if b.dq.o.contains_key(&d.id) {
+            return Err("you have that order already".into());
+        }
+        b.dq.o.insert(d.id.clone(), DailyStanding::default());
+        Ok(())
+    }
+
+    /// A done order is claimed: what was to be brought is taken, the reward given, once. What was given
+    /// ({things, mat, points}), or why not.
+    pub fn claim(&self, rules: &Rules, b: &mut Book, id: &str) -> Result<Value, String> {
+        let Some(d) = self.at(id) else { return Err("that order is not on the board today".into()) };
+        self.fresh(b);
+        let Some(st) = b.dq.o.get(&d.id).cloned() else { return Err("you have not taken that order".into()) };
+        if st.claimed {
+            return Err("that order is paid already".into());
+        }
+        if Dailies::progress(d, &st, b) < Dailies::n(&d.goal) {
+            return Err("it is not done yet".into());
+        }
+        if let Goal::Have { item, n, take: true } = &d.goal {
+            Quests::take_from(b, item, *n);
+        }
+        let (mut things, mut mat, mut points) = (Vec::new(), Vec::new(), Vec::new());
+        for t in &d.reward.things {
+            match rules.material(t) {
+                Some(true) => {
+                    *b.mat.entry(t.clone()).or_insert(0) += 1;
+                    mat.push(json!([t, 1]));
+                }
+                // (no order pays a rune: they are taken from the mighty)
+                Some(false) if !rules.item(t).is_some_and(|it| it["rune"].as_bool() == Some(true) || it["rune"].is_string()) => {
+                    b.bag.push(Entry(b.n, t.clone(), Value::Null));
+                    b.n += 1;
+                    things.push(json!(t));
+                }
+                _ => {}
+            }
+        }
+        for (m, n) in &d.reward.mat {
+            if rules.material(m) == Some(true) && *n > 0 {
+                *b.mat.entry(m.clone()).or_insert(0) += n;
+                mat.push(json!([m, n]));
+            }
+        }
+        for (k, n) in &d.reward.points {
+            rules.add_points(b, k, *n);
+            points.push(json!([k, n]));
+        }
+        b.dq.o.insert(d.id.clone(), DailyStanding { p: Dailies::n(&d.goal), claimed: true });
+        Ok(json!({"things": things, "mat": mat, "points": points}))
+    }
+
+    /// Something happened: the taken orders of today that ask for it count it. Whether anything was counted, and
+    /// the orders it brought to their goal.
+    fn count(&self, rules: &Rules, b: &mut Book, ev: &Ev) -> (bool, Vec<String>) {
+        if b.dq.o.is_empty() || b.dq.day != self.day {
+            return (false, Vec::new());
+        }
+        let (mut any, mut met) = (false, Vec::new());
+        for i in &self.today {
+            let d = &self.pool[*i];
+            let Some(st) = b.dq.o.get_mut(&d.id).filter(|st| !st.claimed) else { continue };
+            let (n, by) = match (&d.goal, ev) {
+                (Goal::Kill { what, n }, Ev::Kill(k)) if what == k => (*n, 1),
+                (Goal::Make { item, n }, Ev::Make(k, made)) if item == k || (item == "weapon" && rules.item(k).is_some_and(|it| it["dmg"].is_array())) => (*n, *made),
+                (Goal::Gather { kind, n }, Ev::Gather(k)) if kind == k => (*n, 1),
+                _ => continue,
+            };
+            if st.p < n {
+                st.p = (st.p + by).min(n);
+                any = true;
+                if st.p >= n {
+                    met.push(d.id.clone());
+                }
+            }
+        }
+        (any, met)
+    }
 }
 
 impl Quests {
@@ -105,17 +410,9 @@ impl Quests {
         let table = v["quests"].as_object().ok_or("no quests table")?;
         let mut quests = BTreeMap::new();
         for (id, q) in table {
-            let n = |g: &Value| g["n"].as_u64().unwrap_or(1).max(1) as u32;
             let mut goals = Vec::new();
             for g in q["goals"].as_array().into_iter().flatten() {
-                goals.push(match g["type"].as_str().unwrap_or("") {
-                    "kill" => Goal::Kill { what: text(g, "what"), n: n(g) },
-                    "have" => Goal::Have { item: text(g, "item"), n: n(g), take: g["take"].as_bool().unwrap_or(false) },
-                    "make" => Goal::Make { item: text(g, "item"), n: n(g) },
-                    "gather" => Goal::Gather { kind: text(g, "kind"), n: n(g) },
-                    "talk" => Goal::Talk { to: text(g, "to"), say: text(g, "say") },
-                    other => return Err(format!("{id}: a goal of unknown type '{other}'")),
-                });
+                goals.push(goal_of(id, g)?);
             }
             let pairs = |v: &Value| -> Vec<(String, f64)> {
                 v.as_array().into_iter().flatten().filter_map(|x| Some((x.get(0)?.as_str()?.to_string(), x.get(1).and_then(|n| n.as_f64()).unwrap_or(1.0)))).collect()
@@ -145,7 +442,7 @@ impl Quests {
                 },
             );
         }
-        Ok(Quests { quests })
+        Ok(Quests { quests, daily: None })
     }
 
     pub fn state(&self, b: &Book, id: &str) -> State {
@@ -164,13 +461,31 @@ impl Quests {
         b.mat.get(item).copied().unwrap_or(0) + b.bag.iter().filter(|e| e.1 == item && !b.eq.values().any(|u| *u == e.0)).count() as u32
     }
 
+    /// What is brought is taken: materials first, then things of the bag that are not worn.
+    fn take_from(b: &mut Book, item: &str, n: u32) {
+        let mut left = n;
+        if let Some(m) = b.mat.get_mut(item) {
+            let d = left.min(*m);
+            *m -= d;
+            left -= d;
+            if *m == 0 {
+                b.mat.remove(item);
+            }
+        }
+        while left > 0 {
+            let Some(i) = b.bag.iter().position(|e| e.1 == *item && !b.eq.values().any(|u| *u == e.0)) else { break };
+            b.bag.remove(i);
+            left -= 1;
+        }
+    }
+
     /// Is every goal that is counted met (kills, takes, things made, words)?
     fn counted(q: &Quest, st: &Standing) -> bool {
         q.goals.iter().enumerate().all(|(i, g)| {
             let have = st.p.get(i).copied().unwrap_or(0);
             match g {
                 Goal::Kill { n, .. } | Goal::Make { n, .. } | Goal::Gather { n, .. } => have >= *n,
-                Goal::Talk { .. } => have >= 1,
+                Goal::Talk { .. } | Goal::Reach { .. } => have >= 1,
                 Goal::Have { .. } => true,
             }
         })
@@ -201,6 +516,7 @@ impl Quests {
                     // (the old game's "any weapon": a thing that deals damage)
                     (Goal::Make { item, n }, Ev::Make(k, made)) if item == k || (item == "weapon" && rules.item(k).is_some_and(|it| it["dmg"].is_array())) => (*n, *made),
                     (Goal::Gather { kind, n }, Ev::Gather(k)) if kind == k => (*n, 1),
+                    (Goal::Reach { at }, Ev::Reach(k)) if at == k => (1, 1),
                     _ => continue,
                 };
                 if st.p[i] < n {
@@ -214,6 +530,11 @@ impl Quests {
                     met.push(id.clone());
                 }
             }
+        }
+        if let Some(d) = &self.daily {
+            let (counted, done) = d.count(rules, b, &ev);
+            any |= counted;
+            met.extend(done.into_iter().map(|id| format!("{DAILY}{id}")));
         }
         (any, met)
     }
@@ -287,20 +608,7 @@ impl Quests {
         let q = &self.quests[id];
         for g in &q.goals {
             let Goal::Have { item, n, take: true } = g else { continue };
-            let mut left = *n;
-            if let Some(m) = b.mat.get_mut(item) {
-                let d = left.min(*m);
-                *m -= d;
-                left -= d;
-                if *m == 0 {
-                    b.mat.remove(item);
-                }
-            }
-            while left > 0 {
-                let Some(i) = b.bag.iter().position(|e| e.1 == *item && !b.eq.values().any(|u| *u == e.0)) else { break };
-                b.bag.remove(i);
-                left -= 1;
-            }
+            Quests::take_from(b, item, *n);
         }
         let (mut things, mut mat, mut bp, mut points) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for t in &q.reward.things {
@@ -310,8 +618,11 @@ impl Quests {
                     mat.push(json!([t, 1]));
                 }
                 Some(false) => {
-                    // (a rune comes at its first rank, as one made does)
-                    let extra = if rules.item(t).is_some_and(|it| it["rune"].as_bool() == Some(true) || it["rune"].is_string()) { json!({"rk": 1, "rx": 0}) } else { Value::Null };
+                    // (no quest gives a rune: they are taken from the mighty; should the data still name one, it is left out)
+                    if rules.item(t).is_some_and(|it| it["rune"].as_bool() == Some(true) || it["rune"].is_string()) {
+                        continue;
+                    }
+                    let extra = Value::Null;
                     b.bag.push(Entry(b.n, t.clone(), extra));
                     b.n += 1;
                     things.push(json!(t));
@@ -348,7 +659,7 @@ impl Quests {
             "ready" => {
                 let p = q.goals.iter().map(|g| match g {
                     Goal::Kill { n, .. } | Goal::Make { n, .. } | Goal::Gather { n, .. } => *n,
-                    Goal::Talk { .. } => 1,
+                    Goal::Talk { .. } | Goal::Reach { .. } => 1,
                     Goal::Have { .. } => 0,
                 });
                 b.q.insert(id.to_string(), Standing { s: "on".into(), p: p.collect() })
@@ -377,6 +688,122 @@ pub mod tests {
 
     pub fn quests() -> Quests {
         Quests::of(RULES).unwrap()
+    }
+
+    const ORDERS: &str = r#"{"orders": [
+        {"id": "a", "text": "Fell two boars.", "goal": {"type": "kill", "what": "boar", "n": 2}, "reward": {"points": {"sword": 0.5}, "items": [["copper_sword", 1], ["rune_heavy", 1]]}},
+        {"id": "b", "text": "Bring two logs.", "goal": {"type": "have", "item": "oak_log", "n": 2, "take": true}, "reward": {"mat": [["scrap_iron", 3]]}},
+        {"id": "c", "text": "Fell wood.", "goal": {"type": "gather", "kind": "tree", "n": 2}, "reward": {}},
+        {"id": "d", "text": "Fell a wolf.", "goal": {"type": "kill", "what": "wolf", "n": 1}, "reward": {}},
+        {"id": "e", "text": "Make a bar.", "goal": {"type": "make", "item": "copper_bar", "n": 1}, "reward": {}},
+        {"id": "f", "text": "Fell spiders.", "goal": {"type": "kill", "what": "spider", "n": 3}, "reward": {}},
+        {"id": "g", "text": "Bring iron.", "goal": {"type": "have", "item": "scrap_iron", "n": 1, "take": true}, "reward": {}}]}"#;
+
+    #[test]
+    fn the_date_is_told_as_a_date() {
+        assert_eq!((utc_day(0), utc_day(86399), utc_day(86400), utc_day(951782400), utc_day(1797120000)), ("1970-01-01".into(), "1970-01-01".into(), "1970-01-02".into(), "2000-02-29".into(), "2026-12-13".to_string()));
+    }
+
+    #[test]
+    fn three_orders_a_day_the_same_for_all_and_others_another_day() {
+        assert!(Dailies::of(r#"{"orders": [{"id": "x", "goal": {"type": "talk", "to": "bram"}}]}"#).is_err());
+        assert!(Dailies::of(r#"{"orders": [{"id": "x", "goal": {"type": "kill", "what": "wolf"}}, {"id": "x", "goal": {"type": "kill", "what": "wolf"}}]}"#).is_err());
+        let (mut d, mut e) = (Dailies::of(ORDERS).unwrap(), Dailies::of(ORDERS).unwrap());
+        assert!(d.set_day("2026-12-13") && !d.set_day("2026-12-13") && e.set_day("2026-12-13"));
+        let ids = |d: &Dailies| d.today.iter().map(|i| d.pool[*i].id.clone()).collect::<Vec<_>>();
+        assert_eq!((ids(&d).len(), ids(&d)), (3, ids(&e)));
+        let mut seen = std::collections::BTreeSet::new();
+        for day in 1..=28 {
+            assert!(e.set_day(&format!("2026-11-{day:02}")));
+            let mut t = ids(&e);
+            seen.insert(t.clone());
+            t.sort();
+            t.dedup();
+            assert_eq!(t.len(), 3, "three different orders");
+        }
+        assert!(seen.len() > 10, "the offer changes with the date ({} offers in 28 days)", seen.len());
+    }
+
+    #[test]
+    fn an_order_is_taken_counted_claimed_once_and_gone_the_next_day() {
+        let r = crate::craft::tests::rules();
+        let mut q = quests();
+        let mut d = Dailies::of(ORDERS).unwrap();
+        d.day = "2026-12-13".into();
+        d.today = vec![0, 1, 2];
+        q.daily = Some(d);
+        let d = || q.daily.as_ref().unwrap();
+        let mut b = r.fresh();
+        let at = |b: &Book, id: &str| d().list(b).as_array().unwrap().iter().find(|o| o["id"] == id).unwrap().clone();
+        assert_eq!(at(&b, "a"), json!({"id": "a", "text": "Fell two boars.", "p": 0, "n": 2, "taken": false, "done": false, "claimed": false,
+            "reward": {"points": [["sword", 0.5]], "items": [["copper_sword", 1], ["rune_heavy", 1]], "mat": []}}));
+        // not taken: nothing counts, nothing is claimed; not of today: not to be taken
+        assert_eq!(q.note(&r, &mut b, Ev::Kill("boar")), (false, vec![]));
+        assert_eq!((d().claim(&r, &mut b, "a").unwrap_err().as_str(), d().take(&mut b, "d").unwrap_err().as_str()), ("you have not taken that order", "that order is not on the board today"));
+        d().take(&mut b, "a").unwrap();
+        assert!(d().take(&mut b, "a").is_err());
+        assert_eq!(b.dq, DailyBook { day: "2026-12-13".into(), o: [("a".to_string(), DailyStanding::default())].into() });
+        // counted, never past the goal; met: told with the quests' notices under "daily:<id>"
+        assert_eq!(q.note(&r, &mut b, Ev::Kill("wolf")), (false, vec![]));
+        assert_eq!(q.note(&r, &mut b, Ev::Kill("boar")), (true, vec![]));
+        assert_eq!((at(&b, "a")["p"].clone(), d().claim(&r, &mut b, "a").unwrap_err()), (json!(1), "it is not done yet".to_string()));
+        assert_eq!(q.note(&r, &mut b, Ev::Kill("boar")), (true, vec!["daily:a".to_string()]));
+        assert_eq!(q.note(&r, &mut b, Ev::Kill("boar")), (false, vec![]));
+        assert_eq!((at(&b, "a")["p"].clone(), at(&b, "a")["done"].clone()), (json!(2), json!(true)));
+        // claimed once: the sword and the points, never the rune
+        let (bag, sword) = (b.bag.len(), b.sk.get("sword").copied().unwrap_or(0.0));
+        assert_eq!(d().claim(&r, &mut b, "a").unwrap(), json!({"things": ["copper_sword"], "mat": [], "points": [["sword", 0.5]]}));
+        assert_eq!((b.bag.len(), b.bag.last().unwrap().1.as_str(), b.sk["sword"] - sword), (bag + 1, "copper_sword", 0.5));
+        assert_eq!((d().claim(&r, &mut b, "a").unwrap_err().as_str(), at(&b, "a")["claimed"].clone()), ("that order is paid already", json!(true)));
+        // to bring: what the book holds counts, and is taken on the claim
+        d().take(&mut b, "b").unwrap();
+        b.mat.insert("oak_log".into(), 1);
+        assert_eq!((at(&b, "b")["p"].clone(), at(&b, "b")["done"].clone()), (json!(1), json!(false)));
+        b.mat.insert("oak_log".into(), 5);
+        assert_eq!(d().claim(&r, &mut b, "b").unwrap(), json!({"things": [], "mat": [["scrap_iron", 3]], "points": []}));
+        assert_eq!((b.mat["oak_log"], b.mat["scrap_iron"]), (3, 3));
+        // gathering counts by the work's kind
+        d().take(&mut b, "c").unwrap();
+        assert_eq!(q.note(&r, &mut b, Ev::Gather("tree")), (true, vec![]));
+        // the next day: yesterday's standing counts no more and is dropped with the first take
+        let mut q = q;
+        let d2 = q.daily.as_mut().unwrap();
+        d2.day = "2026-12-14".into();
+        assert_eq!(q.note(&r, &mut b, Ev::Gather("tree")), (false, vec![]));
+        let d = q.daily.as_ref().unwrap();
+        assert!(d.list(&b).as_array().unwrap().iter().all(|o| o["taken"] == false && o["p"] == 0 && o["claimed"] == false));
+        d.take(&mut b, "a").unwrap();
+        assert_eq!(b.dq, DailyBook { day: "2026-12-14".into(), o: [("a".to_string(), DailyStanding::default())].into() });
+        // the book keeps it, and one without orders keeps nothing
+        let kept: Book = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
+        assert_eq!(kept.dq, b.dq);
+        assert!(!serde_json::to_string(&r.fresh()).unwrap().contains("dq"));
+    }
+
+    /// The shipped orders (LWQ_CONTENT): they read, and name only things and kinds the game has.
+    #[test]
+    #[ignore]
+    fn the_shipped_orders_name_what_there_is() {
+        let Ok(dir) = std::env::var("LWQ_CONTENT") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        let d = Dailies::load(&dir).expect("dailies.json");
+        let r = Rules::load(&dir).unwrap();
+        let read = |f: &str| serde_json::from_str::<Value>(&std::fs::read_to_string(dir.join(f)).unwrap()).unwrap();
+        let (creatures, foes, gather) = (read("core/rules/creatures.json"), read("core/rules/foes.json"), read("core/rules/gather.json"));
+        assert!(d.pool.len() >= 12);
+        for o in &d.pool {
+            match &o.goal {
+                Goal::Kill { what, .. } => assert!(what == "raider" || creatures["kinds"][what].is_object() || foes["kinds"][what].is_object(), "{}: no kind {what}", o.id),
+                Goal::Have { item, take, .. } => assert!(r.item(item).is_some() && *take, "{}: no item {item}", o.id),
+                Goal::Gather { kind, .. } => assert!(gather["kinds"][kind].is_object() || ["tree", "herb", "stone"].contains(&kind.as_str()), "{}: no kind {kind}", o.id),
+                _ => {}
+            }
+            for t in o.reward.things.iter().chain(o.reward.mat.iter().map(|m| &m.0)) {
+                let it = r.item(t).unwrap_or_else(|| panic!("{}: no item {t}", o.id));
+                assert!(it["rune"].is_null(), "{}: pays a rune", o.id);
+            }
+            assert!(o.reward.points.iter().all(|(k, n)| *n > 0.0 && *n <= 3.0 && !k.is_empty()), "{}: points", o.id);
+        }
     }
 
     #[test]
@@ -424,6 +851,14 @@ pub mod tests {
         b.mat.insert("oak_log".into(), 5);
         q.hand_in(&r, &mut b, "b_wood", |_| true).unwrap();
         assert_eq!(b.mat["oak_log"], 3);
+        // a goal to come somewhere: a land or a place, counted once
+        let q2 = Quests::of(r#"{"quests": {"c": {"giver": "bram", "goals": [{"type": "reach", "zone": "cove"}, {"type": "reach", "place": "camp"}], "reward": {}}}}"#).unwrap();
+        q2.take(&mut b, "c").unwrap();
+        assert_eq!(q2.note(&r, &mut b, Ev::Reach("zone:beach")), (false, vec![]));
+        assert_eq!(q2.note(&r, &mut b, Ev::Reach("zone:cove")), (true, vec![]));
+        assert_eq!(q2.note(&r, &mut b, Ev::Reach("place:camp")), (true, vec!["c".to_string()]));
+        assert!(q2.ready(&b, "c") && Quests::of(r#"{"quests": {"c": {"giver": "bram", "goals": [{"type": "reach"}]}}}"#).is_err());
+        b.q.remove("c");
         // kept and read back
         let back: Book = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
         assert_eq!(back.q, b.q);

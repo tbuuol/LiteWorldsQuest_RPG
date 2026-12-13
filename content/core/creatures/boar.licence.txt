@@ -1,0 +1,3 @@
+Source: https://poly.pizza/m/a8PIIYwF7r (Bull, by Quaternius): a bull without its horns, dyed brown, stands in for the boar
+Licence: CC0 1.0 (as stated on the model page at poly.pizza, fetched 2026-12-12; see /state/log/lwq-modelle-2026-12-12.md)
+A placeholder: it stands in until the game has a model of its own look.

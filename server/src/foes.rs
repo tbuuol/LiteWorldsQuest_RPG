@@ -21,6 +21,9 @@ fn half() -> f32 {
 fn eight() -> f32 {
     8.0
 }
+fn twelve() -> f32 {
+    12.0
+}
 fn eight_of() -> usize {
     8
 }
@@ -82,6 +85,18 @@ pub struct Kind {
     /// (a guard) it goes for raiders within this of where it stood when the fight took it (metres)
     #[serde(default = "eight")]
     pub leash: f32,
+    /// (a kind stationed at a place) one of the mighty: it leaves runes
+    #[serde(default)]
+    pub boss: bool,
+    /// (a boss) the runes it may leave: [the rune's thing, chance], each rolled for itself; they come at rank 1
+    #[serde(default)]
+    pub runes: Vec<(String, f64)>,
+    /// (a kind stationed at a place) it goes for a player this near (metres)
+    #[serde(default = "twelve")]
+    pub aggro: f32,
+    /// (a kind stationed at a place) what the client draws it as, where it is no person of the kit
+    #[serde(default)]
+    pub model: Value,
 }
 
 /// how raids come: only between the hours hours[0] and hours[1] of the game's day (the night: 20 to 6); the first
@@ -107,6 +122,9 @@ pub struct Foes {
     pub raider: Kind,
     pub guard: Kind,
     pub raid: Raid,
+    /// the kinds stationed at places (a place file's "foes" name them): a raider's fields, and name, boss, runes
+    #[serde(default)]
+    pub kinds: std::collections::BTreeMap<String, Kind>,
 }
 
 impl Raid {
@@ -137,7 +155,7 @@ impl Foes {
 
     pub fn of(s: &str) -> Result<Foes, String> {
         let f: Foes = serde_json::from_str(s).map_err(|e| e.to_string())?;
-        for (what, k) in [("raider", &f.raider), ("guard", &f.guard)] {
+        for (what, k) in [("raider", &f.raider), ("guard", &f.guard)].into_iter().chain(f.kinds.iter().map(|(id, k)| (id.as_str(), k))) {
             if !(k.hp > 0.0 && k.speed > 0.0 && k.swing > 0.0 && k.reach > 0.0 && k.dmg[0] <= k.dmg[1]) {
                 return Err(format!("{what}: hp, speed, swing and reach must be more than 0, dmg lowest first"));
             }

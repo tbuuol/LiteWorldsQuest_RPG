@@ -6,7 +6,7 @@
 // how far the whole is when a step reports (the loaders say these lines)
 const STEPS = [
   ['Lighting the sky', 2], ['Loading the land', 5], ['Painting the land', 11], ['Shading the hollows', 16],
-  ['Loading the materials', 21], ['Growing the forest', 26], ['Scattering stones', 46], ['Raising Blockshire', 50],
+  ['Loading the materials', 21], ['Growing the forest', 26], ['Scattering stones', 46], ['Raising the places', 50],
   ['Knocking at the house', 55], ['Raising the land', 58], ['Waking the villagers', 76], ['Preparing the light', 88],
   ['Settling in', 93],
 ];

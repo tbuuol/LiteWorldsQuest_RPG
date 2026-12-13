@@ -332,7 +332,8 @@ export async function createSky(scene, renderer, contentBase) {
   const lightDir = new THREE.Vector3();       // where the scene's light comes from (sun or moon)
   const lightCol = new THREE.Color(), ambient = new THREE.Color();
   const eq = new THREE.Matrix3(), eqInv = new THREE.Matrix3();
-  let auroraForce = null, weather = null, flash = 0;
+  const caveAmb = new THREE.Color(0.035, 0.05, 0.05), caveSky = new THREE.Color(0.36, 0.5, 0.5), caveGround = new THREE.Color(0.2, 0.24, 0.24), caveFog = new THREE.Color(0.006, 0.01, 0.011);   // cave.js
+  let auroraForce = null, weather = null, flash = 0, underK = 0;   // underK: how far under the land the eye is (cave.js)
   const snapR = new THREE.Vector3(), snapU = new THREE.Vector3(), snapP = new THREE.Vector3();
   let shadowR = 70, shadowSize = 0, baseFog = 0.0016, sunAlt = 30, dark = 0, lastBake = { alt: 999, at: -1e9 }, sky = null;
 
@@ -427,7 +428,14 @@ export async function createSky(scene, renderer, contentBase) {
     // haze: the horizon's colour, a little of the zenith's
     fogColor.copy(hor).lerp(zen, 0.25); scene.fog.color.copy(fogColor);
     // the eye opens in the dark
-    renderer.toneMappingExposure = 0.72 + 0.28 * dark;
+    if (underK > 0) {   // cave.js: under the land no sun, no sky's light: a faint light of its own, the haze dark
+      const u = underK;
+      sun.intensity *= 1 - u; lightCol.multiplyScalar(1 - u); ambient.lerp(caveAmb, u);
+      hemi.color.lerp(caveSky, u); hemi.groundColor.lerp(caveGround, u); hemi.intensity += (0.34 - hemi.intensity) * u;
+      scene.environmentIntensity *= 1 - 0.92 * u;
+      fogColor.lerp(caveFog, u); scene.fog.color.copy(fogColor);
+    }
+    renderer.toneMappingExposure = 0.72 + 0.28 * Math.max(dark, underK);
     // clouds lit by what lights them now
     clouds.u.uTime.value = t % 100000; clouds.u.sunDir.value.copy(lightDir);
     clouds.u.uLitCol.value.setRGB(0.93, 0.92, 0.90).lerp(new THREE.Color(1.0, 0.62, 0.42), dome.u.uGlowK.value * 0.8).multiplyScalar(0.06 + 0.94 * (1 - dark)).add(new THREE.Color(0.16, 0.19, 0.25).multiplyScalar(moonLight * dark));
@@ -467,6 +475,8 @@ export async function createSky(scene, renderer, contentBase) {
     /** fn runs right before the shadow picture is drawn (after the picture's own list of things is made) */
     onShadowPass(fn) { const um = sun.shadow.updateMatrices.bind(sun.shadow); sun.shadow.updateMatrices = (l) => { fn(); um(l); }; },
     setFog(density) { baseFog = density; scene.fog.density = density; },
+    /** cave.js: how far under the land the eye is (0 .. 1): sun and sky's light go, the haze turns dark */
+    setUnder(k) { underK = Math.max(0, Math.min(1, k || 0)); },
     /** (dev) northern lights: 0..1, or null for the clock's choice */
     setAurora(v) { auroraForce = v; },
     // t: the world clock in seconds
@@ -474,6 +484,7 @@ export async function createSky(scene, renderer, contentBase) {
     follow(p) {
       // the haze lies in the valleys: from up high one sees far
       scene.fog.density = baseFog * (weather ? weather.fog : 1) * (1 - 0.65 * THREE.MathUtils.smoothstep(p.y, 40, 260)) * mistAt(sunAlt);
+      if (underK > 0) scene.fog.density += (0.016 - scene.fog.density) * underK;   // cave.js: the dark some way off, whatever the weather above
       // The shadow picture goes along with the player, but only in whole steps of its own grain (one texel, seen from
       // the light): moved by fractions, every shadow edge would be cut anew each frame and flicker while one walks.
       snapP.set(p.x, p.y, p.z);

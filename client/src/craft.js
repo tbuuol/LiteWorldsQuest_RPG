@@ -39,7 +39,7 @@ export function createCraft({ contentBase, net, nameOf, touch = false, blocked =
   }
 
   function paintMake() {
-    const all = Object.entries((rules && rules.recipes) || {}).filter(([, r]) => r && r.station === bench.kind);
+    const all = Object.entries((rules && rules.recipes) || {}).filter(([, r]) => r && r.station === bench.kind && r.station !== 'rune');   // (runes are made nowhere: they are won from bosses, and a scholar fuses them)
     if (!rules) { list.appendChild(el('div', 'stat', 'Nothing can be made here yet.')); return; }
     if (!all.length) { list.appendChild(el('div', 'stat', 'Nothing is made at this bench.')); return; }
     const known = new Set(KINDS.map(k => k[0]));

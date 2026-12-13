@@ -1,0 +1,3 @@
+Source: made in tools/bake/creatures.py (build_crab) from simple shapes
+Licence: made for this game: CC0
+A placeholder: it stands in until the game has a model of its own look.

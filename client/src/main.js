@@ -27,7 +27,7 @@ import { createBoot } from './boot.js';
 import { createQuality, firstLevel, LEVELS } from './quality.js';
 import { createMenu } from './menu.js';
 import { createBook } from './book.js';
-import { createBar } from './bar.js';
+import { createBar, roman } from './bar.js';
 import { createTalk } from './talk.js';
 import { createDummies, createFloats, createPulses } from './fight.js';
 import { createVeins } from './veins.js';
@@ -35,6 +35,7 @@ import { createGather } from './gather.js';
 import { createLand } from './land.js';
 import { createCraft } from './craft.js';
 import { createGrade } from './grade.js';
+import { underground } from './cave.js';   // cave.js
 import { setCanopy, moodFrame, canopyU } from './mood.js';
 import { createWater } from './water.js';
 import { wind } from './wind.js';
@@ -156,9 +157,16 @@ async function start() {
   };
   const floats = createFloats($('#hud'), camera);         // the numbers over what was struck
   const pulses = createPulses(scene);                     // a healing's light
-  places.setRenderer(renderer);   // the fire's sparks and smoke: how big a point is on this screen
-  grass.setMask(places.mask);
+  places.setRenderer(renderer);
+  places.setSea((x, z) => water.height(x, z));                       // what floats rides the waves
+  if (places.ships.length) water.setHull(places.ships[0].waterline);   // no sea inside the ship
+  const carried = [];                                                // who is aboard, moved with the ship for the picture   // the fire's sparks and smoke: how big a point is on this screen
+  // where nothing grows (houses, hearths, a cave's mouth): every place has its picture; the grass reads the nearest
+  let grassTile = places.mask ? places.mask.near(0, 0) : null;
+  grass.setMask(grassTile);
   clutter.setMask(places.mask); herbs.setMask(places.mask);   // no ferns or dead wood inside houses
+  // no tree stands in a hole of the land (a cave's mouth): taken away as a felled one is, without a stump
+  if (places.levels.holes.length) { const ids = []; for (let i = 0; i < flora.count; i++) { const t = flora.tree(i); if (t && places.levels.hole(t.x, t.z)) ids.push(i); } if (ids.length) flora.setGone(ids, true, NaN, null); }
   const land = createLand(floraMeta.solid, flora, clutter);   // trunks, rocks and logs stand in one's way (land.js)
   const remotes = createRemotes(scene, camera, $('#hud'), CONTENT, ground, places);
   const things = createThings(scene);   // what lies where someone set it down (the house says)
@@ -213,6 +221,8 @@ async function start() {
 
   // a conversation with a villager (talk.js): what it says and what one may answer; the keys do not walk meanwhile
   const talk = createTalk({ net: { choose: (id, k) => net.choose(id, k) }, touch: TOUCH,
+    fuse: { is: id => remotes.fuses(id), groups: () => book.runeGroups(), go: (who, uid) => net.fuse(who, uid) },   // a rune scholar's part of the panel
+    daily: { go: (id, what) => net.daily(id, what), reward: r => book.rewardText(r) },   // dailies: a guild master's part of the panel
     onOpen: () => { player.setTyping(true); document.exitPointerLock && document.exitPointerLock(); },
     onClose: () => player.setTyping(downed) });
 
@@ -236,6 +246,16 @@ async function start() {
   let me = null, player = null, closed = null, myLook = null;
   let myHold = null, drawnNow = true, setDrawn = on => { drawnNow = !!on; }, blockOff = () => {};   // what the own hands hold, out or put away (set up with the hands below)
   // the own health (the house keeps it: welcome.hp, then 'hp'), shown once known
+  const zoneEl = document.createElement('div'); zoneEl.id = 'zone'; $('#hud').appendChild(zoneEl);
+  let zoneTimer = 0;
+  function showZone(name) {
+    name = typeof name === 'string' ? name.trim().slice(0, 60) : '';
+    book.zone(name);
+    clearTimeout(zoneTimer); zoneEl.classList.remove('on');
+    if (!name) return;
+    zoneEl.textContent = name; void zoneEl.offsetWidth; zoneEl.classList.add('on');   // (4 s: in, stay, out; hud.css)
+    zoneTimer = setTimeout(() => zoneEl.classList.remove('on'), 4000);
+  }
   const hpEl = document.createElement('div'); hpEl.id = 'hp'; hpEl.append(document.createElement('i'), document.createElement('span')); $('#hud').appendChild(hpEl);
   const showHp = (cur, max) => {
     if (!(max > 0)) return;
@@ -285,9 +305,15 @@ async function start() {
     spawn(m) { remotes.spawn(m); },
     despawn(m) { remotes.despawn(m); },
     // the own book (what is worn, owned, learnt), told anew whenever it changes; 'no': the house refused, and why
-    rec(m) { myBook = m.rec; book.set(m.rec); craft.set(m.rec); bar.set(m.rec); },
+    rec(m) { myBook = m.rec; book.set(m.rec); craft.set(m.rec); bar.set(m.rec); talk.refresh(); },
+    // a scholar made three runes alike into one of the next rank
+    fused(m) { const d = bar.runeDef(m.rune); line(null, `Three runes are fused into one: ${(d && d.name) || book.nameOf(m.rune)} ${roman(m.rank)}.`); },
     // a villager speaks and offers answers (a conversation: talk.js); what it says is a line of the chat log too
+    // dailies: the guild's orders of the day, told anew after one was taken or claimed
+    daily(m) { if (m.s === 'on') line(null, 'Order taken.'); else if (m.s === 'done') line(null, 'Order paid.'); },   // the guild's word on an order
+    dailies(m) { if (Array.isArray(m.list)) { book.setDailies(m.list); talk.dailies(m.list); } },
     talk(m) {
+      if (Array.isArray(m.dailies)) book.setDailies(m.dailies);   // dailies
       if (m.text) { line(m.name || 'Villager', m.text, true); remotes.talking(m.id); }
       if (downed || menu.open || book.open || craft.open || chat.style.display === 'block' || document.getElementById('creator')) { talk.close(); return; }
       if (talk.show(m) && m.text) {
@@ -299,7 +325,7 @@ async function start() {
     quest(m) { for (const t of book.questLines(m)) line(null, t); },
     // which villagers have a quest to give or to take: the mark before their names
     marks(m) { remotes.marks(m.marks); },
-    no(m) { book.no(m.why); craft.no(m.why); bar.no(m.why); },
+    no(m) { book.no(m.why); craft.no(m.why); bar.no(m.why); if (talk.open && m.why) line(null, m.why); },
     // someone used a rune: its gesture (a blow's swing with what is held, else the raised hand); oneself: the place cools down
     cast(m) {
       const mine = me && m.by === me.id, def = bar.runeDef(m.rune), swing = !def || def.kind === 'strike' || def.kind === 'sweep';
@@ -320,7 +346,7 @@ async function start() {
         : mine ? own.strike(m.skill, m.hand) : remotes.strike(m.by, m.skill, m.hand);
       if (wait > 0) setTimeout(() => landed(m), wait * 1000); else landed(m);
     },
-    hp(m) { showHp(m.hp, m.max); },
+    hp(m) { if (m.id != null) { if (Array.isArray(m.hp)) remotes.setHp(m.id, m.hp[0], m.hp[1]); } else showHp(m.hp, m.max); },   // with an id: someone else's (a foe healed on going back)
     // the priest heals those about him: his gesture, a light where he stands, and what each got over its head
     heal(m) {
       remotes.cast(m.by); pulses.add(remotes.where(m.by));
@@ -336,9 +362,9 @@ async function start() {
       if (got.length) line(null, 'You receive: ' + got.map(([id, n]) => `${n} × ${book.nameOf(id)}`).join(', '));
       else if (Array.isArray(m.got)) line(null, 'You find nothing.');
     },
-    // someone fell and stays down / is up again (oneself: in the hall, where the house put one)
+    // someone fell and stays down / is up again (oneself: where the house put one, the hall or wherever that part of the land has one wake)
     down(m) {
-      if (me && m.id === me.id) { downed = true; talk.close(); own.down(true); player.setTyping(true); line(null, 'You are down. You will wake in the hall.'); }
+      if (me && m.id === me.id) { downed = true; talk.close(); own.down(true); player.setTyping(true); line(null, 'You are down.'); }   // (where one wakes, the house says: a line of its own)
       else remotes.down(m.id, true);
     },
     up(m) {
@@ -348,6 +374,9 @@ async function start() {
         if (!menu.open && !book.open && !craft.open && !talk.open && chat.style.display !== 'block' && !document.getElementById('creator')) player.setTyping(false);
       } else remotes.down(m.id, false);
     },
+    // the part of the land one has come into (the house says): its name, large and quiet, for a moment; the character menu keeps it
+    note(m) { if (m.text) line(null, m.text); },   // a word from the house (where one wakes)
+    zone(m) { showZone(m && m.name); },
     hold(m) { if (me && m.id === me.id) { myHold = m.hold || null; own.hold(m.hold); if (!shielded()) blockOff(); } else remotes.setHold(m.id, m.hold); },
     // someone drew its weapons or put them away / holds its shield up or lets it down
     drawn(m) { if (me && m.id === me.id) setDrawn(!!m.on); else remotes.draw(m.id, !!m.on); },
@@ -384,7 +413,14 @@ async function start() {
     close(why) { closed = why; },
   });
   player = createPlayer(camera, renderer.domElement, ground, net);
-  player.setSolids(places.solids, (solids, x, z) => land.collide(...things.collide(...collide(solids, x, z))));
+  // (trees and rocks stand in the way of one on the open land only: not on a deck, not under the hill)
+  player.setSolids(places.solids, (solids, x, z, y) => { const p = things.collide(...collide(solids, x, z, 0.32, y)); return places.levels.onLand(p[0], p[1], y) ? land.collide(...p) : p; });
+  // what one stands on (levels.js). No surface within a step: on the open land that is a steep bank, climbed as ever;
+  // in a hole of the land or under the hill it is the earth itself: no way on
+  player.setStand((x, z, y) => {
+    const h = places.levels.stand(x, z, y); if (h !== null) return h;
+    return places.levels.hole(x, z) || y < ground.height(x, z) - 2.5 ? null : ground.height(x, z);
+  });
   const touch = createTouch(renderer.domElement, $('#hud'));   // phones and tablets (touch.js)
 
   // chat
@@ -543,9 +579,11 @@ async function start() {
       player.update(dt, now);
     }
     const pending = film ? 0 : ground.update(player.pos.x, player.pos.z, 2);
+    if (places.mask && places.mask.tiles.length > 1) { const m = places.mask.near(player.pos.x, player.pos.z); if (m !== grassTile) { grassTile = m; grass.setMask(m); } }
     grass.update(player.pos.x, player.pos.z, now / 1000, sky.light);
     clutter.update(player.pos.x, player.pos.z, dt); herbs.update(player.pos.x, player.pos.z); far.update(player.pos.x, player.pos.z);
-    places.update(now / 1000, Math.max(sky.dark, sky.weather.dark * 0.55), sky.now ? sky.now.hour : 12);
+    places.update(now / 1000, Math.max(sky.dark, sky.weather.dark * 0.55), sky.now ? sky.now.hour : 12, camera.position);
+    const cu = underground.update(camera.position, dt); sky.setUnder(cu);   // cave.js: under the land (0 .. 1)
     sky.follow(player.pos);
     if (film) {
       camera.position.set(film.x, film.y, film.z);
@@ -582,7 +620,7 @@ async function start() {
     }
     if (film && film.w !== undefined) setWeather(film.w);
     sky.tick(film ? (film.wt ?? now / 1000) : Date.now() / 1000);
-    grade.setSun(sky.sunDir, rays * THREE.MathUtils.smoothstep(sky.sunAlt, 0, 6));
+    grade.setSun(sky.sunDir, rays * THREE.MathUtils.smoothstep(sky.sunAlt, 0, 6) * (1 - cu));   // cave.js: no rays under the land
     grade.setMood(sky.sunAlt, sky.dark, sky.weather ? sky.weather.cover : 0);
     moodFrame(sky.light.dir, sky.sunAlt, sky.weather ? sky.weather.cover : 0, now / 1000);
     renderer.shadowMap.autoUpdate = false;
@@ -592,8 +630,8 @@ async function start() {
     flora.setLight(tint);
     // rain falls, the ground gets wet (quickly) and dries again (slowly)
     const we = sky.weather;
-    rain.update(now / 1000, we, sky.light, sky.flash, player.pos);
-    const shut = places.shelter(player.pos.x, player.pos.z);
+    rain.update(now / 1000, cu > 0.5 ? { ...we, rain: 0 } : we, sky.light, sky.flash, player.pos);   // cave.js: nothing falls under the land
+    const shut = Math.max(places.shelter(player.pos.x, player.pos.z), cu);   // cave.js: under the land as in a shut house
     const cover = we.rain > 0.01 ? Math.max(shut, !shut && rain.covered(player.pos.x, player.pos.y + 1.6, player.pos.z) ? 0.35 : 0) : shut;
     audio.update(we, wind.gustAt(player.pos.x, player.pos.z), cover, sky.flash);
     wet = THREE.MathUtils.clamp(wet + (we.rain > 0.02 && !we.snow ? dt / 90 * (0.5 + we.rain) : -dt / 600), 0, 1);
@@ -606,8 +644,17 @@ async function start() {
     ground.setSeason(season.dry, snowCover); far.setSnow(snowCover);
     ground.setWet(wet * (1 - snowCover));
     if (Math.abs(season.yf - lastSeasonYf) > 0.002) { lastSeasonYf = season.yf; clutter.setSeason(season); herbs.setSeason(season); }
+    // aboard a ship: the eye, one's own body and everyone else there go where the ship has moved to (the picture
+    // only: all that is reckoned stays in the ship at rest, and is put back after the picture)
+    for (const s of places.ships) {
+      const pw = film ? 0 : s.weight(player.pos.x, player.pos.y, player.pos.z);
+      if (pw > 0) { carried.push([s, s.carry(camera, pw)]); const ob = own.object(); if (ob) carried.push([s, s.carry(ob, pw)]); }
+      remotes.each(o => { const w = s.weight(o.position.x, o.position.y, o.position.z); if (w > 0) carried.push([s, s.carry(o, w)]); });
+    }
     mirror.render();   // the water's picture of the world, before the world itself
     grade.render();
+    for (const [s, k] of carried) s.restore(k);
+    carried.length = 0;
     budget.end();
     flora.shadowPass(false);   // the shadow throwers leave again: they are no part of the picture
     if (film) return;
@@ -669,7 +716,7 @@ async function start() {
     time(hour, speed) { setClock({ hour, speed }); },
     /** (dev house only) the hour of the game day for everyone: the villagers' day follows it; the own sky too */
     hour(h) { net.hour(h); setClock({ hour: h }); },
-    tp(x, z, yaw, pitch) { net.tp(x, z); player.place(x, ground.height(x, z), z, yaw, pitch); },
+    tp(x, z, yaw, pitch) { net.tp(x, z); player.place(x, places.levels.top(x, z), z, yaw, pitch); },
     /** one film frame at film time t (s): camera at (x, ground + above, z) looking at (tx, ground + tabove, tz) */
     filmFrame(t, x, z, above, tx, tz, tabove, q = 0.9, gdx = 0, world = null) {
       const film = { x, z, y: ground.height(x, z) + above, tx, tz, ty: ground.height(tx, tz) + tabove };

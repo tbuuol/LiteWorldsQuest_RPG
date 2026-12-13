@@ -274,7 +274,11 @@ impl Craft {
     /// May this be made now? The recipe, its blueprint where it needs one, the profession's level, the materials.
     pub fn check(&self, rules: &Rules, b: &Book, rid: &str, named: Option<u32>) -> Result<&Recipe, String> {
         let rc = self.recipes.get(rid).ok_or("there is no such recipe")?;
-        rules.item(&rc.makes).ok_or("there is no such recipe")?;
+        let makes = rules.item(&rc.makes).ok_or("there is no such recipe")?;
+        // runes are not made: only the mighty leave them
+        if makes["rune"].is_string() || makes["rune"] == true {
+            return Err("nobody can make a rune: they are taken from the mighty".into());
+        }
         if named.is_some() && self.bp_of(b, rid, named).is_none() {
             return Err("that is not its blueprint".into());
         }
@@ -676,6 +680,8 @@ pub mod tests {
         assert_eq!((b.mat["copper_bar"], b.mat["oak_plank"], b.sk.get("smithing")), (2, 1, None));
         // the starter sword no recipe makes: the table's oak log
         assert_eq!(c.salvage(&r, &mut b, 1, &mut Fixed(vec![0.9], 0)).unwrap().0, vec![("oak_log".to_string(), 1)]);
+        // no rune is made, whatever a recipe says: they are taken from the mighty
+        assert_eq!(c.check(&r, &b, "rune_heavy", None).err().as_deref(), Some("nobody can make a rune: they are taken from the mighty"));
         // a rune of rank 4 at the rune table: its glyph, its essence and one more for the rank, and (0.05 < 0.08) its blueprint
         b.bag.push(Entry(30, "rune_heavy".into(), json!({"rk": 4, "rx": 0})));
         assert_eq!(c.salvage_at(&r, &b, 30).as_deref(), Some("rune"));

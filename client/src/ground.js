@@ -109,9 +109,10 @@ export async function loadGround(contentBase, say) {
   const uniforms = {
     tColors: { value: colors }, tNormals: { value: normals }, tW0: { value: wtex(W0) }, tW1: { value: wtex(W1) }, uWet: { value: 0 }, uDry: { value: 0 }, uSnowCover: { value: 0 },
     uExt: { value: new THREE.Vector4(x0, z0, x1 - x0, z1 - z0) }, uTile: { value: 1 / 4.5 }, uSoft: { value: 1 },
+    uHoles: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 0)) },   // where a place says the land is no ground (setHoles)
   };
   const material = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0 });
-  material.defines = { DETAIL: 1 };
+  material.defines = { DETAIL: 1, HOLES: 0 };
   material.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, uniforms, lamps.uniforms, canopyU);
     sh.vertexShader = sh.vertexShader
@@ -125,6 +126,9 @@ export async function loadGround(contentBase, say) {
         ${canopyGLSL}
         precision highp sampler2DArray;
         uniform sampler2DArray tColors, tNormals; uniform sampler2D tW0, tW1; uniform vec4 uExt; uniform float uTile, uSoft, uWet, uDry, uSnowCover;
+        #if HOLES > 0
+        uniform vec4 uHoles[8];
+        #endif
         varying vec3 vWP; varying vec3 vWN;
         float gW[15];
         float flHash(vec2 p) { return fract(sin(dot(p, vec2(269.5, 183.3))) * 43758.5453); }
@@ -144,6 +148,9 @@ export async function loadGround(contentBase, say) {
           return a;
         }`)
       .replace('#include <map_fragment>', `
+        #if HOLES > 0
+        for (int hI = 0; hI < HOLES; hI++) { vec4 hR = uHoles[hI]; if (vWP.x > hR.x && vWP.z > hR.y && vWP.x < hR.z && vWP.z < hR.w) discard; }   // a cave's mouth: no land there
+        #endif
         vec2 wuv = (vWP.xz - uExt.xy) / uExt.zw;
         vec4 w0 = texture(tW0, wuv), w1 = texture(tW1, wuv);
         float slope = 1.0 - clamp(normalize(vWN).y, 0.0, 1.0);
@@ -330,6 +337,12 @@ export async function loadGround(contentBase, say) {
     group, height, inside, meta, update, paintEarth, heightTex, means: colors.userData.means, weights: uniforms.tW0.value, weights2: uniforms.tW1.value,
     setViewDist(d) { viewDist = d; },
     setSoft(v) { uniforms.uSoft.value = v; },
+    /** where the land is no ground and is not drawn (the places' holes: [x0, z0, x1, z1], at most eight) */
+    setHoles(list) {
+      const n = Math.min(8, (list || []).length);
+      for (let i = 0; i < n; i++) uniforms.uHoles.value[i].set(list[i][0], list[i][1], list[i][2], list[i][3]);
+      if (n !== material.defines.HOLES) { material.defines.HOLES = n; material.needsUpdate = true; }
+    },
     /** how wet the ground is (0 .. 1): darker, and smoother so it catches the light */
     /** the season: how dry the grassland is, how much snow lies (0..1) */
     setSeason(dry, snow) { uniforms.uDry.value = dry; uniforms.uSnowCover.value = snow; },

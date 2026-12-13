@@ -29,6 +29,7 @@ mod proto;
 mod store;
 mod things;
 mod world;
+mod zones;
 
 use futures_util::{SinkExt, StreamExt};
 use std::io::{Read, Write};
@@ -210,6 +211,13 @@ async fn main() {
     let (tx, rx) = mpsc::unbounded_channel();
     let heights = pace::Heights::load(&content);
     let places = places::Places::load(&content, &ground, &heights);
+    if !places.errors.is_empty() {
+        // two places name the same thing: which one is meant nobody could say
+        for e in &places.errors {
+            eprintln!("lwq-house: {e}");
+        }
+        std::process::exit(1);
+    }
     let looks = match look::Looks::load(&content) {
         Ok(l) => l,
         Err(e) => {
@@ -233,8 +241,11 @@ async fn main() {
     world.set_gather(gather::Gather::load(&content));
     world.set_craft(craft::Craft::load(&content));
     world.set_quests(quests::Quests::load(&content));
+    world.set_dailies(quests::Dailies::load(&content));
+    world.set_lands(zones::Lands::load(&content));
     world.set_runes(runes::Runes::load(&content));
     world.dev = cfg.dev;
+    world.sleep = true;
     let sim = tokio::spawn(world.run(rx));
     let listener = match TcpListener::bind(&bind).await {
         Ok(l) => l,

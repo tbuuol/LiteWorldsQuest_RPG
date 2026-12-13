@@ -93,6 +93,46 @@ impl World {
         p.send_text(json!({"t": "rec", "rec": self.rules.view(&p.book)}));
     }
 
+    /// Three runes alike become one of the next rank ({"t": "fuse", "with": <a rune scholar>, "uid": <a rune of the
+    /// bag>}): at a scholar one could speak to, that rune and two more of the same kind and rank are taken (those not
+    /// on the bar first), and one of the next rank is in the bag, on the bar where the named one was. The highest
+    /// rank fusing reaches (runes.json rank.fuseMax; 5) grows no further.
+    pub(super) fn fuse(&mut self, conn: u64, v: &Value) {
+        let tick = self.tick;
+        let Some(p) = self.players.get_mut(&conn) else { return };
+        let scholar = v["with"].as_u64().and_then(|id| (id as u32).checked_sub(places::NPC_ID0)).and_then(|i| self.places.npcs.get(i as usize));
+        let Some(n) = scholar.filter(|n| n.fuses && (n.pos[0] - p.pos[0]).hypot(n.pos[2] - p.pos[2]) <= TALK && n.anim >> 4 != places::ACT_SLEEP) else {
+            return p.send_text(json!({"t": "no", "why": "there is no rune scholar with you"}));
+        };
+        let _ = n;
+        let Some(runes) = &self.runes else { return p.send_text(json!({"t": "no", "why": "nobody knows runes here"})) };
+        let uid = v["uid"].as_u64().map(|u| u as u32);
+        let Some(e) = uid.and_then(|u| p.book.bag.iter().find(|e| e.0 == u)).filter(|e| runes.runes.contains_key(&e.1)) else {
+            return p.send_text(json!({"t": "no", "why": "that is no rune of yours"}));
+        };
+        let (uid, id, rank) = (e.0, e.1.clone(), runes.rank(&e.2).0);
+        if rank >= runes.fuse_max.min(runes.max) {
+            return p.send_text(json!({"t": "no", "why": "this rune cannot grow further"}));
+        }
+        // two more of the same kind and rank: those not on the bar first
+        let mut more: Vec<u32> = p.book.bag.iter().filter(|e| e.0 != uid && e.1 == id && runes.rank(&e.2).0 == rank).map(|e| e.0).collect();
+        more.sort_by_key(|u| p.book.bar.contains(&Some(*u)));
+        if more.len() < 2 {
+            return p.send_text(json!({"t": "no", "why": "you need three alike"}));
+        }
+        more.truncate(2);
+        p.book.bag.retain(|e| !more.contains(&e.0));
+        for place in p.book.bar.iter_mut().filter(|x| x.is_some_and(|u| more.contains(&u))) {
+            *place = None;
+        }
+        if let Some(e) = p.book.bag.iter_mut().find(|e| e.0 == uid) {
+            e.2 = json!({"rk": rank + 1, "rx": 0});
+        }
+        (p.learnt, p.rec_at) = (false, tick);
+        p.send_text(json!({"t": "fused", "rune": id, "rank": rank + 1, "uid": uid}));
+        p.send_text(json!({"t": "rec", "rec": self.rules.view(&p.book)}));
+    }
+
     /// why the player cannot use this rune now (runes.json: needs), if so
     fn lacks(&self, book: &Book, r: &Rune) -> Option<String> {
         let st = self.rules.stats(book);
@@ -127,8 +167,8 @@ impl World {
     fn foes_about(&self, pos: [f32; 3], yaw: u16) -> Vec<Cand> {
         let mut all = Vec::new();
         if let Some(g) = &self.gate {
-            let (def, level, evade) = World::raider_def(g);
             for f in g.foes.iter().filter(|f| f.gone == 0) {
+                let (def, level, evade) = World::foe_def(g, f);
                 all.push(Cand { id: f.id, d: (f.pos[0] - pos[0]).hypot(f.pos[2] - pos[2]), cos: front(pos, yaw, f.pos[0], f.pos[2]), def, level, evade });
             }
         }

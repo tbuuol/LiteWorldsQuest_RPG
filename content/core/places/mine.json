@@ -1,0 +1,88 @@
+{
+ "id": "mine",
+ "title": "Old Mine",
+ "origin": [
+  0,
+  0
+ ],
+ "note": "the old game's mine mouth; baked by tools/bake/site.py from tools/bake/sites/mine.py",
+ "props": [
+  {
+   "kind": "mine_mouth",
+   "pos": [
+    488,
+    -160
+   ],
+   "rot": 180
+  },
+  {
+   "kind": "cart",
+   "pos": [
+    492,
+    -154
+   ],
+   "rot": 20
+  },
+  {
+   "kind": "logpile",
+   "pos": [
+    483,
+    -155
+   ],
+   "rot": 90
+  },
+  {
+   "kind": "lamppost",
+   "pos": [
+    491,
+    -158
+   ]
+  }
+ ],
+ "solids": [
+  [
+   492.0,
+   -154.0,
+   1.0,
+   0.7,
+   20,
+   1.2
+  ],
+  [
+   483.0,
+   -155.0,
+   1.4,
+   0.6,
+   90,
+   1.2
+  ],
+  [
+   489.5,
+   -160.0,
+   0.2,
+   1.5,
+   180,
+   2.8
+  ],
+  [
+   486.5,
+   -160.0,
+   0.2,
+   1.5,
+   180,
+   2.8
+  ],
+  [
+   488.0,
+   -161.25,
+   1.7,
+   0.25,
+   180,
+   2.8
+  ]
+ ],
+ "doors": [],
+ "switches": [],
+ "level": 5.7,
+ "baked_by": "site.py"
+}

@@ -107,7 +107,7 @@ function makeField(ground) {
   const E = carry(SWELL_DIR, false);
   const tex = new THREE.DataTexture(data, nx, nz, THREE.RGBAFormat, THREE.FloatType);
   const rewind = dir => { fill(E, carry(dir, true)); tex.needsUpdate = true; };
-  return { tex, nx, nz, rewind };
+  return { tex, nx, nz, rewind, data };
 }
 
 // the net: rings around the eye, half a metre apart near, wider and wider out to the horizon
@@ -243,6 +243,7 @@ export function createWater(ground, sky, scene) {
   const sm = sky.starMirror;
   uniforms.uStars = { value: sm ? sm.map : null }; uniforms.uStarEq = sm ? sm.eq : { value: new THREE.Matrix3() };
   uniforms.uStarVis = sm ? sm.vis : { value: 0 };
+  uniforms.uHull = { value: new THREE.Vector4(0, 0, 1, 0) }; uniforms.uHullW = { value: new Array(17).fill(0) };   // a ship's hull at the waterline: no water inside it
   uniforms.uMirror = { value: null }; uniforms.uMirrorMat = { value: new THREE.Matrix4() }; uniforms.uMirrorOn = { value: 0 };
   const mat = new THREE.ShaderMaterial({ name: 'water:16',
     uniforms, fog: true, transparent: true, depthWrite: false, side: THREE.DoubleSide,
@@ -271,6 +272,7 @@ export function createWater(ground, sky, scene) {
       uniform vec3 uSunDir, uSunColor, uZenith, uHorizon, uLit;
       uniform sampler2D uStars; uniform mat3 uStarEq; uniform float uStarVis;
       uniform sampler2D uMirror; uniform float uMirrorOn;
+      uniform vec4 uHull; uniform float uHullW[17];
       varying vec3 vWP; varying vec4 vMir; varying vec2 vAt;
       float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -305,6 +307,10 @@ export function createWater(ground, sky, scene) {
         return s;
       }
       void main() {
+        if (uHull.w > 0.5) {                    // inside a ship's hull there is no sea
+          vec2 hp = vWP.xz - uHull.xy; float hu = hp.y / uHull.z;
+          if (hu > 0.0 && hu < 1.0) { float hf = hu * 16.0; int hi = int(hf); if (abs(hp.x) < mix(uHullW[hi], uHullW[min(hi + 1, 16)], fract(hf))) discard; }
+        }
         float dist = distance(cameraPosition, vWP);
         float eta, h0, blow, wash, back, surf; vec2 slope, push;
         sea(vAt, dist, 0.0, eta, slope, push, h0, blow, wash, back, surf);
@@ -381,6 +387,31 @@ export function createWater(ground, sky, scene) {
   const TAU = Math.PI * 2;
   return {
     /** the mirror (mirror.js): its picture is used in the frames in which it was drawn */
+/** a ship's waterline ({x, z: where it begins, len, w: 17 half breadths along z}): the water is not drawn inside it */
+    setHull(h) { uniforms.uHull.value.set(h.x, h.z, h.len, 1); uniforms.uHullW.value = h.w.slice(0, 17); },
+    /** how high the water stands over its level at a spot now (the swell and the wind's waves, as the picture has
+     *  them; not the sheet on the beach): what floats rides on this */
+    height(x, z) {
+      let T = ((x - x0) * SWELL_DIR[0] + (z - z0) * SWELL_DIR[1]) / C0, E = 1, F = 1, h0 = 30;
+      const rx = (x - x0) / (x1 - x0), rz = (z - z0) / (z1 - z0);
+      if (rx > 0 && rz > 0 && rx < 1 && rz < 1) {
+        h0 = ground.meta.sea - ground.height(x, z);
+        const fx = rx * (field.nx - 1), fz = rz * (field.nz - 1), i = Math.min(Math.floor(fx), field.nx - 2), j = Math.min(Math.floor(fz), field.nz - 2), tx = fx - i, tz = fz - j;
+        const at = (a, b, c) => field.data[((j + b) * field.nx + i + a) * 4 + c];
+        const mix = c => (at(0, 0, c) * (1 - tx) + at(1, 0, c) * tx) * (1 - tz) + (at(0, 1, c) * (1 - tx) + at(1, 1, c) * tx) * tz;
+        T = mix(0); E = mix(1); F = mix(2);
+      }
+      if (!(h0 > 0)) return 0;
+      const cap = 0.4 * h0, rise = Math.max(1, Math.min(1.5, Math.pow(4 / Math.max(h0, 0.3), 0.25))), across = -x * SWELL_DIR[1] + z * SWELL_DIR[0];
+      let eta = 0;
+      SWELL.forEach((w, n) => { eta += Math.min(w.amp * E * rise, cap) * Math.sin(kOf(w) * C0 * T - uniforms.uPhS.value[n] + across * kOf(w) * Math.tan(w.turn)); });
+      const g = wind.gustAt(x, z), bt = Math.max(0, Math.min(1, (g - 0.2) / 0.8)), blow = bt * bt * (3 - 2 * bt);
+      WINDSEA.forEach((w, n) => {
+        const c = Math.cos(w.turn), s = Math.sin(w.turn), dx = windDir.x * c - windDir.y * s, dz = windDir.x * s + windDir.y * c;
+        eta += Math.min(STEEP * w.len * blow * Math.pow(Math.max(0, F), w.need), cap) * Math.sin((x * dx + z * dz) * kOf(w) - uniforms.uPhW.value[n]);
+      });
+      return eta;
+    },
     setMirror(m) { uniforms.uMirror.value = m.texture; uniforms.uMirrorMat.value = m.matrix; uniforms.uMirrorOn = m.state; },
     // t: seconds; light: { dir, color, ambient } of the sky (sun by day, a moon by night); eye: where the camera is
     update(t, light, eye) {

@@ -42,6 +42,8 @@ struct Route {
     pts: VecDeque<[f32; 2]>,
     to: [f32; 2],
     at: u32,
+    /// found from outside the goal's place (a straight line to it): once inside, the way is found anew
+    out: bool,
 }
 
 pub struct Foe {
@@ -51,7 +53,7 @@ pub struct Foe {
     pub anim: u8,
     pub(super) hp: f32,
     /// the tick from which its next blow may fall
-    blow_at: u32,
+    pub(super) blow_at: u32,
     /// the player who struck it last (or taunted it: world/spells.rs)
     pub(super) aggro: Option<u32>,
     /// fallen: it lies until this tick, then it is gone (0: it lives)
@@ -60,12 +62,21 @@ pub struct Foe {
     pub(super) stun_until: u32,
     /// it moved or turned this tick
     pub changed: bool,
-    wear: Value,
+    pub(super) wear: Value,
     /// what this one holds ({main, off}), and its weapon's kind (which swing is shown)
-    hold: Value,
-    skill: String,
+    pub(super) hold: Value,
+    pub(super) skill: String,
     route: Route,
+    /// (stationed at a place, world/camp.rs) its kind (rules/foes.json "kinds"); none: a raider of the raids
+    pub(super) is: Option<String>,
+    /// (stationed) its post (index into Places::posts)
+    pub(super) post: Option<usize>,
+    /// (stationed) fallen and gone: it is back at this tick (0: it is there)
+    pub(super) away: u32,
 }
+
+/// the first number of the foes stationed at places (the raiders of the raids count up below it)
+pub const POST_ID0: u32 = FOE_ID0 + (1 << 20);
 
 /// a guard in the fight
 struct Fighter {
@@ -93,11 +104,11 @@ pub struct Gate {
     now: bool,
 }
 
-fn ticks(s: f32) -> u32 {
+pub(super) fn ticks(s: f32) -> u32 {
     (s * HZ as f32).ceil() as u32
 }
 
-fn moves(speed: f32) -> u8 {
+pub(super) fn moves(speed: f32) -> u8 {
     if speed >= 2.5 {
         2
     } else {
@@ -107,22 +118,34 @@ fn moves(speed: f32) -> u8 {
 
 /// One tick's walk of a fighter toward `to`, round what is solid (the villagers' ways), until it is `keep` from it.
 /// Whether it still walks. A new way is found when it has none, or its goal moved (twice a second at most).
+pub(super) fn go_to3(places: &Places, ground: &Ground, tick: u32, f: &mut Foe, to: [f32; 2], y: f32, speed: f32, keep: f32) -> bool {
+    go(places, ground, tick, &mut f.pos, &mut f.yaw, &mut f.route, to, Some(y), speed, keep)
+}
+
+/// a foe stationed at a place, as it stands there whole
+pub(super) fn posted(id: u32, is: &str, post: usize, pos: [f32; 3], k: &crate::foes::Kind, wear: Value, hold: Value, skill: String) -> Foe {
+    Foe { id, pos, yaw: 0, anim: 0, hp: k.hp, blow_at: 0, aggro: None, gone: 0, stun_until: 0, changed: true, wear, hold, skill, route: Route::default(), is: Some(is.to_string()), post: Some(post), away: 0 }
+}
+
 #[allow(clippy::too_many_arguments)]
-fn go(places: &Places, ground: &Ground, tick: u32, pos: &mut [f32; 3], yaw: &mut u16, r: &mut Route, to: [f32; 2], speed: f32, keep: f32) -> bool {
+fn go(places: &Places, ground: &Ground, tick: u32, pos: &mut [f32; 3], yaw: &mut u16, r: &mut Route, to: [f32; 2], to_y: Option<f32>, speed: f32, keep: f32) -> bool {
     let d = (to[0] - pos[0]).hypot(to[1] - pos[2]);
+    // (one that is to end on another level, a deck above or below, is not there by being near in plan)
+    let level = to_y.is_none_or(|y| (y - pos[1]).abs() < 1.0);
     // (a centimetre's grace: the last step ends at `keep` as near as the numbers allow)
-    if d <= keep + 0.01 {
+    if d <= keep + 0.01 && level {
         r.pts.clear();
         if d > 0.01 {
             *yaw = places::yaw_toward(*pos, to[0], to[1]);
         }
         return false;
     }
-    if r.pts.is_empty() || ((to[0] - r.to[0]).hypot(to[1] - r.to[1]) > 1.0 && tick.wrapping_sub(r.at) >= HZ / 2) {
-        r.pts = places.way([pos[0], pos[2]], to).0.into();
-        (r.to, r.at) = (to, tick);
+    let here = [pos[0], pos[2]];
+    if r.pts.is_empty() || ((to[0] - r.to[0]).hypot(to[1] - r.to[1]) > 1.0 && tick.wrapping_sub(r.at) >= HZ / 2) || (r.out && tick.wrapping_sub(r.at) >= HZ / 2 && places.same_grid(here, to)) {
+        r.pts = places.way3(ground, *pos, to, to_y).0.into();
+        (r.to, r.at, r.out) = (to, tick, !places.same_grid(here, to));
     }
-    let mut left = (speed / HZ as f32).min(d - keep);
+    let mut left = if level { (speed / HZ as f32).min(d - keep) } else { speed / HZ as f32 };
     while left > 0.0 {
         let Some(&[mut tx, mut tz]) = r.pts.front() else { break };
         // the way's end is the goal itself: where it is now
@@ -143,20 +166,44 @@ fn go(places: &Places, ground: &Ground, tick: u32, pos: &mut [f32; 3], yaw: &mut
             left = 0.0;
         }
     }
-    pos[1] = ground.height(pos[0], pos[2]);
+    pos[1] = places.on(ground, pos[0], pos[2], pos[1]);
     true
 }
 
 impl Gate {
     /// what a newcomer is told of a raider
     pub fn spawn_text(&self, f: &Foe) -> Value {
-        let k = &self.rules.raider;
+        let k = self.kind(f);
         let mut v = json!({"t": "spawn", "id": f.id, "kind": "npc", "foe": true, "name": k.name, "figure": format!("raider-{}", f.id - FOE_ID0),
             "wear": f.wear, "hold": f.hold, "hp": [f.hp.ceil() as i64, k.hp.ceil() as i64]});
         if f.gone != 0 {
             v["down"] = json!(true);
         }
+        // one stationed at a place: which kind it is (rules/foes.json "kinds"), one of the mighty, what it is drawn as
+        if let Some(id) = &f.is {
+            v["is"] = json!(id);
+            if k.boss {
+                v["boss"] = json!(true);
+            }
+            if !k.model.is_null() {
+                v["model"] = k.model.clone();
+            }
+        }
         v
+    }
+
+    /// what this foe can do: its kind's rules (a raider of the raids: the raider's)
+    pub(super) fn kind(&self, f: &Foe) -> &crate::foes::Kind {
+        f.is.as_ref().and_then(|id| self.rules.kinds.get(id)).unwrap_or(&self.rules.raider)
+    }
+
+    /// the same by a foe's number (one that is not there: the raider's)
+    pub(super) fn kind_of(&self, id: u32) -> &crate::foes::Kind {
+        self.foes.iter().find(|f| f.id == id).map(|f| self.kind(f)).unwrap_or(&self.rules.raider)
+    }
+
+    pub(super) fn rules(&self) -> &Foes {
+        &self.rules
     }
 
     /// what a newcomer is told of a guard or the priest beyond what it is told of any villager: its hit points; of a
@@ -183,13 +230,19 @@ impl World {
     /// are no raids.
     pub fn set_foes(&mut self, f: Option<Foes>) {
         self.gate = match (f, &self.places.raid) {
-            (Some(rules), Some(_)) => Some(Gate { wait: rules.raid.first, rules, foes: Vec::new(), guards: HashMap::new(), no: 0, heal_at: 0, ae_at: 0, now: false }),
+            (Some(rules), raid) if raid.is_some() || !self.places.posts.is_empty() => {
+                if raid.is_none() {
+                    eprintln!("lwq-house: no place says where raiders come from: no raids");
+                }
+                Some(Gate { wait: rules.raid.first, rules, foes: Vec::new(), guards: HashMap::new(), no: 0, heal_at: 0, ae_at: 0, now: false })
+            }
             (Some(_), None) => {
                 eprintln!("lwq-house: no place says where raiders come from: no raids");
                 None
             }
             _ => None,
         };
+        self.station();
     }
 
     /// (dev) a wave now
@@ -241,7 +294,7 @@ impl World {
         };
         if !near {
             // nobody there: no fight. The raiders are gone, the guards back in their day, whole
-            foes.clear();
+            foes.retain(|f| f.post.is_some());
             for n in npcs.iter_mut().filter(|n| n.fight) {
                 if let Some((pos, yaw, anim)) = guards.get_mut(&n.id).and_then(|s| s.left.take()) {
                     (n.pos, n.yaw, n.anim) = (pos, yaw, anim);
@@ -267,7 +320,7 @@ impl World {
                 let [lo, hi] = rules.raid.size;
                 let n = lo + (self.dice.roll() * (hi - lo + 1) as f64).floor() as u32;
                 let first = (self.dice.roll() * from.len() as f64).floor() as usize;
-                let mut living = foes.iter().filter(|f| f.gone == 0).count();
+                let mut living = foes.iter().filter(|f| f.gone == 0 && f.post.is_none()).count();
                 for i in 0..n as usize {
                     if living >= rules.raid.max {
                         break;
@@ -299,6 +352,9 @@ impl World {
                         hold,
                         skill,
                         route: Route::default(),
+                        is: None,
+                        post: None,
+                        away: 0,
                     });
                     *no = no.wrapping_add(1);
                 }
@@ -308,7 +364,8 @@ impl World {
             let awake = |n: &places::Npc| n.fight || (n.rise == 0 && n.anim >> 4 != places::ACT_SLEEP && n.anim >> 4 != places::ACT_SIT);
             let kind = &rules.raider;
             for i in 0..foes.len() {
-                if foes[i].gone != 0 {
+                // (those stationed at places have their own tick: world/camp.rs)
+                if foes[i].gone != 0 || foes[i].post.is_some() {
                     continue;
                 }
                 if tick < foes[i].stun_until {
@@ -352,7 +409,7 @@ impl World {
                 };
                 let f = &mut foes[i];
                 let before = (f.pos, f.yaw, f.anim);
-                let walking = go(&self.places, &self.ground, tick, &mut f.pos, &mut f.yaw, &mut f.route, to, kind.speed, keep);
+                let walking = go(&self.places, &self.ground, tick, &mut f.pos, &mut f.yaw, &mut f.route, to, None, kind.speed, keep);
                 f.anim = if walking { moves(kind.speed) } else { 0 };
                 if before != (f.pos, f.yaw, f.anim) {
                     f.changed = true;
@@ -393,7 +450,7 @@ impl World {
             }
             for i in 0..foes.len() {
                 for j in i + 1..foes.len() {
-                    if foes[i].gone != 0 || foes[j].gone != 0 {
+                    if foes[i].gone != 0 || foes[j].gone != 0 || foes[i].post.is_some() || foes[j].post.is_some() {
                         continue;
                     }
                     let (dx, dz) = (foes[j].pos[0] - foes[i].pos[0], foes[j].pos[2] - foes[i].pos[2]);
@@ -436,7 +493,7 @@ impl World {
                         said.push((vec![n.id], json!({"t": "hold", "id": n.id, "hold": kind.hold})));
                     }
                     let f = &mut foes[i];
-                    let walking = go(&self.places, &self.ground, tick, &mut n.pos, &mut n.yaw, &mut st.route, [f.pos[0], f.pos[2]], kind.speed, kind.reach * 0.85);
+                    let walking = go(&self.places, &self.ground, tick, &mut n.pos, &mut n.yaw, &mut st.route, [f.pos[0], f.pos[2]], None, kind.speed, kind.reach * 0.85);
                     n.anim = if walking { moves(kind.speed) } else { 0 };
                     if !walking && tick >= st.blow_at {
                         st.blow_at = tick + ticks(kind.swing);
@@ -456,7 +513,7 @@ impl World {
                     let st = guards.get_mut(&n.id);
                     let back = st.as_ref().and_then(|s| s.left);
                     let walking = match (back, st) {
-                        (Some((pos, _, _)), Some(st)) => go(&self.places, &self.ground, tick, &mut n.pos, &mut n.yaw, &mut st.route, [pos[0], pos[2]], kind.speed * 0.6, 0.15),
+                        (Some((pos, _, _)), Some(st)) => go(&self.places, &self.ground, tick, &mut n.pos, &mut n.yaw, &mut st.route, [pos[0], pos[2]], None, kind.speed * 0.6, 0.15),
                         _ => false,
                     };
                     if walking {
@@ -478,7 +535,9 @@ impl World {
             }
 
             // the priest (awake): the blessing of the gate, else a blessing on whoever needs it most
-            let priest = npcs.iter().find(|n| n.role == places::ROLE_PRIEST && n.rise == 0 && n.anim >> 4 != places::ACT_SLEEP).map(|n| (n.id, n.pos, n.ae));
+            let awake = &self.awake;
+            // (of the places that are awake: the first priest there is; healing is by nearness to him)
+            let priest = npcs.iter().find(|n| n.role == places::ROLE_PRIEST && n.rise == 0 && n.anim >> 4 != places::ACT_SLEEP && awake.get(n.zone).copied().unwrap_or(true)).map(|n| (n.id, n.pos, n.ae));
             if let Some((pid, at, ae)) = priest {
                 let far = |p: [f32; 3]| (p[0] - at[0]).hypot(p[2] - at[2]);
                 let half = (rules.guard.hp * rules.guard.rise_hp).round().max(1.0);
@@ -558,7 +617,7 @@ impl World {
                     }
                 }
             }
-            foes.retain(|f| f.gone == 0 || tick < f.gone);
+            foes.retain(|f| f.gone == 0 || tick < f.gone || f.post.is_some());
         }
         self.places.npcs = npcs;
         self.gate = Some(gate);
@@ -577,9 +636,9 @@ impl World {
 
     /// A raider's blow on a player (`d`: what it rolled; less than 0: it missed): dodged, or taken less the player's
     /// armour (fight.rs struck). Everyone who sees either is told; at no hit points left the player goes down.
-    fn foe_blow(&mut self, conn: u64, foe: u32, d: i64) {
+    pub(super) fn foe_blow(&mut self, conn: u64, foe: u32, d: i64) {
         let Some(g) = self.gate.as_ref() else { return };
-        let level = g.rules.raider.level;
+        let level = g.kind_of(foe).level;
         let (skill, from) = g.foes.iter().find(|f| f.id == foe).map(|f| (f.skill.clone(), Some(f.pos))).unwrap_or((g.rules.raider.skill.clone(), None));
         let Some(p) = self.players.get_mut(&conn).filter(|p| p.down_until == 0) else { return };
         let (how, dmg) = if d < 0 {
@@ -627,7 +686,7 @@ impl World {
         let mut said = Vec::new();
         let mut own = Vec::new();
         let tick = self.tick;
-        let k = &gate.rules.raider;
+        let k = gate.kind_of(id).clone();
         let Some(p) = self.players.get_mut(&conn) else { return (said, own) };
         let Some(f) = gate.foes.iter_mut().find(|f| f.id == id && f.gone == 0) else { return (said, own) };
         let Some(arm) = p.arm(&self.rules, hand, tick) else { return (said, own) };
@@ -652,9 +711,10 @@ impl World {
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
     pub(super) fn foe_takes(&mut self, gate: &mut Gate, conn: u64, id: u32, how: &str, dmg: i64, skill: &str, hand: Option<&str>, said: &mut Vec<(Vec<u32>, Value)>, own: &mut Vec<Value>) {
         let tick = self.tick;
-        let k = &gate.rules.raider;
+        let k = gate.kind_of(id).clone();
         let Some(p) = self.players.get_mut(&conn) else { return };
         let Some(f) = gate.foes.iter_mut().find(|f| f.id == id && f.gone == 0) else { return };
+        let is = f.is.clone();
         if dmg > 0 {
             f.hp = (f.hp - dmg as f32).max(0.0);
             f.aggro = Some(p.id);
@@ -680,10 +740,23 @@ impl World {
                 got.push(json!([item, 1]));
             }
         }
-        // a raider felled: the quests that ask for it count it
+        // one of the mighty: the runes it leaves, each by its own chance, at the first rank (the only way runes come)
+        if k.boss {
+            for (rune, chance) in &k.runes {
+                if self.rules.material(rune) != Some(false) {
+                    continue;
+                }
+                if self.dice.roll() < *chance {
+                    p.book.bag.push(crate::book::Entry(p.book.n, rune.clone(), json!({"rk": 1, "rx": 0})));
+                    p.book.n += 1;
+                    got.push(json!([rune, 1]));
+                }
+            }
+        }
+        // a raider felled (or one of a kind stationed somewhere): the quests that ask for it count it
         let mut counted = false;
         if let Some(q) = &self.quests {
-            let (any, met) = q.note(&self.rules, &mut p.book, crate::quests::Ev::Kill("raider"));
+            let (any, met) = q.note(&self.rules, &mut p.book, crate::quests::Ev::Kill(is.as_deref().unwrap_or("raider")));
             counted = any;
             own.extend(met.into_iter().map(|id| json!({"t": "quest", "id": id, "s": "ready"})));
         }
@@ -697,8 +770,8 @@ impl World {
     }
 
     /// what a rune needs to know of the raiders (world/spells.rs): their defence, level, and chance to dodge
-    pub(super) fn raider_def(gate: &Gate) -> (i64, f64, f64) {
-        let k = &gate.rules.raider;
-        (k.def, k.level, k.evade as f64)
+    pub(super) fn foe_def(gate: &Gate, f: &Foe) -> (i64, f64, f64) {
+        let k = gate.kind(f);
+        (k.def, k.level, k.evade)
     }
 }

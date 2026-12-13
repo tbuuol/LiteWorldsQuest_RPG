@@ -11,8 +11,15 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { lamps } from './lamps.js';
 
-import { material, tinted, boxG, cylG, latheG, discG, stoneG, rng, kit, at, halo, flameSprite, row, smooth, barrelG, flameMaterial, NOISE } from './build.js';
+import { material, tinted, boxG, cylG, latheG, discG, stoneG, rng, kit, at, halo, flameSprite, row, smooth, barrelG, flameMaterial, NOISE, K } from './build.js';
+import { rockGeometry } from './clutter.js';
+import { wind } from './wind.js';
 import { house } from './houses.js';
+import { createLevels } from './levels.js';
+import { buildShip, buildDock, buildBoat, netMaterial } from './ship.js';
+import { buildCity } from './city.js';   // city.js
+import { buildCave } from './cave.js';   // cave.js
+import { buildHalls } from './halls.js';   // halls.js
 
 // ----------------------------------------------------------------------------------------------- the palisade
 // "gates": [{ side: n|s|e|w, at: [from, to] (along that side), main }] (or the old single "gate" on the south side)
@@ -117,9 +124,118 @@ function gate(gt, [c, , , alongX], f, ground, M, group, lights) {
 }
 
 // ------------------------------------------------------------------------------------------------------ props
+// A cloth (tent side, wagon cover, banner): a sheet through the points fn(u, v) (u, v from 0 to 1), t thick: two
+// faces, one to each side (a single skin would be gone from behind). out: roughly where its outside looks (which
+// face is the front); flat: every normal is out itself (a sheet that runs to a point has none of its own there).
+function clothG(fn, nu, nv, t, m, out, flat = false) {
+  const P = [], N = [], k = K(m), e = 1e-3, o = out.clone().normalize();
+  // which way round the sheet runs: its normals (and its faces) are turned so that the front looks where out says
+  const turn = fn(0.5 + e, 0.5).sub(fn(0.5 - e, 0.5)).cross(fn(0.5, 0.5 + e).sub(fn(0.5, 0.5 - e))).dot(o) < 0;
+  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
+    const u = i / nu, v = j / nv;
+    P.push(fn(u, v));
+    if (flat) { N.push(o); continue; }
+    const du = fn(Math.min(1, u + e), v).sub(fn(Math.max(0, u - e), v)), dv = fn(u, Math.min(1, v + e)).sub(fn(u, Math.max(0, v - e)));
+    const n = du.cross(dv); if (n.lengthSq() < 1e-12) n.copy(o); else { n.normalize(); if (turn) n.negate(); }
+    N.push(n);
+  }
+  const W = fn(1, 0.5).distanceTo(fn(0, 0.5)), H = fn(0.5, 1).distanceTo(fn(0.5, 0));
+  const pos = [], nor = [], uv = [], uvw = [];
+  const vtx = (i, j, s) => {
+    const q = j * (nu + 1) + i, p = P[q], n = N[q];
+    pos.push(p.x + n.x * s * t / 2, p.y + n.y * s * t / 2, p.z + n.z * s * t / 2); nor.push(n.x * s, n.y * s, n.z * s);
+    uv.push(i / nu * W * k, j / nv * H * k); uvw.push(i / nu, j / nv);
+  };
+  const tri = (a, b, c2, s) => { for (const [i, j] of (s > 0) !== turn ? [a, b, c2] : [a, c2, b]) vtx(i, j, s); };
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) for (const s of [1, -1]) {
+    tri([i, j], [i + 1, j], [i + 1, j + 1], s); tri([i, j], [i + 1, j + 1], [i, j + 1], s);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.userData.uvw = uvw;   // where on the sheet each point lies (the banner: how far down it hangs)
+  return g;
+}
+// a spoked cart wheel standing in the x-y plane (its axle along z)
+function wheelK(k, M, x, y, z, r, spokes = 10) {
+  k.put(new THREE.TorusGeometry(r - 0.05, 0.05, 6, 22), M.timber, x, y, z);
+  k.put(new THREE.TorusGeometry(r - 0.012, 0.018, 4, 26), M.iron, x, y, z);
+  k.cyl(0.09, 0.09, 0.22, M.timber, 10, x, y, z, Math.PI / 2);
+  for (let i = 0; i < spokes; i++) { const a = i * Math.PI * 2 / spokes, m = (r - 0.05) / 2 + 0.02; k.box(0.045, r - 0.14, 0.04, M.timber, x - Math.sin(a) * m, y + Math.cos(a) * m, z, 0, 0, a); }
+}
+// The cloth of a banner: it hangs from its arm and is moved by nothing but the wind of wind.js: the gust that passes
+// over its pole swings it out, the more the further down a point hangs (aT), across its own face (aWind.zw); its
+// hem at the arm stays. Made in the world's own space (aWind.xy: where its pole stands), so joining it with others
+// of its colour changes nothing.
+function bannerMaterial(base) {
+  const m = base.clone(); m.userData = { ...base.userData };
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, wind.uniforms);
+    sh.vertexShader = 'attribute float aT;\nattribute vec4 aWind;\n' + wind.glsl + sh.vertexShader.replace('#include <project_vertex>', `
+      vec4 mvPosition = modelMatrix * vec4(transformed, 1.0);
+      float bnS = dot(uWindDir, aWind.zw); bnS = (bnS < 0.0 ? -1.0 : 1.0) * max(abs(bnS), 0.35);
+      vec2 bnD = aWind.zw * (bnS * windLean(windGust(aWind.xy), dot(aWind.xy, vec2(0.37, 0.91))) * aT * aT * 0.55);
+      mvPosition.xz += bnD; mvPosition.y += 0.3 * dot(bnD, bnD);   // swinging out, not stretching
+      mvPosition = viewMatrix * mvPosition;
+      gl_Position = projectionMatrix * mvPosition;`);
+  };
+  m.customProgramCacheKey = () => 'banner';
+  return m;
+}
+// a net hung over its rack to dry: a sheet of mesh from the rail down, moved as the banners are (by the wind alone)
+function netCloth(o, mat) {
+  o.updateMatrixWorld(true);
+  const g = clothG((u, v) => new THREE.Vector3(-1.2 + 2.4 * u, 1.7 - 1.35 * v * (1 - 0.1 * Math.sin(Math.PI * u)), 0.05 + 0.12 * v), 8, 6, 0.006, mat, new THREE.Vector3(0, 0, 1), true);
+  g.applyMatrix4(o.matrixWorld);
+  const n = g.attributes.position.count, aT = new Float32Array(n), aW = new Float32Array(n * 4);
+  const ax = new THREE.Vector3(0, 0, 1).transformDirection(o.matrixWorld), root = new THREE.Vector3().setFromMatrixPosition(o.matrixWorld);
+  for (let i = 0; i < n; i++) { aT[i] = g.userData.uvw[i * 2 + 1] * 0.6; aW.set([root.x, root.z, ax.x, ax.z], i * 4); }
+  g.setAttribute('aT', new THREE.BufferAttribute(aT, 1)); g.setAttribute('aWind', new THREE.BufferAttribute(aW, 4));
+  const mesh = new THREE.Mesh(g, mat); mesh.castShadow = false; mesh.receiveShadow = true; mesh.frustumCulled = false;
+  return mesh;
+}
+function bannerCloth(o, mat) {
+  o.updateMatrixWorld(true);
+  const g = clothG((u, v) => new THREE.Vector3(0.1 + 0.7 * u, 3.79 - 1.6 * v * (1 - 0.14 * (1 - Math.abs(2 * u - 1))), 0), 6, 10, 0.012, mat, new THREE.Vector3(0, 0, 1), true);
+  g.applyMatrix4(o.matrixWorld);
+  const n = g.attributes.position.count, aT = new Float32Array(n), aW = new Float32Array(n * 4);
+  const ax = new THREE.Vector3(0, 0, 1).transformDirection(o.matrixWorld), root = new THREE.Vector3().setFromMatrixPosition(o.matrixWorld);
+  for (let i = 0; i < n; i++) { aT[i] = g.userData.uvw[i * 2 + 1]; aW.set([root.x, root.z, ax.x, ax.z], i * 4); }
+  g.setAttribute('aT', new THREE.BufferAttribute(aT, 1)); g.setAttribute('aWind', new THREE.BufferAttribute(aW, 4));
+  const mesh = new THREE.Mesh(g, mat); mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;
+  return mesh;
+}
+// the ground's rock with moss where it faces the sky (as the boulders of clutter.js wear it), for standing stones and
+// the rock about a mine's mouth
+async function rockMaterial(contentBase) {
+  const L = new THREE.TextureLoader(), G = `${contentBase}/core/assets/ground`;
+  const [c, n, moss] = await Promise.all([L.loadAsync(`${G}/rock_color.webp`), L.loadAsync(`${G}/rock_normal.webp`), L.loadAsync(`${G}/moss_color.webp`)]);
+  for (const t of [c, n, moss]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; }
+  c.colorSpace = moss.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.MeshStandardMaterial({ map: c, normalMap: n, roughness: 0.95 });
+  m.userData.meters = 1.67;
+  m.onBeforeCompile = sh => {
+    sh.uniforms.tMoss = { value: moss };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vUp;')
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvUp = normalize(mat3(modelMatrix) * objectNormal).y;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D tMoss; varying float vUp;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        float moss = smoothstep(0.45, 0.8, vUp);
+        diffuseColor.rgb = mix(diffuseColor.rgb * vec3(0.9, 0.92, 0.95), texture2D(tMoss, vMapUv * 1.7).rgb * vec3(0.8, 0.9, 0.7), moss * 0.85);`);
+  };
+  m.customProgramCacheKey = () => 'placerock';
+  return m;
+}
+// What the props stand on (half sizes along their own x and z, [hx, hz, the middle's z in their own frame]; one number: a
+// disc): nothing grows there. The bake's solids are its own; these are the same measures.
+export const PROP_GROUND = { barrel: [0.4, 0.4], crate: [0.5, 0.5], cart: [1.05, 0.75], haystack: [1.1, 1.1], logpile: [1.45, 0.65],
+  net_rack: [1.3, 0.25], crab_pot: 0.4,
+  tent: [1.65, 1.8], wagon: [1.05, 2.9, -0.85], tower: [2.3, 2.3], mine_mouth: [4.6, 2.9, 1.9], standing_stone: 0.55, signpost: 0.22, banner: 0.18 };
+const unknownProps = new Set();
 function prop(p, M, seed) {
   const k = kit(), R = rng(seed);
-  let extra = null;
+  let extra = null, banner = null, net = false; const extras = [];
   switch (p.kind) {
     case 'bench':   // a thick plank on two split-log trestles
       k.box(1.9, 0.08, 0.38, M.planks, 0, 0.47, 0);
@@ -197,10 +313,167 @@ function prop(p, M, seed) {
         for (const [a, b] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) k.box(0.012, 0.14, 0.012, iron, 0.42 + a * 0.055, 2.25, b * 0.055);
         k.cyl(0.004, 0.004, 0.12, iron, 4, 0.42, 2.46, 0);
       } break;
-    default: return null;
+    case 'tent': {   // a ridge tent (the ridge along its own z, open at -z): cloth over a ridge pole on two posts, pitched to the ground, the front flaps tied back
+      k.frame(0, 0, 0, Math.PI, () => {   // (built with its opening at +z; it opens at its own front, -z)
+      const C = M.cloth(p.color || '#8a7a5c'), HW = 1.6, HL = 1.7, RY = 2.2, V = (x, y, z) => new THREE.Vector3(x, y, z);
+      for (const s of [-1, 1])   // the two sides: they hang a little between ridge and hem, most between the posts
+        k.put(clothG((u, v) => V(s * HW * v, RY * (1 - v) - 0.03 * v - 0.05 * Math.sin(Math.PI * v) * (0.6 + 0.4 * Math.cos(2 * Math.PI * (u - 0.5))), -HL + 2 * HL * u), 8, 6, 0.016, C, V(s, 0.7, 0)), C);
+      k.put(clothG((u, v) => V((2 * u - 1) * HW * v, RY * (1 - v) - 0.03 * v, -HL), 4, 6, 0.016, C, V(0, 0, -1), true), C);   // the back
+      for (const s of [-1, 1])   // the front: a flap to each side, drawn back along its slope
+        k.put(clothG((u, v) => V(s * HW * v * (1 - u * (0.3 + 0.25 * v)), RY * (1 - v) - 0.03 * v, HL + 0.05 * u * Math.sin(Math.PI * v)), 2, 6, 0.016, C, V(0, 0, 1), true), C);
+      for (const z of [-1, 1]) k.cyl(0.05, 0.045, RY + 0.3, M.timber, 7, 0, (RY - 0.1) / 2 - 0.15, z * (HL - 0.08));
+      k.log(0.035, M.timber, 0, RY - 0.05, -HL + 0.02, 0, RY - 0.05, HL - 0.02, 6);
+      for (const z of [-1, 1]) for (const x of [-1, 1]) {   // guy ropes from the ridge's ends to pegs
+        k.log(0.012, M.sack, 0, RY - 0.02, z * HL, x * 0.9, 0.1, z * (HL + 0.75), 4);
+        k.box(0.045, 0.36, 0.045, M.timber, x * 0.9, 0.08, z * (HL + 0.75), z * -0.45, 0, x * 0.3);
+      }
+      for (const x of [-1, 1]) for (const z of [-1.55, -0.52, 0.52, 1.55]) k.box(0.04, 0.26, 0.04, M.timber, x * (HW + 0.03), 0.05, z, 0, 0, x * -0.5);   // pegs along the hems
+      // (hollow: who sleeps here lies along the ridge in its middle, and walks in and out through the open front)
+      });
+      break;
+    }
+    case 'banner':   // a pole with an arm; its cloth is hung by the place (it moves with the wind: bannerCloth)
+      k.cyl(0.06, 0.045, 4.3, M.timber, 8, 0, 1.85, 0);
+      k.put(new THREE.SphereGeometry(0.07, 8, 6), M.iron, 0, 4.03, 0);
+      k.log(0.025, M.timber, -0.05, 3.82, 0, 0.86, 3.82, 0, 6);
+      k.log(0.012, M.sack, 0, 3.98, 0, 0.84, 3.84, 0, 4);
+      banner = p.color || '#7a2a2a';
+      break;
+    case 'signpost': {   // a post with an arm board for every line: each pointing where its sign says (signs: [[name, bearing]], 0 = +x, 90 = +z, in the world), else each turned 25 degrees further than the one above
+      k.cyl(0.075, 0.06, 2.7, M.timber, 8, 0, 1.05, 0);
+      k.put(new THREE.ConeGeometry(0.075, 0.12, 8), M.timber, 0, 2.46, 0);
+      const texts = Array.isArray(p.text) ? p.text.slice(0, 6).map(String) : p.text ? [String(p.text)] : Array.isArray(p.signs) ? p.signs.slice(0, 6).map(e => String(Array.isArray(e) ? e[0] : e)) : [];
+      texts.forEach((t, i) => {
+        const sg = Array.isArray(p.signs) ? p.signs.find(e => Array.isArray(e) && String(e[0]) === t && Number.isFinite(e[1])) : null;
+        const y = 2.2 - i * 0.27, ry = sg ? THREE.MathUtils.degToRad(-sg[1] - (p.rot || 0)) : THREE.MathUtils.degToRad(25 * i);
+        k.frame(0, y, 0, ry, () => {
+          k.box(1.05, 0.2, 0.035, M.planks, 0.5, 0, 0.096);
+          k.box(0.1414, 0.1414, 0.03, M.planks, 1.025, 0, 0.096, 0, 0, Math.PI / 4);   // its point
+          k.cyl(0.012, 0.012, 0.06, M.iron, 5, 0, 0, 0.1, Math.PI / 2);                // the nail's head
+        });
+        const cv = document.createElement('canvas'); cv.width = 512; cv.height = 96; const x = cv.getContext('2d');
+        let px = 58; x.font = `bold ${px}px Georgia, serif`;
+        while (px > 20 && x.measureText(t).width > 480) { px -= 4; x.font = `bold ${px}px Georgia, serif`; }
+        x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#20140a'; x.fillText(t, 256, 50);
+        const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+        const mat = new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.4, roughness: 1 });
+        const arm = new THREE.Group(); arm.position.y = y; arm.rotation.y = ry;
+        for (const s of [1, -1]) {   // read from both sides
+          const w = new THREE.Mesh(new THREE.PlaneGeometry(0.94, 0.176), mat); w.position.set(0.5, 0, 0.096 + s * 0.0185); if (s < 0) w.rotation.y = Math.PI; w.receiveShadow = true; arm.add(w);
+        }
+        extras.push(arm);
+      });
+      break;
+    }
+    case 'standing_stone': {   // an upright stone, weathered: the rock of the land (each its own shape, by where it stands)
+      const h = Math.max(2, Math.min(4, Number(p.h) || 3)), sd = Math.abs(Math.floor((p.pos ? p.pos[0] * 7.3 + p.pos[1] * 13.1 : seed))) % 997 + 1;
+      const g = rockGeometry(sd, 3, [0.5, h, 0.34]); g.computeBoundingBox(); const b = g.boundingBox;
+      g.translate(-(b.min.x + b.max.x) / 2, -b.min.y, -(b.min.z + b.max.z) / 2);
+      g.scale(0.9 / (b.max.x - b.min.x), (h + 0.35) / (b.max.y - b.min.y), 0.6 / (b.max.z - b.min.z));
+      k.put(g, M.rock, 0, -0.35, 0, R(-0.05, 0.05), 0, R(-0.05, 0.05));
+      break;
+    }
+    case 'wagon': {   // a covered wagon (its length along x, the drawbar in front): box on four spoked wheels, hoops, a cloth over them
+      k.frame(0, 0, 0, Math.PI / 2, () => {   // (built along x; its length lies along its own z, the drawbar at its front, -z)
+      const C = M.cloth(p.color || '#b9ab8c'), BY = 1.0, WR = 0.55, Y0 = BY + 0.53;
+      for (const x of [-1.3, 1.3]) { k.log(0.05, M.iron, x, WR, -0.93, x, WR, 0.93, 8); for (const s of [-1, 1]) wheelK(k, M, x, WR, s * 0.9, WR); }
+      for (const s of [-1, 1]) k.box(3.9, 0.12, 0.1, M.timber, 0, BY - 0.12, s * 0.5);   // the frame under the bed
+      for (const x of [-1.3, 1.3]) k.box(0.14, 0.26, 1.5, M.timber, x, BY - 0.31, 0);    // bolsters on the axles
+      k.box(4.0, 0.07, 1.5, M.planks, 0, BY - 0.02, 0);
+      for (const s of [-1, 1]) {
+        for (const y of [0.14, 0.4]) k.box(4.0, 0.24, 0.045, M.planks, 0, BY + y, s * 0.725);
+        for (const x of [-1.9, -0.95, 0, 0.95, 1.9]) k.box(0.07, 0.5, 0.05, M.timber, x, BY + 0.23, s * 0.772);
+      }
+      k.box(0.045, 0.5, 1.4, M.planks, -1.975, BY + 0.27, 0);
+      k.box(0.045, 0.3, 1.4, M.planks, 1.975, BY + 0.17, 0);
+      k.box(0.34, 0.05, 1.5, M.planks, 1.86, BY + 0.6, 0);   // the driver's board
+      for (const x of [-1.95, -0.975, 0, 0.975, 1.95]) k.put(new THREE.TorusGeometry(0.76, 0.022, 5, 14, Math.PI), M.timber, x * 0.985, Y0, 0, 0, Math.PI / 2, 0, 1, 1.33, 1);
+      k.put(clothG((u, v) => { const th = Math.PI * v, r = 0.8 * (1 - 0.03 * Math.abs(Math.sin(Math.PI * 4 * u)));
+        return new THREE.Vector3(-1.95 + 3.9 * u, Y0 + r * 1.33 * Math.sin(th), r * Math.cos(th)); }, 16, 12, 0.016, C, new THREE.Vector3(0, 1, 0)), C);
+      k.log(0.05, M.timber, 2.0, BY - 0.15, 0, 3.7, 0.12, 0, 7);   // the drawbar, down on the ground
+      k.log(0.035, M.timber, 3.55, 0.16, -0.5, 3.55, 0.16, 0.5, 6);
+      for (const [x, z, sc] of [[-1.3, -0.3, 1], [-1.25, 0.3, 0.9], [-0.7, 0, 0.95], [0.2, -0.25, 0.85]])
+        k.put(new THREE.SphereGeometry(0.3, 10, 8), M.sack, x, BY + 0.2 * sc + 0.03, z, 0, R(0, 3), 0, 1.05 * sc, 0.62 * sc, 0.8 * sc);
+      });
+      break;
+    }
+    case 'mine_mouth': {   // a timbered way into the rock (it opens towards +z): a dark recess 3 m deep, rock about and over it
+      k.frame(0, 0, 0, Math.PI, () => {   // (built with its mouth at +z; a thing's own front is -z, as a house's door)
+      const D = M.dark, Rk = M.rock, sd = Math.abs(Math.floor((p.pos ? p.pos[0] * 3.7 + p.pos[1] * 9.1 : seed))) % 991 + 1;
+      k.box(2.72, 0.06, 3.0, M.planks, 0, 0.03, -1.5);
+      for (const s of [-1, 1]) { k.box(0.9, 3.9, 3.4, Rk, s * 1.85, 1.45, -1.7); k.box(0.04, 2.56, 3.0, D, s * 1.38, 1.28, -1.5); }
+      k.box(4.6, 0.8, 3.4, Rk, 0, 3.0, -1.7); k.box(2.72, 0.04, 3.0, D, 0, 2.58, -1.5);
+      k.box(4.6, 3.9, 0.4, Rk, 0, 1.45, -3.2); k.box(2.72, 2.56, 0.04, D, 0, 1.28, -2.98);
+      for (const s of [-1, 1]) k.put(rockGeometry(sd + (s > 0 ? 1 : 2), 3, [1.1, 3.4, 1.6]), Rk, s * 3.15, -0.4, -1.3);
+      k.put(rockGeometry(sd + 3, 3, [2.6, 1.3, 1.5]), Rk, 0, 3.2, -1.5);
+      k.put(rockGeometry(sd + 4, 3, [3.0, 3.6, 1.0]), Rk, 0, -0.4, -4.4);
+      for (const [z, px, r, top] of [[0.2, 1.55, 0.16, 2.8], [-1.5, 1.2, 0.13, 2.32]]) {   // the timbering: a frame at the mouth, one within
+        for (const s of [-1, 1]) {
+          k.log(r, M.bark, s * px, -0.3, z, s * px, top, z, 9);
+          k.log(r * 0.6, M.bark, s * px, top - 0.8, z, s * (px - 0.62), top - 0.06, z, 6);   // braces
+        }
+        k.log(r * 1.1, M.bark, -px - 0.4, top + r * 0.6, z, px + 0.4, top + r * 0.6, z, 9, M.ends);
+      }
+      });
+      break;
+    }
+    case 'tower': {   // a timber watchtower: four legs, braced on every side, a railed floor at 6 m under a small thatch roof, a ladder
+      k.frame(0, 0, 0, Math.PI, () => {   // (built with its front at +z; a thing's own front is -z, as a house's door)
+      const L = 1.8, PY = 6, TOP = 8.3;
+      for (const [a, b] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) k.log(0.15, M.bark, a * L, -0.4, b * L, a * L, TOP, b * L, 9);
+      for (const y of [2.9, 5.62, TOP - 0.1]) for (const s of [-1, 1]) { k.log(0.09, M.bark, -L - 0.2, y, s * L, L + 0.2, y, s * L, 7, M.ends); k.log(0.09, M.bark, s * L, y + 0.17, -L - 0.2, s * L, y + 0.17, L + 0.2, 7, M.ends); }
+      for (const [y0, y1] of [[0.3, 2.75], [3.2, 5.45]]) for (const s of [-1, 1]) {   // crossed braces on every side (one outside the legs' line, one inside)
+        k.log(0.065, M.bark, -L, y0, s * (L + 0.085), L, y1, s * (L + 0.085), 6); k.log(0.065, M.bark, L, y0, s * (L - 0.085), -L, y1, s * (L - 0.085), 6);
+        k.log(0.065, M.bark, s * (L + 0.085), y0, -L, s * (L + 0.085), y1, L, 6); k.log(0.065, M.bark, s * (L - 0.085), y0, L, s * (L - 0.085), y1, -L, 6);
+      }
+      for (const z of [-0.9, 0, 0.9]) k.log(0.08, M.bark, -L - 0.35, PY - 0.14, z, L + 0.35, PY - 0.14, z, 7, M.ends);   // joists
+      for (let i = 0; i < 11; i++) k.box(0.39, 0.06, 4.4, M.planks, -2.0 + 0.4 * i, PY - 0.03, 0);                      // the floor
+      for (const y of [PY + 0.5, PY + 0.98]) {   // the rail: all round, open where the ladder comes up (the +z side's middle)
+        for (const s of [-1, 1]) { k.log(0.05, M.bark, s * (L + 0.02), y, -L, s * (L + 0.02), y, L, 6); k.log(0.05, M.bark, s * 0.5, y, L + 0.02, s * L, y, L + 0.02, 6); }
+        k.log(0.05, M.bark, -L, y, -L - 0.02, L, y, -L - 0.02, 6);
+      }
+      for (const s of [-1, 1]) {
+        for (const t of [-1.2, -0.6, 0, 0.6, 1.2]) { k.box(0.05, 0.98, 0.05, M.timber, s * (L + 0.02), PY + 0.49, t); if (s < 0) k.box(0.05, 0.98, 0.05, M.timber, t, PY + 0.49, -L - 0.02); }
+        for (const t of [0.5, 1.1]) k.box(0.05, 0.98, 0.05, M.timber, s * t, PY + 0.49, L + 0.02);
+      }
+      { // the roof: a low pyramid of thatch on the legs' tops
+        const g = new THREE.ConeGeometry(3.3, 1.5, 4, 1), uv = g.attributes.uv, kk = K(M.thatch);
+        for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 18.7 * kk, uv.getY(i) * 2.8 * kk);
+        k.put(g, M.thatch, 0, TOP + 0.9, 0, 0, Math.PI / 4);
+        k.cyl(0.05, 0.03, 0.5, M.timber, 6, 0, TOP + 1.85, 0);
+      }
+      for (const s of [-1, 1]) k.log(0.05, M.timber, s * 0.32, -0.1, L + 0.8, s * 0.32, PY + 1.0, L + 0.34, 6);   // the ladder, on the +z side
+      for (let i = 1; i <= 20; i++) { const f = i / 21, y = -0.1 + f * (PY + 1.1), z = L + 0.8 - f * 0.46; if (y < PY + 0.9) k.log(0.025, M.timber, -0.32, y, z, 0.32, y, z, 5); }
+      });
+      break;
+    }
+    case 'boat': { const b = buildBoat(M, seed); b.userData.boat = true; return b; }   // a rowing boat (ship.js): afloat or drawn up, as the place has it
+    case 'net_rack':   // three poles and a rail, a net hung over it to dry (its cloth is hung in the world: it moves with the wind)
+      for (const x of [-1.15, 0, 1.15]) k.log(0.05, M.bark, x, -0.25, 0, x, 1.74, 0, 6, M.ends);
+      k.log(0.04, M.timber, -1.3, 1.7, 0, 1.3, 1.7, 0, 6, M.ends);
+      for (const x of [-1.15, 1.15]) k.log(0.03, M.timber, x, 0.05, -0.18, x, 1.1, 0, 5);
+      net = true;
+      break;
+    case 'windmill': case 'rail_fence': return null;   // halls.js builds these (buildHalls)
+    case 'crab_pot': {   // a pot of hoops and laths with a net over it
+      if (!M.net) M.net = netMaterial();
+      for (const z of [-0.33, 0, 0.33]) k.put(new THREE.TorusGeometry(0.33, 0.018, 5, 14, Math.PI), M.timber, 0, 0.03, z);
+      for (const s of [-1, 1]) k.log(0.016, M.timber, s * 0.33, 0.04, -0.36, s * 0.33, 0.04, 0.36, 4);
+      k.log(0.016, M.timber, 0, 0.36, -0.36, 0, 0.36, 0.36, 4);
+      for (let x = -0.28; x <= 0.281; x += 0.14) k.box(0.08, 0.02, 0.74, M.planks, x, 0.02, 0);
+      k.put(new THREE.CylinderGeometry(0.325, 0.325, 0.7, 10, 1, true, Math.PI / 2, Math.PI), M.net, 0, 0.03, 0, Math.PI / 2);
+      k.log(0.012, M.sack, 0.1, 0.36, 0, 0.45, 0.02, 0.2, 4);
+      break;
+    }
+    default:
+      if (!unknownProps.has(p.kind)) { unknownProps.add(p.kind); console.warn('prop kind not known, left out:', p.kind); }
+      return null;
   }
   const g = k.build();
   if (extra) { g.add(extra); g.userData.glass = extra.userData.glass; }
+  for (const e of extras) g.add(e);
+  if (banner) g.userData.banner = banner;
+  if (net) g.userData.net = true;
   return g;
 }
 
@@ -414,9 +687,13 @@ function mergeFixed(group, doors) {
 }
 
 export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
-  say('Raising Blockshire…');
-  let wellCrank = null;
-  const list = ['blockshire'];
+  say('Raising the places…');
+  const wellCranks = [];
+  // every place of the game (places/index.json: {"places": [ids]}); a game without that list has Blockshire alone
+  let list = ['blockshire'];
+  try { const r = await fetch(`${contentBase}/core/places/index.json`); if (r.ok) { const j = await r.json(); if (j && Array.isArray(j.places) && j.places.length) list = j.places.map(String); } } catch (e) { /* no list */ }
+  const levels = createLevels(ground);   // floors over and under the land, holes in it (levels.js)
+  const masks = [];                      // where nothing grows, one picture a place
   const B = `${contentBase}/core/assets/building`;
   const [timber, planks, thatch, stone, bark, plaster] = await Promise.all([
     material(B, 'timber', 1.6, { color: new THREE.Color(1.55, 1.42, 1.25) }), material(B, 'planks', 1.4, { color: new THREE.Color(1.5, 1.38, 1.2) }),
@@ -429,16 +706,73 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
     char: tinted(bark, new THREE.Color(0.22, 0.19, 0.17), { roughness: 1 }),                          // charred wood
     iron: new THREE.MeshStandardMaterial({ color: 0x2a2a2d, roughness: 0.55, metalness: 0.75 }),
     sack: tinted(plaster, new THREE.Color(1.25, 1.08, 0.82), { roughness: 1 }),                       // sackcloth, rope, leather
+    dark: tinted(stone, new THREE.Color(0.3, 0.29, 0.28), { roughness: 1 }),                          // rock where no day comes (a mine's mouth)
+    rock: stone,                                                                                      // (the land's rock, once a place needs it: rockMaterial)
   };
+  // cloth of a colour (tents, wagon covers, banners): the plaster's weave, dyed; one material a colour
+  const cloths = new Map(), banners = new Map();
+  M.cloth = (color) => {
+    if (!cloths.has(color)) { let c; try { c = new THREE.Color(color); } catch (e) { c = new THREE.Color('#8a7a5c'); } cloths.set(color, tinted(plaster, c.multiplyScalar(2.2), { roughness: 1 })); }
+    return cloths.get(color);
+  };
+  let rockLoaded = false;
   const group = new THREE.Group(); scene.add(group);
   const lights = [], tickers = [], solids = [], npcs = [], doors = [], rooms = [], candles = [], dummies = [], benches = [];   // rooms: the houses' insides
+  const ships = [], floaters = []; let seaAt = null, netMat = null, shipT = 0;   // the ships (ship.js); boats afloat; how high the sea stands at a spot (water.js)
   const seats = [], stores = [], clips = {};   // where one may sit; where things are set down; how long the clips of sitting take
   let fixed = [];   // the solids that never change; solids = these + the doors that are shut
-  const bare = [];   // where no grass grows: [cx, cz, hx, hz, deg] boxes and [cx, cz, r] discs
+  // a solid of a place file: [cx, cz, hx, hz, deg, height] (optionally a seventh, [lo, hi]) or {box: [...], y: [lo, hi]};
+  // with y (heights in the world) it stands only between them: kept as its seventh and eighth number
+  const solidOf = (s, ox, oz) => {
+    const a = Array.isArray(s) ? s : s && (s.box || s.solid); if (!Array.isArray(a) || a.length < 4) return null;
+    const yr = Array.isArray(s) ? (Array.isArray(s[6]) ? s[6] : null) : s.y;
+    const o = [a[0] + ox, a[1] + oz, a[2], a[3], a[4] || 0, typeof a[5] === 'number' ? a[5] : 3];
+    if (Array.isArray(yr) && yr.length >= 2) { o[6] = Math.min(yr[0], yr[1]); o[7] = Math.max(yr[0], yr[1]); }
+    return o;
+  };
   for (const id of list) {
-    const p = await (await fetch(`${contentBase}/core/places/${id}.json`)).json();
+    let p = null;
+    try { const r = await fetch(`${contentBase}/core/places/${id}.json`); if (r.ok) p = await r.json(); } catch (e) { p = null; }
+    if (!p) { console.warn('place not there:', id); continue; }
+    const bare = [];   // where no grass grows: [cx, cz, hx, hz, deg] boxes and [cx, cz, r] discs
+    if (!rockLoaded && (p.props || []).some(q => q && (q.kind === 'standing_stone' || q.kind === 'mine_mouth'))) {
+      rockLoaded = true;
+      try { M.rock = await rockMaterial(contentBase); } catch (e) { console.warn('rock material', e); }
+    }
     const [ox, oz] = p.origin || [0, 0];
+    levels.add(p, ox, oz);
+    for (const h of Array.isArray(p.holes) ? p.holes : []) if (Array.isArray(h) && h.length >= 4)   // nothing grows over a hole
+      bare.push([(h[0] + h[2]) / 2 + ox, (h[1] + h[3]) / 2 + oz, Math.abs(h[2] - h[0]) / 2 + 0.3, Math.abs(h[3] - h[1]) / 2 + 0.3, 0]);
+    // what a place is built of beyond huts and props: plain blocks of its materials ({box: [cx, cz, hx, hz, deg],
+    // y: [lo, hi] in the world, mat}): a deck's planks, a hall's rock; seen only (what stops one is in solids, floors)
+    if (Array.isArray(p.blocks) && p.blocks.length) {
+      const k = kit();
+      for (const b of p.blocks) {
+        const a = b && b.box, yr = b && b.y; if (!Array.isArray(a) || !Array.isArray(yr)) continue;
+        const m = M[b.mat] || M.planks, lo = Math.min(yr[0], yr[1]), hi = Math.max(yr[0], yr[1]);
+        k.put(boxG(a[2] * 2, hi - lo, a[3] * 2, m), m, a[0] + ox, (lo + hi) / 2, a[1] + oz, 0, THREE.MathUtils.degToRad(a[4] || 0), 0);
+        bare.push([a[0] + ox, a[1] + oz, a[2] + 0.15, a[3] + 0.15, a[4] || 0]);   // nothing grows under or through it
+      }
+      const o = k.build ? k.build() : null; if (o) group.add(o);
+    }
     ground.paintEarth && ground.paintEarth(p.paths, ox, oz);
+    try { buildCity(p, ox, oz, M, lights, ground, group, bare, tickers, (o, col) => { if (!banners.has(col)) banners.set(col, bannerMaterial(M.cloth(col))); group.add(bannerCloth(o, banners.get(col))); }); } catch (e) { console.warn('city', p.id, e); }   // city.js
+    try { const hs = { solids: [], bare, tickers }; buildHalls(p, ox, oz, M, lights, ground, group, scene, hs); for (const o of hs.solids) fixed.push(o); } catch (e) { console.warn('halls', p.id, e); }   // halls.js: town hall, guild, stables, windmill, rail fence
+    try { const cs = { solids: [], bare }; buildCave(p, ox, oz, contentBase, ground, scene, cs); for (const o of cs.solids) fixed.push(o); } catch (e) { console.warn('cave', p.id, e); }   // cave.js: the rock of a place's cave, built when one comes near
+    // piers: boards on piles out over the water (what one walks on there is in the place's floors)
+    if (Array.isArray(p.docks) && p.docks.length) {
+      const k = kit();
+      for (const d of p.docks) if (d && Array.isArray(d.rect) && typeof d.y === 'number') { try { bare.push(buildDock(d, ox, oz, M, ground, k)); } catch (e) { console.warn('dock', d.id, e); } }
+      if (!k.empty) group.add(k.build());
+    }
+    // a ship lying there (it moves on the water: no part of the place's one fixed piece)
+    if (p.ship && Array.isArray(p.ship.at)) {
+      try {
+        const s = buildShip(p.ship, p, ox, oz, M, lights, ground);
+        scene.add(s.group); scene.add(s.extras); s.group.updateMatrixWorld(true); ships.push(s);
+        for (const o of s.solids) fixed.push(o);
+      } catch (e) { console.warn('ship', p.id, e); }
+    }
     (p.huts || []).forEach((h, i) => {
       const x = ox + h.pos[0], z = oz + h.pos[1];
       const pd = h.porch ? (Array.isArray(h.porch) ? h.porch[1] : 1.9) + 0.4 : 0;   // a porch: no grass under it either
@@ -459,7 +793,7 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
     if (p.well) {
       const [x, z] = [ox + p.well.pos[0], oz + p.well.pos[1]];
       bare.push([x, z, 1.3]);
-      const o = well(M, rng(7)); wellCrank = o.userData.crank; o.position.set(x, ground.height(x, z) - 0.03, z); o.rotation.y = THREE.MathUtils.degToRad(p.well.rot || 30); group.add(o);
+      const o = well(M, rng(7)); if (o.userData.crank) wellCranks.push(o.userData.crank); o.position.set(x, ground.height(x, z) - 0.03, z); o.rotation.y = THREE.MathUtils.degToRad(p.well.rot || 30); group.add(o);
     }
     if (p.forge) {
       const [x, z] = [ox + p.forge.pos[0], oz + p.forge.pos[1]];
@@ -471,29 +805,41 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
       const o = prop(pr, M, 300 + i * 13); if (!o) return;
       const [x, z] = [ox + pr.pos[0], oz + pr.pos[1]];
       o.position.set(x, ground.height(x, z), z); o.rotation.y = THREE.MathUtils.degToRad(pr.rot || 0); group.add(o);
-      const SOLID = { barrel: [0.4, 0.4], crate: [0.5, 0.5], cart: [1.05, 0.75], haystack: [1.1, 1.1], logpile: [1.45, 0.65] };
-      if (SOLID[pr.kind]) bare.push([x, z, ...SOLID[pr.kind], pr.rot || 0]);
+      const G = PROP_GROUND[pr.kind];
+      if (typeof G === 'number') bare.push([x, z, G]);
+      else if (G) { const a = o.rotation.y, lz = G[2] || 0; bare.push([x + lz * Math.sin(a), z + lz * Math.cos(a), G[0], G[1], pr.rot || 0]); }
+      if (o.userData.boat) {   // afloat where there is water under it (it rides the waves: update), else drawn up on the sand, lying on its bilge
+        const sl = ground.meta.sea;
+        if (ground.height(x, z) < sl - 0.12) { group.remove(o); scene.add(o); o.rotation.order = 'YXZ'; o.position.y = sl; floaters.push({ o, x, z, yaw: o.rotation.y, a: 0, b: 0 }); }
+        else { o.rotation.order = 'YXZ'; o.position.y = ground.height(x, z) + 0.2; o.rotation.z = 0.24; bare.push([x, z, 0.9, 2.3, pr.rot || 0]); }
+      }
+      if (o.userData.net) { if (!netMat) netMat = bannerMaterial(netMaterial()); group.add(netCloth(o, netMat)); }
+      if (o.userData.banner) {   // its cloth, hung in the world (it moves with the wind)
+        const col = o.userData.banner;
+        if (!banners.has(col)) banners.set(col, bannerMaterial(M.cloth(col)));
+        group.add(bannerCloth(o, banners.get(col)));
+      }
       if (pr.kind === 'lamppost') {
         const l = new THREE.PointLight(0xffb050, 0, 10, 2); const r = (pr.rot || 0) * Math.PI / 180; l.position.set(x + 0.42 * Math.cos(r), ground.height(x, z) + 2.2, z - 0.42 * Math.sin(r)); group.add(l);
         const hl = halo(1.7, 0xffb050, 0.55); hl.sp.position.set(l.position.x, l.position.y + 0.05, l.position.z); group.add(hl.sp);
         lights.push({ kind: 'lamp', light: l, lightBase: 4, mat: o.userData.glass, matBase: 1.6, halos: [hl], rows: [row(l, 10, 0xffb050, 4)] });
       }
     });
-    for (const s of p.solids || []) fixed.push([s[0] + ox, s[1] + oz, s[2], s[3], s[4], s[5]]);
+    for (const s of p.solids || []) { const o = solidOf(s, ox, oz); if (o) fixed.push(o); }
     for (const n of p.npcs || []) npcs.push({ ...n, place: p.id, x: ox + n.pos[0], z: oz + n.pos[1] });
     for (const n of p.guards || []) npcs.push({ ...n, place: p.id, role: n.role || 'guard', x: ox + n.pos[0], z: oz + n.pos[1] });
     if (p.priest) npcs.push({ ...p.priest, place: p.id, role: p.priest.role || 'priest', x: ox + p.priest.pos[0], z: oz + p.priest.pos[1] });
     // seats: yaw is where the one sitting faces (a villager's yaw); y the seat's top (the clips' seat is 0.5 m high)
     for (const s of p.seats || []) if (s.at) {
       const x = ox + s.at[0], z = oz + s.at[1], lift = s.lift || 0;
-      seats.push({ id: s.id, x, z, yaw: s.yaw || 0, lift, open: !!s.open, y: ground.height(x, z) + lift + 0.5 });
+      seats.push({ id: s.id, x, z, yaw: s.yaw || 0, lift, open: !!s.open, y: (typeof s.y === 'number' ? s.y : ground.height(x, z)) + lift + 0.5 });   // (y: the floor it stands on, if not the land)
     }
     // practice dummies (fight.js draws them; they sway, so they are no part of the place's one fixed piece): each a
     // post one walks round, bare earth about it
     // benches: what stands in the place already (the smithy's anvil ...), marked as a place to craft at: only a target
     for (const b of p.benches || []) if (b.at) {
       const x = ox + b.at[0], z = oz + b.at[1];
-      benches.push({ id: b.id, kind: b.kind, x, z, y: ground.height(x, z) });
+      benches.push({ id: b.id, kind: b.kind, x, z, y: typeof b.y === 'number' ? b.y : ground.height(x, z) });
     }
     for (const d of p.dummies || []) if (d.at) {
       const x = ox + d.at[0], z = oz + d.at[1];
@@ -503,7 +849,21 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
     }
     for (const s of p.stores || []) if (s.at) stores.push({ id: s.id, kind: s.kind, x: ox + s.at[0], z: oz + s.at[1] });
     Object.assign(clips, p.clips || {});
+    const m = grassMask(bare); if (m) masks.push(m);
   }
+  ground.setHoles && ground.setHoles(levels.holes);
+  // the places' pictures of where nothing grows, as one: at(x, z) asks them all; near(x, z) is the one about a spot
+  // (the grass reads one picture at a time: the nearest place's)
+  const inMask = (m, x, z) => { const i = Math.floor((x - m.x0) / m.res), j = Math.floor((z - m.z0) / m.res); return i >= 0 && j >= 0 && i < m.w && j < m.h && m.data[j * m.w + i] > 0; };
+  const mask = masks.length ? {
+    tiles: masks,
+    at(x, z) { for (const m of masks) if (inMask(m, x, z)) return true; return false; },
+    near(x, z) {
+      let best = masks[0], bd = Infinity;
+      for (const m of masks) { const dx = Math.max(m.x0 - x, 0, x - (m.x0 + m.w * m.res)), dz = Math.max(m.z0 - z, 0, z - (m.z0 + m.h * m.res)), d = dx * dx + dz * dz; if (d < bd) { bd = d; best = m; } }
+      return best;
+    },
+  } : null;
   // nothing of a place moves (but doors and fires, which do so themselves): no matrix work each frame
   group.updateMatrixWorld(true);
   mergeFixed(group, doors);
@@ -532,7 +892,9 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
   const refit = () => { solids.length = 0; solids.push(...fixed); for (const d of doors) if (!d.open) solids.push(d.solid); };
   refit();
   return {
-    solids, npcs, doors, seats, stores, dummies, clips, mask: grassMask(bare),
+    solids, npcs, doors, seats, stores, dummies, clips, mask, levels, ids: list, ships,
+    /** how high the sea stands over its level at a spot now (water.js): what floats rides on it */
+    setSea(fn) { seaAt = fn; },
     /** the bench the camera looks at (the sight line within 0.6 m of a point 0.8 m above its place), within reach, or null */
     benchAimed(cam, reach = 3.5) {
       const f = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
@@ -579,7 +941,7 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
       return best;
     },
     /** the well's crank: where its handle is (the angle from the top, as the one who turns it has it) */
-    crank(a) { if (wellCrank) wellCrank.rotation.x = a; },
+    crank(a) { for (const c of wellCranks) c.rotation.x = a; },
     /** the doors as the house says they are (welcome: {id: open}; a door message: one) */
     setDoors(map, instant = false) {
       for (const d of doors) if (map && d.id in map) {
@@ -635,8 +997,18 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
     /** for the fire's sparks and smoke: how big a point is on this screen */
     setRenderer(r) { renderer = r; },
     /** t: seconds; night: 0 day .. 1 full night (the sky's darkness, dark weather a little); hour: of the game day */
-    update(t, night = 0, hour = 12) {
+    update(t, night = 0, hour = 12, eye = null) {
       for (const f of tickers) f(t, renderer);
+      // the ships on the swell, the boats on the waves (a boat is light: it follows the water under it at once)
+      const sdt = Math.min(0.1, Math.max(0, t - (shipT || t))); shipT = t;
+      for (const s of ships) { try { s.update(t, sdt, seaAt, eye); } catch (e) { console.warn('ship', e); ships.splice(ships.indexOf(s), 1); break; } }
+      if (seaAt) for (const f of floaters) {
+        if (eye && Math.hypot(eye.x - f.x, eye.z - f.z) > 200) continue;
+        const sn = Math.sin(f.yaw), cs = Math.cos(f.yaw), h = seaAt(f.x, f.z);
+        const a = -Math.atan((seaAt(f.x + sn * 1.6, f.z + cs * 1.6) - seaAt(f.x - sn * 1.6, f.z - cs * 1.6)) / 3.2), b = Math.atan((seaAt(f.x + cs * 0.6, f.z - sn * 0.6) - seaAt(f.x - cs * 0.6, f.z + sn * 0.6)) / 1.2);
+        const k = Math.min(1, sdt * 4); f.a += (a - f.a) * k; f.b += (b - f.b) * k;
+        f.o.position.y = ground.meta.sea + h; f.o.rotation.set(f.a, f.yaw, f.b);
+      }
       // candles: lit or out (as someone left them), each flame flickering a little on its own
       for (const c of candles) {
         let flick = 0;
@@ -694,9 +1066,12 @@ function grassMask(bare, res = 0.25) {
   return { data, w, h, x0, z0, res };
 }
 
-/** Push a circle (the player) out of every solid it overlaps; returns the corrected [x, z]. */
-export function collide(solids, x, z, r = 0.32) {
-  for (const [cx, cz, hx, hz, deg] of solids) {
+/** Push a circle (the player) out of every solid it overlaps; returns the corrected [x, z]. (y: the feet's height;
+ *  a solid that stands only between two heights stops only whom it reaches.) */
+export function collide(solids, x, z, r = 0.32, y = null) {
+  for (const sd of solids) {
+    const [cx, cz, hx, hz, deg] = sd;
+    if (y !== null && sd.length > 7 && (y + 1.8 <= sd[6] || y + 0.3 >= sd[7])) continue;   // it stands above the head or below the feet
     const a = THREE.MathUtils.degToRad(deg), c = Math.cos(a), s = Math.sin(a);
     const dx = x - cx, dz = z - cz;
     const lx = dx * c - dz * s, lz = dx * s + dz * c;               // into the box's frame (inverse of rotation.y)

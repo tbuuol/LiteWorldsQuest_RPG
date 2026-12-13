@@ -1,0 +1,3 @@
+Source: https://poly.pizza/m/Mo2ky6vkf8 (Demon, by Quaternius): a flying demon stands in for the harpy
+Licence: CC0 1.0 (as stated on the model page at poly.pizza, fetched 2026-12-12; see /state/log/lwq-modelle-2026-12-12.md)
+A placeholder: it stands in until the game has a model of its own look.

@@ -1,0 +1,46 @@
+{
+ "id": "signs",
+ "title": "Signpost",
+ "origin": [
+  0,
+  0
+ ],
+ "note": "the old game's signpost east of Blockshire; baked by tools/bake/site.py from tools/bake/sites/signs.py",
+ "props": [
+  {
+   "kind": "signpost",
+   "pos": [
+    40,
+    6
+   ],
+   "text": [
+    "Genesis",
+    "Beach"
+   ],
+   "signs": [
+    [
+     "Genesis",
+     -4
+    ],
+    [
+     "Beach",
+     -67
+    ]
+   ]
+  }
+ ],
+ "solids": [
+  [
+   40.0,
+   6.0,
+   0.1,
+   0.1,
+   0,
+   2.3
+  ]
+ ],
+ "doors": [],
+ "switches": [],
+ "level": 14.0,
+ "baked_by": "site.py"
+}

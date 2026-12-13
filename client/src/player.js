@@ -22,6 +22,9 @@ function paceFor(fx, fz, run) {
 export function createPlayer(camera, dom, ground, net) {
   const pos = { x: 0, y: 0, z: 0 }, keys = {};
   let solids = [], collideFn = null;
+  // what one stands on (levels.js: the land, or a floor of a place over or under it); null: no way on
+  let standFn = (x, z) => ground.height(x, z);
+  const floorAt = (x, z, y) => { const h = standFn(x, z, y); return h === null || h === undefined ? ground.height(x, z) : h; };
   let yaw = 0, pitch = 0, vy = 0, onGround = true, lastSend = 0, lastSent = '', locked = false, typing = false;
   // for the own body (figure.js): 0 stand, 1 walk, 2 run; in the air; act: 2 seated, 10 standing up (else 0), then
   // face: where the seat faces (as a camera's yaw), lift: the seat's height over the clips' seat
@@ -106,7 +109,7 @@ export function createPlayer(camera, dom, ground, net) {
       else if (seat.rising && now - seat.rising > seat.up + 1500) {
         // (a house that never answers: up where the clip ends)
         const x = pos.x - Math.sin(state.face) * seat.ahead, z = pos.z - Math.cos(state.face) * seat.ahead;
-        unseat(x, ground.height(x, z), z);
+        unseat(x, floorAt(x, z, pos.y), z);
       }
       camera.position.set(pos.x, pos.y + EYE, pos.z);
       camera.rotation.set(pitch, yaw, 0, 'YXZ');
@@ -118,11 +121,17 @@ export function createPlayer(camera, dom, ground, net) {
       const sp = paceFor(fx, fz, run) * pace * Math.min(1, len) / len;
       const s = Math.sin(yaw), c = Math.cos(yaw);
       const nx = pos.x + (fx * c + fz * s) * sp * dt, nz = pos.z + (-fx * s + fz * c) * sp * dt;
+      const ox = pos.x, oz = pos.z;
       if (ground.inside(nx, nz)) { pos.x = nx; pos.z = nz; moving = true; }
-      if (collideFn) { const [cx, cz] = collideFn(solids, pos.x, pos.z); pos.x = cx; pos.z = cz; }
+      if (collideFn) { const [cx, cz] = collideFn(solids, pos.x, pos.z, pos.y); pos.x = cx; pos.z = cz; }
+      // nothing to stand on there within a step's height (below the land: the earth itself is in the way): along
+      // one axis alone if that goes, else not at all
+      if (standFn(pos.x, pos.z, pos.y) === null) {
+        if (standFn(pos.x, oz, pos.y) !== null) pos.z = oz; else if (standFn(ox, pos.z, pos.y) !== null) pos.x = ox; else { pos.x = ox; pos.z = oz; moving = false; }
+      }
     }
     if (keys.Space && onGround) { vy = JUMP; onGround = false; }
-    const floor = ground.height(pos.x, pos.z);
+    const floor = floorAt(pos.x, pos.z, pos.y);
     vy -= GRAVITY * dt;
     pos.y += vy * dt;
     if (pos.y <= floor) { pos.y = floor; vy = 0; onGround = true; }
@@ -145,13 +154,15 @@ export function createPlayer(camera, dom, ground, net) {
     place(x, y, z, yw, pt) { pos.x = x; pos.y = y; pos.z = z; if (yw !== undefined) yaw = yw; if (pt !== undefined) pitch = pt; vy = 0; },
     fix(x, y, z) { pos.x = x; pos.y = y; pos.z = z; vy = 0; },
     setSolids(s, fn) { solids = s; collideFn = fn; },
+    /** what one stands on: fn(x, z, y) -> the height, or null where there is nothing within a step (levels.js) */
+    setStand(fn) { standFn = fn; },
     /** how fast this body goes for its height (1: the standard body) */
     setPace(p) { pace = p > 0 ? p : 1; },
     /** the house seated one ('seat' {x, y, z, yaw}); down, up: how long sitting down and standing up take (s) */
     sit(m, down = 1.6, up = 1.6, ahead = SIT_AHEAD) {
       pos.x = m.x; pos.y = m.y; pos.z = m.z; vy = 0; onGround = true;
       yaw = state.face = m.yaw;
-      state.act = 2; state.lift = m.y - ground.height(m.x, m.z);
+      state.act = 2; state.lift = m.y - floorAt(m.x, m.z, m.y + 0.3);
       seat = { at: performance.now(), rising: 0, down: (down || 1.6) * 1000, up: (up || 1.6) * 1000, ahead, to: null };
     },
     /** up from the seat (as a step does) */

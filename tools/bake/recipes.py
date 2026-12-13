@@ -81,6 +81,22 @@ for rid, rc in OLD.items():
     # (the old table's mark 'known' is dropped: every recipe needs its blueprint, user 2026-12-12)
     if it.get('rune'): r['rune'] = True
     recipes[rid] = r
+# Runes come only from bosses (user 2026-12-12): nobody makes one, there is no rune table. Out go every recipe that
+# makes a rune, every recipe of the rune table, and then, again and again, every part or refined material that only
+# such recipes needed (the blank rune and what else served nothing but runes).
+before = len(recipes)
+gone = {rid: 'makes a rune' for rid, r in recipes.items() if r.get('rune') or r['station'] == 'rune'}
+while True:
+    left = {rid: r for rid, r in recipes.items() if rid not in gone}
+    used = {m for r in left.values() for m, _ in r['needs']}
+    was = {m for rid in gone for m, _ in recipes[rid]['needs']}
+    more = [rid for rid, r in left.items() if r['kind'] in ('part', 'refine') and rid in was and rid not in used]
+    if not more: break
+    for rid in more: gone[rid] = 'served only the making of runes'
+recipes = {rid: r for rid, r in recipes.items() if rid not in gone}
+STATIONS.pop('rune', None)
+assert not any(r['station'] == 'rune' or r.get('rune') for r in recipes.values())
+print('runes only from bosses:', before, 'recipes before,', len(recipes), 'after; out:', ', '.join(f'{k} ({v})' for k, v in gone.items()))
 for sid, parts in SALVAGE.items():
     for m in parts:
         if not items.get(m, {}).get('material'): bad.append(f'salvage {sid}: gives {m}, which is no material of the rules')
@@ -91,7 +107,7 @@ NAME = {'forge': 'Forge', 'bench': "Carpenter's Bench", 'loom': 'Loom', 'jewel':
 out = {
     'about': ("Crafting, carried over from the old game (rpg.js at e467c82) by tools/bake/recipes.py. "
               "recipes: each makes n of 'makes' (a material or part: n into the materials; a thing to wear: one into the bag with its quality q; "
-              "a rune ('rune'): one with rank 1 + floor(grade * 2.99)) at its station, from 'needs', by one whose profession 'prof' is at least 'level'. "
+              "no recipe makes a rune: runes come only from bosses, user 2026-12-12, and there is no rune table) at its station, from 'needs', by one whose profession 'prof' is at least 'level'. "
               "blueprint true: the maker must hold the bag entry 'bp:<recipe id>' ({qr: 0..100}); the best one held is used. Every recipe needs one (user 2026-12-12; "
               "the old table's mark 'known' is not carried over). 'time': seconds a craft takes (own choice; the old game made things at once). "
               "quality: master = recipe.master, else quality.master[level], else level + masterPlus. grade = skillShare * clamp((prof level - level) / (master - level), 0, 1) "
@@ -102,16 +118,16 @@ out = {
               "its recipe's level drawn from tiers [[levels from the crafted recipe's, weight], ...] (only levels that profession has; none near: its nearest level below); "
               "one already held can drop too. qrChance: chance per use (success or failure) that the used blueprint's qr rises by qrStep[0] + roll * (qrStep[1] - qrStep[0]), up to qrMax, two decimals. "
               "salvage: a thing of the bag (not worn) is taken apart at its station: a thing a recipe makes gives 'back' of each need (floor, at least 1); "
-              "a found thing gives salvage.found[item]; a rune gives salvage.runes[its ability] (each essence + floor(rank / 3)) and with chance runeBlueprint its blueprint. "
+              "a found thing gives salvage.found[item]; a rune cannot be taken apart (salvage.runes is empty, runeBlueprint 0: nobody makes runes). "
               "It teaches 'learn' points at effort 'effort' of the recipe's skill ('skill' for a found thing, runecraft for a rune). "
-              "salvage.at: the station for a found thing by its slot or model ('rune' for runes; a made thing: its recipe's station)."),
+              "salvage.at: the station for a found thing by its slot or model (a made thing: its recipe's station)."),
     'stations': {k: {'name': NAME.get(k, k), 'skill': s['skill']} for k, s in STATIONS.items()},
     'recipes': recipes,
     'quality': {'master': MASTER, 'masterPlus': 6, 'skillShare': 0.75, 'qrShare': 0.25, 'successMin': 0.35, 'successSpan': 0.6, 'min': 35, 'span': 90,
                 'power': 1.8, 'failLoss': 0.5, 'failLearn': 0.4, 'learnBase': 6, 'learnPerLevel': 2, 'at': CRAFT_AT},
     'blueprint': {'drop': number(r'const RECIPE_DROP = ([0-9.]+);'), 'own': number(r'const BP_OWN = ([0-9.]+);'), 'tiers': TIERS,
                   'qrChance': 0.42, 'qrStep': [0.05, 0.2], 'qrMax': 100, 'prefix': 'bp:'},
-    'salvage': {'back': 0.5, 'found': {k: [[m, n] for m, n in v.items()] for k, v in SALVAGE.items() if k in items}, 'runes': take('RUNE_PARTS'), 'runeBlueprint': 0.08,
+    'salvage': {'back': 0.5, 'found': {k: [[m, n] for m, n in v.items()] for k, v in SALVAGE.items() if k in items}, 'runes': {}, 'runeBlueprint': 0,
                 'learn': 2, 'effort': 0.5, 'skill': 'smithing',
                 'at': {'ring': 'jewel', 'amulet': 'jewel', 'trinket': 'jewel', 'shield': 'bench', 'main': 'forge', 'else': 'loom'}},
 }

@@ -5,6 +5,10 @@
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
+const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
+/** a rune's rank as it is written: I to V */
+export const roman = n => ROMAN[Math.max(1, Math.min(10, Math.round(Number(n) || 1))) - 1];
+
 export function createBar({ contentBase, touch = false, hidden = null, ask }) {
   const root = el('div'); root.id = 'bar';
   const note = el('div', 'note'), row = el('div', 'row'), buff = el('div', 'buff');
@@ -43,8 +47,8 @@ export function createBar({ contentBase, touch = false, hidden = null, ask }) {
       const r = any ? runeAt(i) : null; p.rune = r;
       p.b.classList.toggle('empty', !r);
       p.icon.textContent = r ? (drawable(r.def.icon) ? r.def.icon : initials(r.def.name)) : '';
-      p.rank.textContent = r ? String(r.rk) : '';
-      p.b.title = r ? `${r.def.name} (rank ${r.rk}): ${r.def.text || ''}` : '';
+      p.rank.textContent = r ? roman(r.rk) : '';
+      p.b.title = r ? `${r.def.name} ${roman(r.rk)}: ${r.def.text || ''}` : '';
     });
   }
   function press(i) {

@@ -90,6 +90,9 @@ pub struct Book {
     /// the quests: quest -> how it stands (quests.rs)
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub q: BTreeMap<String, crate::quests::Standing>,
+    /// the guild's daily orders: the day they are of, and how each taken one stands (quests.rs)
+    #[serde(default, skip_serializing_if = "crate::quests::DailyBook::is_empty")]
+    pub dq: crate::quests::DailyBook,
     /// the ability bar: its places, each a rune of the bag (its entry's number) or none (world/spells.rs)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bar: Vec<Option<u32>>,
@@ -428,7 +431,7 @@ impl Rules {
     pub fn view(&self, b: &Book) -> Value {
         // (the bar always with its six places; a rune that left the bag is not on it)
         let bar: Vec<Option<u32>> = (0..BAR).map(|i| b.bar.get(i).copied().flatten().filter(|u| b.bag.iter().any(|e| e.0 == *u))).collect();
-        json!({"sk": b.sk, "at": b.at, "bag": b.bag, "mat": b.mat, "eq": b.eq, "cx": b.cx, "q": b.q, "bar": bar, "stats": self.stats(b)})
+        json!({"sk": b.sk, "at": b.at, "bag": b.bag, "mat": b.mat, "eq": b.eq, "cx": b.cx, "q": b.q, "dq": b.dq, "bar": bar, "stats": self.stats(b)})
     }
 }
 

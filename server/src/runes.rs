@@ -51,6 +51,11 @@ pub struct Runes {
     need_power: f64,
     per_effect: f64,
     per_cd: f64,
+    /// does a rune grow by being used ("rank": {"byUse": true})? Not unless the rules say so: a rune grows only by
+    /// fusing three alike at a rune scholar
+    by_use: bool,
+    /// the highest rank fusing reaches ("rank": {"fuseMax": n}; 5)
+    pub fuse_max: u32,
     pub runes: HashMap<String, Rune>,
 }
 
@@ -122,6 +127,8 @@ impl Runes {
             need_power: f(&k["needPower"], 1.6),
             per_effect: f(&k["perRankEffect"], 0.06),
             per_cd: f(&k["perRankCooldown"], 0.03),
+            by_use: k["byUse"] == true,
+            fuse_max: k["fuseMax"].as_u64().unwrap_or(5) as u32,
             runes,
         })
     }
@@ -152,7 +159,7 @@ impl Runes {
         if !extra.is_object() {
             *extra = serde_json::json!({});
         }
-        if rk >= self.max {
+        if rk >= self.max || !self.by_use {
             (extra["rk"], extra["rx"]) = (rk.into(), rx.into());
             return None;
         }
@@ -167,7 +174,7 @@ pub mod tests {
     use super::*;
     use serde_json::json;
 
-    pub const RUNES: &str = r#"{"bar": 6, "rank": {"max": 10, "need": [2, 24, 46], "needBase": 8, "needPower": 1.6, "perRankEffect": 0.06, "perRankCooldown": 0.03},
+    pub const RUNES: &str = r#"{"bar": 6, "rank": {"byUse": true, "max": 10, "need": [2, 24, 46], "needBase": 8, "needPower": 1.6, "perRankEffect": 0.06, "perRankCooldown": 0.03},
         "runes": {
         "rune_heavy": {"name": "Heavy Blow", "key": "heavy", "kind": "strike", "target": "foe", "cd": 6, "range": 2.6, "mul": 1.7, "needs": {"weapons": null, "shield": false, "prof": {}, "cost": []}},
         "rune_cleave": {"name": "Cleave", "key": "cleave", "kind": "sweep", "target": "none", "cd": 9, "range": 2.8, "mul": 0.8, "most": 4, "around": false, "needs": {"weapons": ["sword", "axe"], "shield": false, "prof": {"dmg": 1}, "cost": []}},
@@ -198,6 +205,11 @@ pub mod tests {
         assert_eq!(r.used(&mut top), None);
         assert_eq!(top, json!({"rk": 10, "rx": 0}));
         assert!(Runes::of(r#"{"runes": {"x": {"kind": "dance"}}}"#).is_err());
+        // where the rules do not say so a rune does not grow by use (only by fusing, up to rank 5)
+        let plain = Runes::of(&RUNES.replace(r#""byUse": true, "#, "")).unwrap();
+        let mut e = json!({"rk": 1, "rx": 1});
+        assert_eq!((plain.used(&mut e), plain.fuse_max), (None, 5));
+        assert_eq!(e, json!({"rk": 1, "rx": 1}));
     }
 
     #[test]
@@ -214,7 +226,8 @@ pub mod tests {
                 assert!(items[m]["material"] == true, "{id}: {m}");
             }
         }
-        assert_eq!((r.need(1), r.need(9), r.max), (8, 269, 10));
+        // (ranks come by fusing three alike, up to the fifth; none grows by use)
+        assert_eq!((r.max, r.fuse_max, r.by_use), (5, 5, false));
         assert_eq!(r.runes["rune_whirlwind"].most, 6);
     }
 }

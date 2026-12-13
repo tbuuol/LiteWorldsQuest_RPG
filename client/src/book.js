@@ -5,6 +5,8 @@
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const PIECE = /^#[0-9a-f]{6}$/i;
 
+import { roman } from './bar.js';
+
 export function createBook({ contentBase, net, touch = false, blocked = null, onOpen, onClose, names = {} }) {
   const button = el('button', '', touch ? '🎒' : '🎒 Character (I)'); button.id = 'bookbtn';
   const panel = el('div'); panel.id = 'book';
@@ -30,6 +32,7 @@ export function createBook({ contentBase, net, touch = false, blocked = null, on
   fetch(`${contentBase}/core/rules/runes.json`).then(r => (r.ok ? r.json() : null)).then(j => { runes = j; paint(); }).catch(() => {});
   // the quests (rules/quests.json); a game without them has none
   let quests = null;
+  let dailies = null;   // dailies: the guild's orders of the day (setDailies)
   fetch(`${contentBase}/core/rules/quests.json`).then(r => (r.ok ? r.json() : null)).then(j => { quests = j && j.quests ? j.quests : null; paint(); }).catch(() => {});
   let wild = null;
   fetch(`${contentBase}/core/rules/creatures.json`).then(r => (r.ok ? r.json() : null)).then(j => { wild = j; paint(); }).catch(() => {});
@@ -95,6 +98,17 @@ export function createBook({ contentBase, net, touch = false, blocked = null, on
       el('div', 'stat', `Hits ${Math.round(s.hit * 100)} % · Evades ${Math.round(s.evade * 100)} %`));
     // the bag: things to wear first (those worn marked), then what is counted
     bag.replaceChildren();
+    // dailies: the guild's orders one has taken today (the house's list, kept by setDailies)
+    const today = (dailies || []).filter(d => d && (d.taken || d.done) && !d.claimed);
+    if (today.length) {
+      bag.appendChild(title('Today'));
+      for (const d of today) {
+        const box = el('div', 'quest'), n = Math.max(1, Number(d.n) || 1), p = Math.max(0, Math.min(n, Number(d.p) || 0));
+        box.append(el('b', '', String(d.text || d.id)), el('span', 'goal' + (d.done ? ' met' : ''), (d.done ? '✓ ' : '· ') + `${p} / ${n}`));
+        if (d.done) box.append(el('span', 'goal met', 'Claim it at the guild'));
+        bag.appendChild(box);
+      }
+    }
     // the quests: those running with how far each goal is, then those done
     const qs = Object.entries(rec.q || {}), running = qs.filter(([, st]) => st && st.s !== 'done'), done = qs.filter(([, st]) => st && st.s === 'done');
     if (qs.length) {
@@ -125,8 +139,8 @@ export function createBook({ contentBase, net, touch = false, blocked = null, on
         const need = runes && runes.rank && Array.isArray(runes.rank.need) ? runes.rank.need[rk - 1] : null, max = (runes && runes.rank && runes.rank.max) || 10;
         const at = Array.isArray(rec.bar) ? rec.bar.indexOf(e[0]) : -1;
         const row = el('div', 'thing rune' + (at >= 0 ? ' on' : ''));
-        row.append(el('b', '', `${def.name || it.name} (rank ${rk})`), el('i', 'tag', at >= 0 ? `bar ${at + 1}` : ''),
-          el('span', '', [def.text, rk >= max ? 'highest rank' : need ? `${Math.floor(rx)}/${need} uses to rank ${rk + 1}` : ''].filter(Boolean).join(' · ')));
+        row.append(el('b', '', `${def.name || it.name} ${roman(rk)}`), el('i', 'tag', at >= 0 ? `bar ${at + 1}` : ''),
+          el('span', '', [def.text, rk >= max ? 'highest rank' : need ? `${Math.floor(rx)}/${need} uses to rank ${roman(rk + 1)}` : 'three alike are fused to the next rank'].filter(Boolean).join(' · ')));
         const slots = el('div', 'slots');
         for (let i = 0; i < ((runes && runes.bar) || 6); i++) {
           const b = el('button', i === at ? 'on' : '', String(i + 1));
@@ -211,6 +225,8 @@ export function createBook({ contentBase, net, touch = false, blocked = null, on
   panel.addEventListener('click', e => { if (e.target === panel) set(false); });
 
   return {
+    /** the part of the land one is in (the house's 'zone'): kept in the head line */
+    zone(name) { head.textContent = name ? `Character · ${name}` : 'Character'; },
     get open() { return open; },
     toggle() { set(!open); },
     close() { set(false); },
@@ -218,8 +234,19 @@ export function createBook({ contentBase, net, touch = false, blocked = null, on
     /** what a thing is called (rules/items.json); its id made readable until the rules are here or if they do not know it */
     nameOf(id) { return (rules && rules.items[id] && rules.items[id].name) || String(id).replace(/_/g, ' '); },
     /** the lines for the chat log when the house says how a quest stands ({id, s, got}): taken, ready, done, and what one got */
+    /** dailies: the day's orders as the house told them last (a guild master's talk, or 'dailies') */
+    setDailies(list) { dailies = Array.isArray(list) ? list : null; paint(); },
+    /** dailies: what an order pays, in words ({items: [[id, n]], points: {skill: n}, ...} or a text) */
+    rewardText(r) {
+      if (!r) return '';
+      if (typeof r === 'string') return r;
+      const out = [];
+      for (const e of Array.isArray(r) ? r : (r.items || r.got || [])) if (Array.isArray(e)) out.push(`${e[1] > 1 ? e[1] + ' × ' : ''}${((rules && rules.items && rules.items[e[0]]) || {}).name || String(e[0]).replace(/_/g, ' ')}`);
+      for (const [k, v] of Object.entries((!Array.isArray(r) && (r.points || r.skills)) || {})) out.push(`+${v} ${String(k).replace(/_/g, ' ')}`);
+      return out.join(', ');
+    },
     questLines(m) {
-      const out = [], name = questName(m.id);
+      const out = [], daily = typeof m.id === 'string' && m.id.startsWith('daily:'), name = daily ? 'guild order' : questName(m.id);
       out.push(m.s === 'on' ? `Quest taken: ${name}` : m.s === 'ready' ? `Quest ready: ${name}` : m.s === 'done' ? `Quest done: ${name}` : `Quest: ${name}`);
       const g = m.got && typeof m.got === 'object' ? m.got : null, got = [];
       if (g) {
@@ -234,6 +261,20 @@ export function createBook({ contentBase, net, touch = false, blocked = null, on
       }
       if (got.length) out.push('You receive: ' + got.join(', '));
       return out;
+    },
+    /** the runes of the bag, alike ones (kind and rank) together, for a scholar who fuses three into the next rank:
+     *  [{id, name, rk, rank, next, n, uid (one of them, not one on the bar if another is free), can, top}] */
+    runeGroups() {
+      if (!rec || !rules) return [];
+      const top = Math.min(5, (runes && runes.rank && Number(runes.rank.max)) || 5), onBar = new Set(Array.isArray(rec.bar) ? rec.bar : []), by = new Map();
+      for (const e of rec.bag || []) {
+        const it = rules.items[e[1]]; if (!it || !it.rune) continue;
+        const rk = Number((e[2] || {}).rk) || 1, key = e[1] + '|' + rk, def = (runes && runes.runes && runes.runes[e[1]]) || {};
+        const g = by.get(key) || { id: e[1], name: def.name || it.name, rk, rank: roman(rk), next: roman(rk + 1), n: 0, uid: null, free: false };
+        g.n++; if (g.uid === null || (!g.free && !onBar.has(e[0]))) { g.uid = e[0]; g.free = !onBar.has(e[0]); }
+        by.set(key, g);
+      }
+      return [...by.values()].map(g => ({ ...g, top: g.rk >= top, can: g.n >= 3 && g.rk < top })).sort((a, b) => a.name.localeCompare(b.name) || a.rk - b.rk);
     },
     /** one's points in a skill, and what the skill is called */
     skill(k) { return (rec && rec.sk && Number(rec.sk[k])) || 0; },

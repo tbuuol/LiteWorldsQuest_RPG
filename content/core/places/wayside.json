@@ -1,0 +1,504 @@
+{
+ "id": "wayside",
+ "title": "Wayside Inn",
+ "origin": [
+  0,
+  0
+ ],
+ "note": "the old game's wayside inn; baked by tools/bake/site.py from tools/bake/sites/wayside.py",
+ "huts": [
+  {
+   "id": "wayside_inn",
+   "pos": [
+    232,
+    0
+   ],
+   "size": [
+    9,
+    6
+   ],
+   "rot": 180,
+   "chimney": true,
+   "lit": true,
+   "trim": "#6a4a2e",
+   "inside": [
+    "bed",
+    "table",
+    "barrel",
+    "rug"
+   ],
+   "rug": "#7a3a22",
+   "blanket": "#5a4a2a",
+   "door": {
+    "id": "door_wayside_inn",
+    "label": "Inn door",
+    "opens": "hand"
+   },
+   "layout": [
+    [
+     "bed",
+     -3.16,
+     2.17,
+     0
+    ],
+    [
+     "hearth",
+     3.3,
+     2.18,
+     180
+    ],
+    [
+     "table",
+     0.6,
+     -0.2,
+     0
+    ],
+    [
+     "barrel",
+     3.83,
+     -2.28,
+     0
+    ],
+    [
+     "rug",
+     0,
+     0.2,
+     0
+    ]
+   ]
+  }
+ ],
+ "fire": {
+  "pos": [
+   225,
+   6
+  ]
+ },
+ "paths": {
+  "circles": [
+   [
+    225,
+    6,
+    4.5
+   ]
+  ],
+  "strips": [
+   [
+    232,
+    3.2,
+    233.5,
+    11,
+    2.2
+   ],
+   [
+    228.5,
+    6,
+    232.5,
+    6,
+    1.6
+   ]
+  ]
+ },
+ "props": [
+  {
+   "kind": "bench",
+   "pos": [
+    236,
+    6
+   ],
+   "rot": 0
+  },
+  {
+   "kind": "barrel",
+   "pos": [
+    238,
+    -2
+   ]
+  },
+  {
+   "kind": "barrel",
+   "pos": [
+    238.6,
+    -1.2
+   ]
+  },
+  {
+   "kind": "lamppost",
+   "pos": [
+    237.5,
+    4.4
+   ]
+  },
+  {
+   "kind": "cart",
+   "pos": [
+    223,
+    -2
+   ],
+   "rot": 90
+  },
+  {
+   "kind": "signpost",
+   "pos": [
+    234,
+    12
+   ],
+   "text": [
+    "Genesis",
+    "Blockshire"
+   ],
+   "signs": [
+    [
+     "Genesis",
+     -5
+    ],
+    [
+     "Blockshire",
+     -177
+    ]
+   ]
+  },
+  {
+   "kind": "bench",
+   "pos": [
+    228.1,
+    6.0
+   ],
+   "rot": 90
+  }
+ ],
+ "seats": [
+  {
+   "id": "wayside_bench1a",
+   "at": [
+    227.82,
+    5.4
+   ],
+   "yaw": -1.5708,
+   "lift": -0.025,
+   "open": true
+  },
+  {
+   "id": "wayside_bench1b",
+   "at": [
+    227.82,
+    6.0
+   ],
+   "yaw": -1.5708,
+   "lift": -0.025,
+   "open": true
+  },
+  {
+   "id": "wayside_bench1c",
+   "at": [
+    227.82,
+    6.6
+   ],
+   "yaw": -1.5708,
+   "lift": -0.025,
+   "open": true
+  }
+ ],
+ "clips": {
+  "sit_down": 1.6,
+  "stand_up": 1.3,
+  "sit_ahead": 0.16
+ },
+ "npcs": [
+  {
+   "id": "hennick",
+   "name": "Old Hennick",
+   "pos": [
+    233,
+    5
+   ],
+   "lookAt": [
+    233,
+    10
+   ],
+   "talkTurn": true,
+   "role": "innkeeper",
+   "look": {
+    "person": "m",
+    "skin": "#e8c09c",
+    "pants": "#3b2f25",
+    "shirt": "#5a4a2a",
+    "hair": "#d8d8d8",
+    "beard": "#e6e6e6"
+   },
+   "lines": [
+    "Halfway between Blockshire and Genesis -- a good place for a rest, and a better one for news.",
+    "The spiders have a cave under Greenwood Deep, they say. Far to the west, by the black trees.",
+    "At night the raiders come up from their camp south of the village. You'll see their fire from the cliff."
+   ],
+   "body": {
+    "gender": 1.0,
+    "age": 0.9,
+    "muscle": 0.3,
+    "weight": 0.6,
+    "height": 0.4,
+    "skin": "old_caucasian_male",
+    "hair": "short01",
+    "beard": "short"
+   },
+   "wear": [
+    {
+     "piece": "tunic",
+     "color": "#5a4a2a"
+    },
+    {
+     "piece": "pants",
+     "color": "#3b2f25"
+    },
+    {
+     "piece": "shoes",
+     "color": "#3b2f25"
+    }
+   ],
+   "day": [
+    {
+     "from": 0,
+     "at": [
+      235.16,
+      -2.17
+     ],
+     "face": [
+      230.16,
+      -2.17
+     ],
+     "do": "sleep",
+     "lift": 0.68
+    },
+    {
+     "from": 6.4,
+     "at": [
+      233,
+      5
+     ],
+     "face": [
+      233,
+      10
+     ],
+     "do": "stand"
+    },
+    {
+     "from": 12.8,
+     "at": [
+      225.0,
+      8.1
+     ],
+     "face": [
+      225,
+      6
+     ],
+     "do": "stand"
+    },
+    {
+     "from": 13.5,
+     "at": [
+      233,
+      5
+     ],
+     "face": [
+      233,
+      10
+     ],
+     "do": "stand"
+    },
+    {
+     "from": 19.2,
+     "at": [
+      227.82,
+      6.0
+     ],
+     "face": [
+      225,
+      6
+     ],
+     "do": "sit",
+     "lift": -0.025
+    },
+    {
+     "from": 22.0,
+     "at": [
+      235.16,
+      -2.17
+     ],
+     "face": [
+      230.16,
+      -2.17
+     ],
+     "do": "sleep",
+     "lift": 0.68
+    }
+   ]
+  }
+ ],
+ "solids": [
+  [
+   232.0,
+   -2.84,
+   4.5,
+   0.16,
+   180,
+   2.7
+  ],
+  [
+   236.34,
+   0.0,
+   0.16,
+   3.0,
+   180,
+   2.7
+  ],
+  [
+   227.66,
+   -0.0,
+   0.16,
+   3.0,
+   180,
+   2.7
+  ],
+  [
+   234.575,
+   2.84,
+   1.925,
+   0.16,
+   180,
+   2.7
+  ],
+  [
+   229.425,
+   2.84,
+   1.925,
+   0.16,
+   180,
+   2.7
+  ],
+  [
+   235.16,
+   -2.17,
+   1.0,
+   0.5,
+   180,
+   1.0
+  ],
+  [
+   228.7,
+   -2.18,
+   0.75,
+   0.5,
+   0,
+   1.0
+  ],
+  [
+   231.4,
+   0.2,
+   0.75,
+   0.42,
+   180,
+   1.0
+  ],
+  [
+   228.17,
+   2.28,
+   0.34,
+   0.34,
+   180,
+   1.0
+  ],
+  [
+   236.0,
+   6.0,
+   0.95,
+   0.11,
+   0,
+   0.51
+  ],
+  [
+   238.0,
+   -2.0,
+   0.35,
+   0.35,
+   0,
+   1.2
+  ],
+  [
+   238.6,
+   -1.2,
+   0.35,
+   0.35,
+   0,
+   1.2
+  ],
+  [
+   223.0,
+   -2.0,
+   1.0,
+   0.7,
+   90,
+   1.2
+  ],
+  [
+   228.1,
+   6.0,
+   0.95,
+   0.11,
+   90,
+   0.51
+  ],
+  [
+   225,
+   6,
+   0.9,
+   0.9,
+   0,
+   0.3
+  ],
+  [
+   225,
+   6,
+   0.9,
+   0.9,
+   45,
+   0.3
+  ],
+  [
+   234.0,
+   12.0,
+   0.1,
+   0.1,
+   0,
+   2.3
+  ]
+ ],
+ "doors": [
+  {
+   "id": "door_wayside_inn",
+   "label": "Inn door",
+   "at": [
+    232.0,
+    3.0
+   ],
+   "solid": [
+    232.0,
+    2.88,
+    0.65,
+    0.1,
+    180,
+    2.7
+   ]
+  }
+ ],
+ "switches": [
+  {
+   "id": "wayside_inn_table_2",
+   "at": [
+    231.4,
+    0.2
+   ]
+  }
+ ],
+ "level": 11.3,
+ "baked_by": "site.py"
+}

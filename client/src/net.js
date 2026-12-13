@@ -78,6 +78,10 @@ export function connect(url, on) {
     /** use the rune on a place of the ability bar (on: the foe or player looked at, or null) / put a rune of the bag on a place (uid null: take it off) */
     cast(i, on) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'cast', i, on })); },
     slot(i, uid) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'slot', i, uid })); },
+    /** have a rune scholar (a villager who fuses) make three runes alike (uid: one of them) into one of the next rank; the house answers 'fused' and 'rec', or 'no' */
+    fuse(who, uid) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'fuse', with: who, uid })); },
+    /** dailies: take one of the guild's orders of the day, or claim its pay (what: 'take' | 'claim'); the house answers 'dailies' (the list anew) or 'no' */
+    daily(id, what) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'daily', id, do: what })); },
     // only a house in dev mode answers this (local tests, screenshots)
     tp(x, z) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'tp', x, z })); },
     /** (dev house only) set the hour of the game day */

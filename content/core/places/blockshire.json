@@ -3369,6 +3369,100 @@
      "color": "#3a2a1a"
     }
    ]
+  },
+  {
+   "id": "osric",
+   "name": "Osric the Rune Scholar",
+   "pos": [
+    -6.5,
+    -16.4
+   ],
+   "lookAt": [
+    -5.0,
+    -14.0
+   ],
+   "talkTurn": true,
+   "look": {
+    "person": "i",
+    "skin": "#dcb08c",
+    "shirt": "#2a3460",
+    "pants": "#3b2f25",
+    "hair": "#c8c8c8",
+    "beard": "#d4d4d4",
+    "hood": "#3a3a40",
+    "robe": "#2a3460"
+   },
+   "lines": [
+    "A rune is a word that was never spoken aloud. The great ones of the wild carry them, and nobody else.",
+    "Bring me three runes that are alike, of one rank, and I will make one of them that is stronger. Five ranks there are; I know no sixth.",
+    "Nobody makes a rune. Whoever tells you otherwise sells you a pebble."
+   ],
+   "body": {
+    "gender": 1.0,
+    "age": 0.85,
+    "muscle": 0.3,
+    "weight": 0.4,
+    "height": 0.55,
+    "skin": "old_caucasian_male",
+    "hair": "long01",
+    "beard": "goatee"
+   },
+   "role": "scholar",
+   "fuses": true,
+   "day": [
+    {
+     "from": 0,
+     "at": [
+      -9.64,
+      -16.84
+     ],
+     "face": [
+      -14.64,
+      -16.84
+     ],
+     "do": "sleep",
+     "lift": 0.68
+    },
+    {
+     "from": 5.7,
+     "at": [
+      -6.5,
+      -16.4
+     ],
+     "face": [
+      -5.0,
+      -14.0
+     ],
+     "do": "stand"
+    },
+    {
+     "from": 21.0,
+     "at": [
+      -9.64,
+      -16.84
+     ],
+     "face": [
+      -14.64,
+      -16.84
+     ],
+     "do": "sleep",
+     "lift": 0.68
+    }
+   ],
+   "wear": [
+    {
+     "piece": "robe",
+     "color": "#2a3460"
+    },
+    {
+     "piece": "hood",
+     "color": "#3a3a40"
+    },
+    {
+     "piece": "shoes",
+     "color": "#3b2f25"
+    }
+   ]
   }
  ],
  "paths": {
@@ -5934,22 +6028,23 @@
  "raid": {
   "from": [
    [
-    -24.4,
-    59.0
+    -47.1,
+    99.0
    ],
    [
-    0.0,
-    66.0
+    -44.9,
+    99.0
    ],
    [
-    24.4,
-    59.0
+    -51.5,
+    97.0
    ]
   ],
   "front": [
    0.0,
    24.0
-  ]
+  ],
+  "camp": "raidercamp"
  },
  "benches": [
   {

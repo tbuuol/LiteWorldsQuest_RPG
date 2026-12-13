@@ -1,0 +1,441 @@
+{
+ "about": "The adventurers' guild's daily orders (server/src/quests.rs: Dailies). Each real day (UTC date) three of this pool are on offer, the same for everybody. goal: one goal as a quest has them (kill / have with take / gather / make); reward: points {skill or attribute: n} on the quests' scale, items [[id, n]], mat [[id, n]]; never a rune. A list on purpose: later, orders posted by players can stand beside these.",
+ "orders": [
+  {
+   "id": "d_wolves",
+   "text": "Wolves trouble the roads. Fell five.",
+   "goal": {
+    "type": "kill",
+    "what": "wolf",
+    "n": 5
+   },
+   "reward": {
+    "points": {
+     "anatomy": 0.5
+    },
+    "items": [
+     [
+      "wolf_pelt",
+      1
+     ]
+    ],
+    "mat": []
+   }
+  },
+  {
+   "id": "d_spiders",
+   "text": "The woods crawl with spiders. Fell five.",
+   "goal": {
+    "type": "kill",
+    "what": "spider",
+    "n": 5
+   },
+   "reward": {
+    "points": {
+     "evade": 0.5
+    },
+    "items": [
+     [
+      "spider_silk",
+      2
+     ]
+    ],
+    "mat": []
+   }
+  },
+  {
+   "id": "d_boars",
+   "text": "Boars root up the fields. Fell four.",
+   "goal": {
+    "type": "kill",
+    "what": "boar",
+    "n": 4
+   },
+   "reward": {
+    "points": {
+     "toughness": 0.5
+    },
+    "items": [
+     [
+      "leather_scrap",
+      2
+     ]
+    ],
+    "mat": []
+   }
+  },
+  {
+   "id": "d_crabs",
+   "text": "The fishers want the shore cleared. Fell six crabs.",
+   "goal": {
+    "type": "kill",
+    "what": "crab",
+    "n": 6
+   },
+   "reward": {
+    "points": {
+     "toughness": 0.4
+    },
+    "items": [
+     [
+      "sea_salt",
+      2
+     ]
+    ],
+    "mat": []
+   }
+  },
+  {
+   "id": "d_goblins",
+   "text": "Goblin scouts were seen on the east road. Fell four.",
+   "goal": {
+    "type": "kill",
+    "what": "goblin",
+    "n": 4
+   },
+   "reward": {
+    "points": {
+     "melee": 0.6
+    },
+    "items": [
+     [
+      "scrap_iron",
+      3
+     ]
+    ],
+    "mat": []
+   }
+  },
+  {
+   "id": "d_camp",
+   "text": "Thin out the raiders' camp. Fell four of them there.",
+   "goal": {
+    "type": "kill",
+    "what": "camp_raider",
+    "n": 4
+   },
+   "reward": {
+    "points": {
+     "melee": 0.6
+    },
+    "items": [
+     [
+      "torn_cloth",
+      2
+     ],
+     [
+      "scrap_iron",
+      2
+     ]
+    ],
+    "mat": []
+   }
+  },
+  {
+   "id": "d_raid",
+   "text": "Stand at the gate tonight. Fell three raiders of a raid.",
+   "goal": {
+    "type": "kill",
+    "what": "raider",
+    "n": 3
+   },
+   "reward": {
+    "points": {
+     "toughness": 0.5
+    },
+    "items": [
+     [
+      "scrap_iron",
+      2
+     ]
+    ],
+    "mat": []
+   }
+  },
+  {
+   "id": "d_pirates",
+   "text": "Pirates hold the ship in the cove. Fell three.",
+   "goal": {
+    "type": "kill",
+    "what": "pirate",
+    "n": 3
+   },
+   "reward": {
+    "points": {
+     "melee": 0.8
+    },
+    "items": [
+     [
+      "lucky_coin",
+      1
+     ]
+    ],
+    "mat": []
+   }
+  },
+  {
+   "id": "d_oak",
+   "text": "The carpenters need oak. Bring eight oak logs.",
+   "goal": {
+    "type": "have",
+    "item": "oak_log",
+    "n": 8,
+    "take": true
+   },
+   "reward": {
+    "points": {
+     "woodcutting": 0.5
+    },
+    "items": [
+     [
+      "scrap_iron",
+      1
+     ]
+    ],
+    "mat": []
+   }
+  },
+  {
+   "id": "d_pine",
+   "text": "The roofers need pine. Bring six pine logs.",
+   "goal": {
+    "type": "have",
+    "item": "pine_log",
+    "n": 6,
+    "take": true
+   },
+   "reward": {
+    "points": {
+     "woodcutting": 0.6
+    },
+    "items": [
+     [
+      "leather_scrap",
+      1
+     ]
+    ],
+    "mat": []
+   }
+  },
+  {
+   "id": "d_stone",
+   "text": "The masons need stone. Bring eight fieldstones.",
+   "goal": {
+    "type": "have",
+    "item": "rough_stone",
+    "n": 8,
+    "take": true
+   },
+   "reward": {
+    "points": {
+     "mining": 0.5
+    },
+    "items": [
+     [
+      "oak_log",
+      2
+     ]
+    ],
+    "mat": []
+   }
+  },
+  {
+   "id": "d_copper",
+   "text": "The smiths need copper. Bring four copper ore.",
+   "goal": {
+    "type": "have",
+    "item": "copper_ore",
+    "n": 4,
+    "take": true
+   },
+   "reward": {
+    "points": {
+     "mining": 0.6
+    },
+    "items": [
+     [
+      "scrap_iron",
+      2
+     ]
+    ],
+    "mat": []
+   }
+  },
+  {
+   "id": "d_daisies",
+   "text": "The healer wants daisies. Bring ten.",
+   "goal": {
+    "type": "have",
+    "item": "daisy",
+    "n": 10,
+    "take": true
+   },
+   "reward": {
+    "points": {
+     "herbalism": 0.5
+    },
+    "items": [
+     [
+      "flax",
+      2
+     ]
+    ],
+    "mat": []
+   }
+  },
+  {
+   "id": "d_chamomile",
+   "text": "The healer wants chamomile. Bring six.",
+   "goal": {
+    "type": "have",
+    "item": "chamomile",
+    "n": 6,
+    "take": true
+   },
+   "reward": {
+    "points": {
+     "herbalism": 0.6
+    },
+    "items": [
+     [
+      "flax",
+      2
+     ]
+    ],
+    "mat": []
+   }
+  },
+  {
+   "id": "d_flax",
+   "text": "The weavers need flax. Bring eight.",
+   "goal": {
+    "type": "have",
+    "item": "flax",
+    "n": 8,
+    "take": true
+   },
+   "reward": {
+    "points": {
+     "herbalism": 0.6
+    },
+    "items": [
+     [
+      "torn_cloth",
+      2
+     ]
+    ],
+    "mat": []
+   }
+  },
+  {
+   "id": "d_fangs",
+   "text": "A trader pays for wolf fangs. Bring three.",
+   "goal": {
+    "type": "have",
+    "item": "wolf_fang",
+    "n": 3,
+    "take": true
+   },
+   "reward": {
+    "points": {
+     "anatomy": 0.4
+    },
+    "items": [
+     [
+      "lucky_coin",
+      1
+     ]
+    ],
+    "mat": []
+   }
+  },
+  {
+   "id": "d_silk",
+   "text": "A trader pays for spider silk. Bring four.",
+   "goal": {
+    "type": "have",
+    "item": "spider_silk",
+    "n": 4,
+    "take": true
+   },
+   "reward": {
+    "points": {
+     "evade": 0.4
+    },
+    "items": [
+     [
+      "leather_scrap",
+      2
+     ]
+    ],
+    "mat": []
+   }
+  },
+  {
+   "id": "d_fell",
+   "text": "Clear timber by the road. Fell wood twelve times.",
+   "goal": {
+    "type": "gather",
+    "kind": "tree",
+    "n": 12
+   },
+   "reward": {
+    "points": {
+     "woodcutting": 0.5,
+     "str": 0.2
+    },
+    "items": [
+     [
+      "oak_log",
+      2
+     ]
+    ],
+    "mat": []
+   }
+  },
+  {
+   "id": "d_pick",
+   "text": "Gather herbs for the stores. Pick fifteen times.",
+   "goal": {
+    "type": "gather",
+    "kind": "herb",
+    "n": 15
+   },
+   "reward": {
+    "points": {
+     "herbalism": 0.5,
+     "dex": 0.2
+    },
+    "items": [
+     [
+      "flax",
+      2
+     ]
+    ],
+    "mat": []
+   }
+  },
+  {
+   "id": "d_quarry",
+   "text": "Break stone for the wall. Work rock ten times.",
+   "goal": {
+    "type": "gather",
+    "kind": "stone",
+    "n": 10
+   },
+   "reward": {
+    "points": {
+     "mining": 0.5,
+     "sta": 0.2
+    },
+    "items": [
+     [
+      "rough_stone",
+      3
+     ]
+    ],
+    "mat": []
+   }
+  }
+ ]
+}
