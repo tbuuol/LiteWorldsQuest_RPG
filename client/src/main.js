@@ -45,6 +45,7 @@ import { setWeather } from './weather.js';
 import { createRain } from './rain.js';
 import { createAudio } from './audio.js';
 import { TOUCH, createTouch } from './touch.js';
+import { createDeath } from './death.js';
 
 const Q = new URLSearchParams(location.search);
 const $ = s => document.querySelector(s);
@@ -170,7 +171,7 @@ async function start() {
   clutter.setMask(places.mask); herbs.setMask(places.mask);   // no ferns or dead wood inside houses
   // no tree stands in a hole of the land (a cave's mouth): taken away as a felled one is, without a stump
   if (places.levels.holes.length) { const ids = []; for (let i = 0; i < flora.count; i++) { const t = flora.tree(i); if (t && places.levels.hole(t.x, t.z)) ids.push(i); } if (ids.length) flora.setGone(ids, true, NaN, null); }
-  const land = createLand(floraMeta.solid, flora, clutter);   // trunks, rocks and logs stand in one's way (land.js)
+  const land = createLand(floraMeta.solid, flora, clutter, ground);   // trunks, rocks and logs stand in one's way (land.js)
   const remotes = createRemotes(scene, camera, $('#hud'), CONTENT, ground, places);
   const things = createThings(scene);   // what lies where someone set it down (the house says)
   things.onHand((kind, x, z, put) => remotes.handover(kind, x, z, put));
@@ -203,6 +204,7 @@ async function start() {
   }, { ...qStart, most: TOUCH ? 1 : LEVELS.length - 1,
        onPropose: (to, fps, from) => menu.propose(to, from) });
   let downed = false;   // the own figure fell (the house: 'down'): no walking until it is up again
+  const death = createDeath({ onWake: way => net && net.wake(way), touch: TOUCH });   // the window after a fall (the house: 'dead' / 'up')
   // the graphics menu (G): the player chooses the level; while it is open the keys do not walk
   const menu = createMenu({ quality, levels: LEVELS, touch: TOUCH,
     blocked: () => !player || book.open || craft.open || talk.open || $('#chat').style.display === 'block' || !!document.getElementById('creator'),
@@ -370,9 +372,11 @@ async function start() {
       if (me && m.id === me.id) { downed = true; talk.close(); own.down(true); player.setTyping(true); line(null, 'You are down.'); }   // (where one wakes, the house says: a line of its own)
       else remotes.down(m.id, true);
     },
+    // oneself fell: the window with the ways to rise (death.js); it goes when the house says 'up'
+    dead(m) { death.show(m); },
     up(m) {
       if (me && m.id === me.id) {
-        downed = false; own.down(false);
+        downed = false; own.down(false); death.hide();
         if (Array.isArray(m.pos)) player.place(m.pos[0], m.pos[1], m.pos[2], m.yaw);
         if (!menu.open && !book.open && !craft.open && !talk.open && chat.style.display !== 'block' && !document.getElementById('creator')) player.setTyping(false);
       } else remotes.down(m.id, false);
@@ -413,15 +417,18 @@ async function start() {
     // the house seated the player (it asked: sit) / let it go again (it asked: stand)
     seat(m) { player.sit(m, places.clips.sit_down, places.clips.stand_up, places.clips.sit_ahead); },
     stood(m) { player.stood(m); },
-    close(why) { closed = why; },
+    close(why) { death.hide(); closed = why; },
   });
   player = createPlayer(camera, renderer.domElement, ground, net);
-  // (trees and rocks stand in the way of one on the open land only: not on a deck, not under the hill)
-  player.setSolids(places.solids, (solids, x, z, y) => { const p = things.collide(...collide(solids, x, z, 0.32, y)); return places.levels.onLand(p[0], p[1], y) ? land.collide(...p) : p; });
+  player.setOnFly(up => line(null, up ? 'You fly. W where you look, Space up, C down, Shift faster. Touch the ground to land.' : 'You land.'));
+  // (trees and rocks stand in the way by their real heights: not of one above them or under the hill; land.js)
+  player.setSolids(places.solids, (solids, x, z, y) => { const p = things.collide(...collide(solids, x, z, 0.32, y)); return places.levels.hole(p[0], p[1]) ? p : land.collide(p[0], p[1], 0.32, y); });
   // what one stands on (levels.js). No surface within a step: on the open land that is a steep bank, climbed as ever;
   // in a hole of the land or under the hill it is the earth itself: no way on
   player.setStand((x, z, y) => {
-    const h = places.levels.stand(x, z, y); if (h !== null) return h;
+    // (a rock or a log one steps onto, or is above: its top, where that is higher than the rest)
+    const r = places.levels.hole(x, z) ? null : land.stand(x, z, y);
+    const h = places.levels.stand(x, z, y); if (h !== null) return r !== null && r > h ? r : h;
     return places.levels.hole(x, z) || y < ground.height(x, z) - 2.5 ? null : ground.height(x, z);
   });
   const touch = createTouch(renderer.domElement, $('#hud'));   // phones and tablets (touch.js)
@@ -479,7 +486,7 @@ async function start() {
         chat.style.display = 'block'; player.setTyping(true); document.exitPointerLock && document.exitPointerLock(); chat.focus();
       }
       e.preventDefault();
-    } else if (e.code === 'KeyC' && chat.style.display !== 'block' && me && !menu.open && !book.open && !craft.open && !document.getElementById('creator')) {
+    } else if (e.code === 'KeyC' && !(player && player.flying) && chat.style.display !== 'block' && me &&!menu.open && !book.open && !craft.open && !document.getElementById('creator')) {
       creator();
     } else if (e.code === 'KeyE' && chat.style.display !== 'block' && near && !near.foe && !near.dummy) {
       if (near.bench) { if (!e.repeat) craft.openAt(near.bench); }

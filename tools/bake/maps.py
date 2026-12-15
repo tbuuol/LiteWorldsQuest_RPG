@@ -7,7 +7,7 @@ foes, veins); nothing is drawn by hand. North is -z (up), east is +x (right), as
 import json, math, os, sys
 from PIL import Image, ImageDraw, ImageFont
 
-CONTENT, OUT = sys.argv[1], sys.argv[2]
+CONTENT, OUT = (sys.argv[1], sys.argv[2]) if len(sys.argv) > 2 else (os.environ['LWQ_CONTENT'], os.environ['LWQ_OUT'])
 R = CONTENT.rstrip('/') + '/core/'
 os.makedirs(OUT, exist_ok=True)
 F = '/usr/share/fonts/dejavu/'
@@ -224,99 +224,148 @@ def legend(m, x, y, items, title):
         m.ptext(x + 28, y, text, 15); y += 26
     return y
 
-# ---------------------------------------------------------------- 1. the world
-PPM = 1.0
-m = Map(X0, Z0, X1, Z1, PPM, 560)
-for zn in zones['zones']:   # the named stretches (a cave's zone lies under the land: drawn dashed)
-    r = zn['rect']; under = zn.get('y') is not None
-    m.rect(r, outline=(255, 255, 255, 200), width=2, dash=True)
-    if not under and zn['id'] not in ('blockshire', 'raider_camp', 'pirate_ship', 'saltwind', 'genesis'):
-        m.text((r[0] + r[2]) / 2, r[1] + 16, zn['name'], 20, col=(40, 40, 40), bold=True, halo=(255, 255, 255, 170))
-mobs(m)
-veins_and_revives(m)
-for pid, p in places.items(): mark_place(m, pid, p, True)
-# planned (Fassung 3 of the rune plan): not built yet
-plan = [((1500, 80), 'geplant: Mausoleum → Unterweltriss (Skelettdrache)'), ((1150, -560), 'geplant: Einhorn-Boss (Mondschrein)')]
-for (x, z), s in plan:
-    a, b = m.p(x, z)
-    m.d.polygon([(a, b - 12), (a - 12, b + 9), (a + 12, b + 9)], fill=None, outline=(20, 20, 20), width=3)
-    m.text(x, z, s, 14, col=(60, 60, 60), bold=True, dy=24)
-m.scale_and_north(500)
-items = [('head', None, 'Orte')] + [('circle' if c in ('town', 'camp', 'sign', 'sight', 'mine') else 'square' if c == 'enemy' else 'tri', CAT_COL[c], CAT_NAME[c]) for c in ('town', 'camp', 'sight', 'sign', 'mine', 'enemy', 'dungeon')]
-items += [('head', None, 'Gegner'), ('star', (255, 210, 0), 'Boss'), ('dot', (220, 40, 40), 'Stationierter Feind (Räuber, Piraten, Sirenen …)')]
-items += [('head', None, 'Wesen-Gebiete (Kreis = Streifgebiet)')] + [('ring', kcol(k), kname[k]) for k in KIND_COLS]
-items += [('head', None, 'Sonstiges'), ('diamond', VEIN_COL['stone'], 'Erzader: Stein'), ('diamond', VEIN_COL['copper'], 'Erzader: Kupfer'),
-          ('diamond', VEIN_COL['tin'], 'Erzader: Zinn'), ('diamond', VEIN_COL['iron'], 'Erzader: Eisen'), ('cross', None, 'Aufwachort nach dem Tod'),
-          ('dash', (255, 255, 255), 'Gebiet (Name im Spiel)'), ('box', KIND_COL['road'], 'Weg')]
-items += [('head', None, 'Gelände'), ('box', (110, 160, 200), 'Wasser (Meer, Fluss)'), ('box', KIND_COL['green'], 'Grünland'), ('box', KIND_COL['fey'], 'Feenland'),
-          ('box', KIND_COL['troll'], 'Trollland'), ('box', KIND_COL['cemetery'], 'Friedhof'), ('box', KIND_COL['swamp'], 'Sumpf'), ('box', KIND_COL['mountain'], 'Gebirge')]
-y = legend(m, m.W + 24, 24, items, 'LiteWorldsQuest – Weltkarte')
-m.ptext(m.W + 24, y + 16, 'Norden oben (−z), Osten rechts (+x).\nRäuber greifen nachts (20–6 Uhr) Blockshire an.\nHöhle: Gebiete unter der Erde (gestrichelt).\nStand: 2026-12-13, aus den Spieldaten erzeugt.', 14)
-m.img.save(OUT + '/lwq-weltkarte.png', optimize=True)
-print('world', m.img.size)
+def world_map():
+    PPM = 1.0
+    m = Map(X0, Z0, X1, Z1, PPM, 560)
+    for zn in zones['zones']:   # the named stretches (a cave's zone lies under the land: drawn dashed)
+        r = zn['rect']; under = zn.get('y') is not None
+        m.rect(r, outline=(255, 255, 255, 200), width=2, dash=True)
+        if not under and zn['id'] not in ('blockshire', 'raider_camp', 'pirate_ship', 'saltwind', 'genesis'):
+            m.text((r[0] + r[2]) / 2, r[1] + 16, zn['name'], 20, col=(40, 40, 40), bold=True, halo=(255, 255, 255, 170))
+    mobs(m)
+    veins_and_revives(m)
+    for pid, p in places.items(): mark_place(m, pid, p, True)
+    # planned (Fassung 3 of the rune plan): not built yet
+    plan = [((1500, 80), 'geplant: Mausoleum → Unterweltriss (Skelettdrache)'), ((1150, -560), 'geplant: Einhorn-Boss (Mondschrein)')]
+    for (x, z), s in plan:
+        a, b = m.p(x, z)
+        m.d.polygon([(a, b - 12), (a - 12, b + 9), (a + 12, b + 9)], fill=None, outline=(20, 20, 20), width=3)
+        m.text(x, z, s, 14, col=(60, 60, 60), bold=True, dy=24)
+    m.scale_and_north(500)
+    items = [('head', None, 'Orte')] + [('circle' if c in ('town', 'camp', 'sign', 'sight', 'mine') else 'square' if c == 'enemy' else 'tri', CAT_COL[c], CAT_NAME[c]) for c in ('town', 'camp', 'sight', 'sign', 'mine', 'enemy', 'dungeon')]
+    items += [('head', None, 'Gegner'), ('star', (255, 210, 0), 'Boss'), ('dot', (220, 40, 40), 'Stationierter Feind (Räuber, Piraten, Sirenen …)')]
+    items += [('head', None, 'Wesen-Gebiete (Kreis = Streifgebiet)')] + [('ring', kcol(k), kname[k]) for k in KIND_COLS]
+    items += [('head', None, 'Sonstiges'), ('diamond', VEIN_COL['stone'], 'Erzader: Stein'), ('diamond', VEIN_COL['copper'], 'Erzader: Kupfer'),
+              ('diamond', VEIN_COL['tin'], 'Erzader: Zinn'), ('diamond', VEIN_COL['iron'], 'Erzader: Eisen'), ('cross', None, 'Aufwachort nach dem Tod'),
+              ('dash', (255, 255, 255), 'Gebiet (Name im Spiel)'), ('box', KIND_COL['road'], 'Weg')]
+    items += [('head', None, 'Gelände'), ('box', (110, 160, 200), 'Wasser (Meer, Fluss)'), ('box', KIND_COL['green'], 'Grünland'), ('box', KIND_COL['fey'], 'Feenland'),
+              ('box', KIND_COL['troll'], 'Trollland'), ('box', KIND_COL['cemetery'], 'Friedhof'), ('box', KIND_COL['swamp'], 'Sumpf'), ('box', KIND_COL['mountain'], 'Gebirge')]
+    y = legend(m, m.W + 24, 24, items, 'LiteWorldsQuest – Weltkarte')
+    m.ptext(m.W + 24, y + 16, 'Norden oben (−z), Osten rechts (+x).\nRäuber greifen nachts (20–6 Uhr) Blockshire an.\nHöhle: Gebiete unter der Erde (gestrichelt).\nStand: 2026-12-13, aus den Spieldaten erzeugt.', 14)
+    m.img.save(OUT + '/lwq-weltkarte.png', optimize=True)
+    print('world', m.img.size)
 
-# ---------------------------------------------------------------- 2. Genesis and the land about it
-g = places['genesis']
-cx, cz = g['fountain']['at']
-def first_water(dx, dz):
-    for r in range(0, 3000, 2):
-        x, z = cx + dx * r, cz + dz * r; ix, iz = int(round((x - X0) / ST)), int(round((z - Z0) / ST))
-        if not (0 <= ix < NX and 0 <= iz < NZ): return r
-        if H(ix, iz) < SEA: return r
-sea_s, river_e = first_water(0, 1), first_water(1, 0)
-south, east = cz + sea_s + 40, cx + river_e + 60          # a strip of the sea, the far bank of the river
-north, west = cz - (south - cz), cx - (east - cx)          # as far to the north and west as the sea and the river lie south and east
-PPG = 2.5
-m = Map(west, north, east, south, PPG, 520)
-# what lies about the town: other places, creatures, foes
-mobs(m, sz=13)
-veins_and_revives(m)
-# the wall and its towers, the streets, the squares, the plots, the halls
-streets = g.get('streets', [])
-for s in streets:
-    w = s.get('width', 6) * PPG
-    m.line(s['pts'], (200, 185, 150) if s.get('kind') != 'main' else (230, 200, 120), w)
-for s in streets:
-    if s.get('kind') == 'main':
-        m.line(s['pts'], (230, 170, 40, 150), s.get('width', 12) * PPG)
-for q in g.get('squares', []): m.circle(q['at'][0], q['at'][1], q['r'], outline=(150, 130, 90), fill=(215, 200, 160))
-PLOT_COL = {'home': (120, 170, 110), 'workshop': (110, 140, 200), 'large': (200, 120, 200), 'shop': (240, 170, 60)}
-for pl in g['plots']:
-    a = math.radians(pl.get('deg', 0)); c, s = math.cos(a), math.sin(a); hw, hd = pl['w'] / 2, pl['d'] / 2
-    pts = [(pl['c'][0] + lx * c + lz * s, pl['c'][1] - lx * s + lz * c) for lx, lz in ((-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd))]
-    m.poly(pts, fill=PLOT_COL.get(pl['kind'], (180, 180, 180)) + (230,), outline=(60, 60, 60), width=1)
-wp = g['wall']['points']
-m.line(wp + [wp[0]], (90, 85, 80), g['wall'].get('thick', 3) * PPG + 2)
-for t in g['wall'].get('towers', []): m.circle(t['at'][0], t['at'][1], t.get('r', 4), outline=(40, 40, 40), fill=(120, 115, 108), width=2)
-m.circle(g['fountain']['at'][0], g['fountain']['at'][1], g['fountain']['r'], outline=(40, 70, 120), fill=(110, 160, 210), width=2)
-HALL = {'townhall': 'Rathaus (Grundstücke)', 'guild': 'Abenteurergilde (Tagesaufträge)', 'stables': 'Ställe'}
-for h in g.get('halls', []):
-    a, b = m.p(*h['c']); m.d.rectangle([a - 12, b - 12, a + 12, b + 12], fill=(150, 60, 40), outline=(255, 255, 255), width=2)
-    m.text(h['c'][0], h['c'][1], HALL.get(h['kind'], h['kind']), 15, col=(110, 30, 20), bold=True, dy=-24 if h['kind'] != 'guild' else 24)
-for hu in g.get('huts', []):
-    a, b = m.p(*hu['pos']); m.d.rectangle([a - 5, b - 5, a + 5, b + 5], fill=(170, 120, 70), outline=(60, 40, 20))
-for s in streets:   # the gates: where a main street meets the wall
-    if s.get('kind') == 'main':
-        for x, z in (s['pts'][0], s['pts'][-1]): m.text(x, z, 'Tor', 14, col=(30, 30, 30), bold=True)
-for pid, p in places.items():
-    if pid != 'genesis': mark_place(m, pid, p, False)
-m.text(cx, cz + 40, 'Brunnenplatz', 14, col=(30, 50, 90), bold=True)
-m.text(cx + river_e + 20, cz - 150, 'Fluss', 18, col=(20, 60, 120), bold=True)
-m.text(cx, cz + sea_s + 25, 'Meer', 18, col=(20, 60, 120), bold=True)
-m.scale_and_north(100)
-nums = g.get('numbers', {})
-items = [('head', None, 'Stadt'), ('line', (90, 85, 80), f"Stadtmauer ({nums.get('wall_m', '?')} m, {nums.get('towers', '?')} Türme, 4 Tore)"),
-         ('line', (230, 170, 40), 'Hauptstraße Tor → Zentrum (Läden geplant)'), ('line', (200, 185, 150), 'Straße / Gasse'),
-         ('circle', (215, 200, 160), 'Platz'), ('square', (150, 60, 40), 'Halle'), ('box', (170, 120, 70), 'Hütte (Unterkunft)')]
-items += [('head', None, f"Grundstücke ({len(g['plots'])})")]
-cnt = {}
-for pl in g['plots']: cnt[pl['kind']] = cnt.get(pl['kind'], 0) + 1
-PN = {'home': 'Haus', 'workshop': 'Werkstatt', 'large': 'groß (fällt weg)', 'shop': 'Laden'}
-items += [('box', PLOT_COL.get(k, (180, 180, 180)), f'{PN.get(k, k)}: {n}') for k, n in sorted(cnt.items(), key=lambda a: -a[1])]
-items += [('head', None, 'Umgebung'), ('star', (255, 210, 0), 'Boss'), ('dot', (220, 40, 40), 'Stationierter Feind'),
-          ('diamond', VEIN_COL['stone'], 'Erzader'), ('cross', None, 'Aufwachort'), ('box', (110, 160, 200), 'Wasser')]
-items += [('ring', kcol(k), kname[k]) for k in KIND_COLS if any(m.inside(*a['at'], 40) and a['kind'] == k for a in creat['areas'])]
-y = legend(m, m.W + 24, 24, items, 'Genesis und Umgebung')
-m.ptext(m.W + 24, y + 16, f'Grenzen: Süden das Meer ({sea_s} m vom\nBrunnen), Osten der Fluss ({river_e} m);\nNorden und Westen gleich weit.\nNorden oben (−z), Osten rechts (+x).\nStand: 2026-12-13, aus den Spieldaten erzeugt.', 14)
-m.img.save(OUT + '/lwq-genesis-karte.png', optimize=True)
-print('genesis', m.img.size, 'bounds', round(west), round(north), round(east), round(south), 'sea', sea_s, 'river', river_e)
+
+def genesis_map():
+    g = places['genesis']
+    cx, cz = g['fountain']['at']
+    def first_water(dx, dz):
+        for r in range(0, 3000, 2):
+            x, z = cx + dx * r, cz + dz * r; ix, iz = int(round((x - X0) / ST)), int(round((z - Z0) / ST))
+            if not (0 <= ix < NX and 0 <= iz < NZ): return r
+            if H(ix, iz) < SEA: return r
+    sea_s, river_e = first_water(0, 1), first_water(1, 0)
+    south, east = cz + sea_s + 40, cx + river_e + 60          # a strip of the sea, the far bank of the river
+    north, west = cz - (south - cz), cx - (east - cx)          # as far to the north and west as the sea and the river lie south and east
+    # ... and wherever the town itself reaches further (its quarters, the podium, the piers, the cogs): 40 m beyond it
+    ext = [tuple(q) for q in g['wall']['points']] + [tuple(q) for w in g.get('walls', []) for q in w['points']] + [tuple(q) for qu in g.get('quarters', []) for q in qu['poly']]
+    ext += [(d['rect'][i], d['rect'][j]) for d in g.get('docks', []) for i, j in ((0, 1), (2, 3))]
+    ext += [(a['at'][0] + sx * a.get('len', 22) / 2, a['at'][1] + sz * a.get('len', 22) / 2) for a in g.get('anchored', []) for sx in (-1, 1) for sz in (-1, 1)]
+    ext += [(h['podium']['rect'][i], h['podium']['rect'][j]) for h in g.get('halls', []) if h.get('podium') for i, j in ((0, 1), (2, 3))]
+    west, north = min(west, min(x for x, _ in ext) - 40), min(north, min(z for _, z in ext) - 40)
+    east, south = max(east, max(x for x, _ in ext) + 40), max(south, max(z for _, z in ext) + 40)
+    PPG = 2.5
+    m = Map(west, north, east, south, PPG, 560)
+    QCOL = {'core': (235, 225, 195, 70), 'noble': (190, 160, 215, 80), 'lower': (170, 190, 215, 80), 'harbour': (180, 215, 220, 80)}
+    for qu in g.get('quarters', []): m.poly([tuple(q) for q in qu['poly']], fill=QCOL.get(qu['id'], (220, 220, 220, 60)))
+    # what lies about the town: other places, creatures, foes
+    mobs(m, sz=13)
+    veins_and_revives(m)
+    # the wall and its towers, the streets, the squares, the plots, the halls
+    streets = g.get('streets', [])
+    for s in streets:
+        w = s.get('width', 6) * PPG
+        m.line(s['pts'], (200, 185, 150) if s.get('kind') != 'main' else (230, 200, 120), w)
+    for s in streets:
+        if s.get('kind') == 'main':
+            m.line(s['pts'], (230, 170, 40, 150), s.get('width', 12) * PPG)
+    for q in g.get('squares', []): m.circle(q['at'][0], q['at'][1], q['r'], outline=(150, 130, 90), fill=(215, 200, 160))
+    PLOT_COL = {'home': (120, 170, 110), 'workshop': (110, 140, 200), 'large': (200, 120, 200), 'shop': (240, 170, 60), 'noble': (160, 100, 190)}
+    def turned(c, hw, hd, deg):
+        a = math.radians(deg); co, si = math.cos(a), math.sin(a)
+        return [(c[0] + lx * co + lz * si, c[1] - lx * si + lz * co) for lx, lz in ((-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd))]
+    # the harbour: the piers, the cogs at anchor; the blocks (the quay's edge, the ramps' cheeks, the podium's parapet)
+    for d in g.get('docks', []):
+        x0, z0, x1, z1 = d['rect']; m.poly([(x0, z0), (x1, z0), (x1, z1), (x0, z1)], fill=(150, 110, 70), outline=(70, 50, 30), width=1)
+    for an in g.get('anchored', []):
+        L = an.get('len', 22); a = math.radians(an.get('deg', 0)); co, si = math.cos(a), math.sin(a)
+        hull = [(0, -L / 2), (2.6, -L / 4), (3, L / 4), (2.2, L / 2), (-2.2, L / 2), (-3, L / 4), (-2.6, -L / 4)]
+        m.poly([(an['at'][0] + lx * co + lz * si, an['at'][1] - lx * si + lz * co) for lx, lz in hull], fill=(120, 80, 45), outline=(40, 25, 10), width=2)
+    for h in g.get('halls', []):
+        if h.get('podium'):
+            x0, z0, x1, z1 = h['podium']['rect']; m.poly([(x0, z0), (x1, z0), (x1, z1), (x0, z1)], fill=(200, 195, 185), outline=(90, 85, 80), width=2)
+            if h.get('stair'):
+                x0, z0, x1, z1 = h['stair']['rect']; m.poly([(x0, z0), (x1, z0), (x1, z1), (x0, z1)], fill=(225, 220, 210), outline=(90, 85, 80), width=1)
+                for k in range(1, 8): zz = z0 + (z1 - z0) * k / 8; m.line([(x0, zz), (x1, zz)], (150, 145, 135), 1)
+            m.poly(turned(h['c'], 22, 15, h.get('deg', 0)), fill=(150, 60, 40), outline=(255, 255, 255), width=2)
+    for pl in g['plots']:
+        a = math.radians(pl.get('deg', 0)); c, s = math.cos(a), math.sin(a); hw, hd = pl['w'] / 2, pl['d'] / 2
+        pts = [(pl['c'][0] + lx * c + lz * s, pl['c'][1] - lx * s + lz * c) for lx, lz in ((-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd))]
+        m.poly(pts, fill=PLOT_COL.get(pl['kind'], (180, 180, 180)) + (230,), outline=(60, 60, 60), width=1)
+    wp = g['wall']['points']
+    m.line(wp + [wp[0]], (90, 85, 80), g['wall'].get('thick', 3) * PPG + 2)
+    for t in g['wall'].get('towers', []): m.circle(t['at'][0], t['at'][1], t.get('r', 4), outline=(40, 40, 40), fill=(120, 115, 108), width=2)
+    for w in g.get('walls', []):
+        m.line([tuple(q) for q in w['points']], (110, 105, 98), w.get('thick', 2.5) * PPG + 2)
+        for t in w.get('towers', []): m.circle(t['at'][0], t['at'][1], t.get('r', 3.5), outline=(40, 40, 40), fill=(140, 135, 128), width=2)
+    for b in g.get('blocks', []):
+        m.poly(turned(b['box'][:2], b['box'][2], b['box'][3], b['box'][4] if len(b['box']) > 4 else 0), fill=(105, 100, 95), outline=None)
+    m.circle(g['fountain']['at'][0], g['fountain']['at'][1], g['fountain']['r'], outline=(40, 70, 120), fill=(110, 160, 210), width=2)
+    HALL = {'townhall': 'Rathaus (Grundstücke)', 'guild': 'Abenteurergilde (Tagesaufträge)', 'stables': 'Ställe', 'cathedral': 'Kathedrale'}
+    for h in g.get('halls', []):
+        if not h.get('podium'): a, b = m.p(*h['c']); m.d.rectangle([a - 12, b - 12, a + 12, b + 12], fill=(150, 60, 40), outline=(255, 255, 255), width=2)
+        m.text(h['c'][0], h['c'][1], HALL.get(h['kind'], h['kind']), 15, col=(110, 30, 20) if not h.get('podium') else (255, 255, 255), bold=True,
+               dy=0 if h.get('podium') else -24 if h['kind'] != 'guild' else 24, halo=(90, 30, 20, 220) if h.get("podium") else (255, 255, 255, 210))
+    for qu in g.get('quarters', []):
+        if qu['id'] == 'core': continue
+        xs, zs = [q[0] for q in qu['poly']], [q[1] for q in qu['poly']]
+        m.text((min(xs) + max(xs)) / 2 + (0 if qu['id'] != 'noble' else -150), min(zs) + 14 if qu['id'] != 'harbour' else max(zs) - 6, {'noble': 'Adelsviertel', 'lower': 'Unterstadt', 'harbour': 'Hafenviertel'}.get(qu['id'], qu['name']), 18, col=(50, 40, 70), bold=True)
+    for hu in g.get('huts', []):
+        a, b = m.p(*hu['pos']); m.d.rectangle([a - 5, b - 5, a + 5, b + 5], fill=(170, 120, 70), outline=(60, 40, 20))
+    for gt in g['wall'].get('gates', []): m.text(gt['at'][0], gt['at'][1], 'Tor', 14, col=(30, 30, 30), bold=True)   # only the core's wall has gates
+    for pid, p in places.items():
+        if pid != 'genesis': mark_place(m, pid, p, False)
+    m.text(cx, cz + 40, 'Brunnenplatz', 14, col=(30, 50, 90), bold=True)
+    m.text(cx + river_e + 20, cz - 150, 'Fluss', 18, col=(20, 60, 120), bold=True)
+    m.text(cx, cz + sea_s + 25, 'Meer', 18, col=(20, 60, 120), bold=True)
+    m.scale_and_north(100)
+    nums = g.get('numbers', {})
+    items = [('head', None, 'Stadt'), ('line', (90, 85, 80), f"Stadtmauer ({nums.get('wall_m', '?')} m, {nums.get('towers', '?')} Türme, 4 Tore)"),
+             ('line', (230, 170, 40), 'Hauptstraße Tor → Zentrum (Läden geplant)'), ('line', (200, 185, 150), 'Straße / Gasse'),
+             ('circle', (215, 200, 160), 'Platz'), ('square', (150, 60, 40), 'Halle'), ('box', (170, 120, 70), 'Hütte (Unterkunft)')]
+    items += [('head', None, f"Grundstücke ({len(g['plots'])})")]
+    cnt = {}
+    for pl in g['plots']: cnt[pl['kind']] = cnt.get(pl['kind'], 0) + 1
+    PN = {'home': 'Haus', 'workshop': 'Werkstatt', 'large': 'groß (fällt weg)', 'shop': 'Laden', 'noble': 'Adel (tBTC)'}
+    items += [('box', PLOT_COL.get(k, (180, 180, 180)), f'{PN.get(k, k)}: {n}') for k, n in sorted(cnt.items(), key=lambda a: -a[1])]
+    QN = {'core': 'Kernstadt', 'noble': 'Adelsviertel', 'lower': 'Unterstadt', 'harbour': 'Hafenviertel'}
+    items += [('head', None, 'Je Viertel')]
+    for qu in g.get('quarters', []):
+        c = {}
+        for pl in g['plots']:
+            if pl.get('quarter') == qu['id']: c[pl['kind']] = c.get(pl['kind'], 0) + 1
+        items += [('box', QCOL.get(qu['id'], (220, 220, 220))[:3], f"{QN.get(qu['id'], qu['name'])} ({sum(c.values())}): " + ', '.join(f'{PN.get(k, k).split(' (')[0]} {n}' for k, n in sorted(c.items(), key=lambda a: -a[1])))]
+    items += [('head', None, 'Bauten'), ('line', (110, 105, 98), f"Viertelmauern ({nums.get('quarter_walls_m', '?')} m, {nums.get('quarter_towers', '?')} Türme)"),
+              ('box', (200, 195, 185), 'Podest und Treppe der Kathedrale'), ('box', (150, 110, 70), 'Stege'), ('box', (120, 80, 45), 'Kogge vor Anker'),
+              ('box', (105, 100, 95), 'Kaikante, Rampenwangen, Brüstungen')]
+    items += [('head', None, 'Umgebung'), ('star', (255, 210, 0), 'Boss'), ('dot', (220, 40, 40), 'Stationierter Feind'),
+              ('diamond', VEIN_COL['stone'], 'Erzader'), ('cross', None, 'Aufwachort'), ('box', (110, 160, 200), 'Wasser')]
+    items += [('ring', kcol(k), kname[k]) for k in KIND_COLS if any(m.inside(*a['at'], 40) and a['kind'] == k for a in creat['areas'])]
+    y = legend(m, m.W + 24, 24, items, 'Genesis und Umgebung')
+    m.ptext(m.W + 24, y + 16, f'Grenzen: Süden das Meer ({sea_s} m vom\nBrunnen), Osten der Fluss ({river_e} m);\nNorden und Westen gleich weit.\nNorden oben (−z), Osten rechts (+x).\nStand: 2026-12-13, aus den Spieldaten erzeugt.', 14)
+    m.img.save(OUT + '/lwq-genesis-karte.png', optimize=True)
+    print('genesis', m.img.size, 'bounds', round(west), round(north), round(east), round(south), 'sea', sea_s, 'river', river_e)
+
+
+if __name__ == '__main__':
+    world_map(); genesis_map()

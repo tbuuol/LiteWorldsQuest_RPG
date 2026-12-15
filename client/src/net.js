@@ -66,6 +66,8 @@ export function connect(url, on) {
     /** hold the shield up (true) or let it down; the house tells everyone ('block') */
     block(on) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'block', on: !!on })); },
     /** put a thing of the bag on (its number) / take off what is worn at a place; the house answers 'rec' (the book anew) or 'no' */
+    /** after a fall, how one wants to rise (death.js; the house checks the way and the time) */
+    wake(way) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'wake', way })); },
     wear(uid) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'wear', uid })); },
     unwear(slot) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'unwear', slot })); },
     /** the codex: a rank reached with a kind of creature, taken as points of this skill (the house answers 'rec' or 'no') */

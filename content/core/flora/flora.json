@@ -1,7 +1,7 @@
 {
  "trees": {
   "file": "trees.bin",
-  "count": 13773,
+  "count": 13189,
   "kinds": [
    "dead",
    "fey",
@@ -15,7 +15,7 @@
  "note": "plants and trees are world content placed on the ground, not part of it",
  "clutter": {
   "file": "clutter.bin",
-  "count": 119079,
+  "count": 113539,
   "kinds": [
    "stone",
    "boulder",
@@ -29,7 +29,7 @@
  },
  "plants": {
   "file": "plants.bin",
-  "count": 156764,
+  "count": 135062,
   "kinds": [
    "daisy",
    "chamomile",

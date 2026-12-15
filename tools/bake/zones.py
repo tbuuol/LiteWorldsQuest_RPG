@@ -88,13 +88,23 @@ for z in zones:
 # World plan round 4: Genesis is the walled town and its grounds outside (the stables west, the lists east, the fields
 # south-west): the wall's box from the town's own file, widened to hold them
 town = load(C, 'places', 'genesis.json')
-wx = [p[0] for p in town['wall']['points']]; wz = [p[1] for p in town['wall']['points']]
+wall_pts = list(town['wall']['points']) + [q for w in town.get('walls', []) for q in w['points']]
+wall_pts += [q for d in town.get('docks', []) for q in (d['rect'][:2], d['rect'][2:])] + [a['at'] for a in town.get('anchored', [])]
+wx = [p[0] for p in wall_pts]; wz = [p[1] for p in wall_pts]
 out = [p['pos'] for p in town['props'] if 'pos' in p] + [h['c'] for h in town['halls']] + [q for p in town['props'] if 'rect' in p for q in (p['rect'][:2], p['rect'][2:])]
 GROUNDS = 14        # beyond the outermost thing
 for z in zones:
     if z['id'] == 'genesis':
         z['rect'] = [math.floor(min(wx + [q[0] for q in out]) - GROUNDS), math.floor(min(wz + [q[1] for q in out]) - GROUNDS),
                      math.ceil(max(wx + [q[0] for q in out]) + GROUNDS), math.ceil(max(wz + [q[1] for q in out]) + GROUNDS)]
+# Genesis expansion (2026-12-13): the town's quarters have names of their own, before the town's (the first zone that
+# holds a point names it); the core keeps the name Genesis. Each quarter's zone is the box of its polygon.
+gi = next(i for i, z in enumerate(zones) if z['id'] == 'genesis')
+for q in reversed([q for q in town.get('quarters', []) if q.get('id') != 'core']):
+    xs = [p[0] for p in q['poly']]; zs = [p[1] for p in q['poly']]
+    if q.get('id') == 'harbour':   # the piers and the cogs at anchor belong to the harbour
+        zs += [z for d in town.get('docks', []) for z in (d['rect'][1], d['rect'][3])] + [a['at'][1] + 15 for a in town.get('anchored', [])]
+    zones.insert(gi, {'id': slug('Genesis ' + q['name']), 'name': q['name'], 'rect': [math.floor(min(xs)), math.floor(min(zs)), math.ceil(max(xs)), math.ceil(max(zs))]})
 # World plan round 5: the spider cave lies under the Greenwood, under its mouth (content/core/places/spidercave.json;
 # the place bake's /tmp/r5-cave.json is read instead while it is there). Its zone is the box of its rooms with the
 # heights it holds ("y": [lowest floor, highest ceiling]): one is in it only between them, the land above keeps its
@@ -179,13 +189,21 @@ if not any(st['kind'] == 'main' and min(p[0] for p in st['pts']) <= at[0] <= max
 if abs(ground_at(*at) - town['level']) > 0.1:
     sys.exit(f'zones: the revive of Genesis at {at} is not on the town\'s ground')
 revives.append({'at': at, 'near': town['fountain']['at'], 'yaw': -1.5708, 'text': 'You wake inside the west gate of Genesis. A watchman nods and walks on.'})
+# the user 2026-12-13: one always wakes in Blockshire as long as one has no house of one's own (the house's death window,
+# server world.rs WAYS); the other revives are no longer used: only Blockshire's own (no text: the hall) is written
+for e in revives:
+    if 'text' in e:
+        said.append(f"not written (one wakes in Blockshire): the revive at {e['at']}: {e['text']}")
+revives = [e for e in revives if 'text' not in e]
+if len(revives) != 1:
+    sys.exit(f'zones: Blockshire should have exactly one revive, not {len(revives)}')
 for e in revives:
     if why_not(*e['at']):
         sys.exit(f"zones: the revive at {e['at']} does not pass after all")
 
 about = ('The named stretches of the world and where the fallen wake (tools/bake/zones.py, from the old game). zones: '
          'rectangles [x0, z0, x1, z1] in world metres; the first in the list that holds a point names it, outside all '
-         '"else"; a zone with "y": [lowest, highest] lies under the land (a cave): one is in it only between those heights, and it goes before the zones of the land. revives: one wakes at the revive whose "near" is nearest to where one fell, at "at" (checked: on '
+         '"else"; a zone with "y": [lowest, highest] lies under the land (a cave): one is in it only between those heights, and it goes before the zones of the land. revives: since 2026-12-13 only the one of Blockshire: everyone wakes there (no house of their own yet); one wakes at the revive whose "near" is nearest to the hall, at "at" (checked: on '
          'land, in no tree or rock), looking along "yaw", and "text" is said (none: the place has its own way).')
 f = os.path.join(C, 'world', 'zones.json')
 json.dump({'about': about, 'zones': zones, 'else': old['zoneElse'], 'revives': revives}, open(f, 'w', encoding='utf-8'), indent=1, ensure_ascii=False)

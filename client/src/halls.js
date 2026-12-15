@@ -7,6 +7,10 @@
 //   stables   16 x 8 m, the front open, eaves 3.5 m: six boxes with half doors, hay, troughs, a tack wall
 //   windmill  a tower mill (a prop): 3 m wide at the foot, 11 m to the cap, four lattice sails with cloth
 //   rail_fence  a low post-and-rail fence round a field (a prop with a rect)
+//   cathedral 44 x 30 m on a podium (the hall's `podium` {rect, top} and `stair` {rect, from, to}, rects in the place's
+//             frame, the stair rising to -z): two west towers with spires, a nave with clerestory under a steep lead
+//             roof, aisles with buttresses and flying buttresses, an apse, a rose window, the portal's doors shut;
+//             seen from outside only (what one walks on, the podium and the stair, is the place's floors and solids)
 // A hall's own frame: the origin in its middle on the ground, x along its length, the front with the door at -z (as a
 // house's). The place's file gives where it stands ({id, kind, c: [x, z], deg}); its walls are solids of the file
 // (the bake writes them from the same measures); what stands inside stops one by solids made here (as ship.js does).
@@ -22,6 +26,7 @@ const HALLS = {
   townhall: { w: 22, d: 14, t: 0.6, door: 2.4, eaves: 7 },
   guild: { w: 18, d: 12, t: 0.5, door: 2.0, eaves: 6 },
   stables: { w: 16, d: 8, t: 0.3, door: 0, eaves: 3.5 },
+  cathedral: { w: 44, d: 30, t: 1.2, door: 5, eaves: 22 },
 };
 /** how much ground a hall covers: [half width, half depth] (nothing grows there) */
 export const hallGround = kind => { const h = HALLS[kind]; return h ? [h.w / 2 + 0.6, h.d / 2 + 0.6] : null; };
@@ -133,6 +138,7 @@ function planMaterial(p) {
     for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(${90 + (i * 37) % 60},${70 + (i * 17) % 40},30,0.05)`; g.fillRect((i * 193) % W, (i * 71) % H, 3 + (i % 5), 2 + (i % 3)); }
     const pts = [];
     for (const q of (p.wall && p.wall.points) || []) pts.push(q);
+    for (const w of Array.isArray(p.walls) ? p.walls : []) for (const q of w.points || []) pts.push(q);
     for (const s of p.streets || []) for (const q of s.pts || []) pts.push(q);
     for (const pl of p.plots || []) if (pl.c) pts.push(pl.c);
     g.strokeStyle = '#3a2a16'; g.lineWidth = 3; g.strokeRect(10, 10, W - 20, H - 20);
@@ -147,7 +153,7 @@ function planMaterial(p) {
       g.beginPath(); g.moveTo(X(q[0][0]), Z(q[0][1])); for (const v of q.slice(1)) g.lineTo(X(v[0]), Z(v[1])); g.stroke();
     }
     for (const sq of p.squares || []) if (sq.at) { g.fillStyle = '#a08a5c'; g.beginPath(); g.arc(X(sq.at[0]), Z(sq.at[1]), (sq.r || 10) * s, 0, 7); g.fill(); }
-    const tint = { home: 'rgba(120,70,40,0.28)', workshop: 'rgba(60,80,110,0.3)', large: 'rgba(90,110,50,0.3)' };
+    const tint = { home: 'rgba(120,70,40,0.28)', shop: 'rgba(170,120,30,0.32)', workshop: 'rgba(60,80,110,0.3)', noble: 'rgba(110,60,130,0.3)', large: 'rgba(90,110,50,0.3)' };
     for (const pl of p.plots || []) {
       if (!pl.c) continue;
       g.save(); g.translate(X(pl.c[0]), Z(pl.c[1])); g.rotate(-(pl.deg || 0) * RAD);
@@ -166,6 +172,12 @@ function planMaterial(p) {
       g.beginPath(); g.moveTo(X(wp[0][0]), Z(wp[0][1])); for (const v of wp.slice(1)) g.lineTo(X(v[0]), Z(v[1])); g.closePath(); g.stroke();
       for (const t of p.wall.towers || []) if (t.at) { g.fillStyle = '#2a1d10'; g.beginPath(); g.arc(X(t.at[0]), Z(t.at[1]), Math.max(3, (t.r || 4.5) * s), 0, 7); g.fill(); }
       for (const gt of p.wall.gates || []) if (gt.at) { g.fillStyle = '#d9c79a'; g.beginPath(); g.arc(X(gt.at[0]), Z(gt.at[1]), Math.max(2.5, (gt.width || 6) * s * 0.6), 0, 7); g.fill(); }
+    }
+    for (const w of Array.isArray(p.walls) ? p.walls : []) {
+      const q = w.points || []; if (q.length < 2) continue;
+      g.strokeStyle = '#2a1d10'; g.lineWidth = Math.max(2, (w.thick || 2.5) * s); g.lineJoin = 'miter';
+      g.beginPath(); g.moveTo(X(q[0][0]), Z(q[0][1])); for (const v of q.slice(1)) g.lineTo(X(v[0]), Z(v[1])); g.stroke();
+      for (const tw of w.towers || []) if (tw.at) { g.fillStyle = '#2a1d10'; g.beginPath(); g.arc(X(tw.at[0]), Z(tw.at[1]), Math.max(2.5, (tw.r || 4) * s), 0, 7); g.fill(); }
     }
     g.fillStyle = '#2a1d10'; g.font = 'italic 26px Georgia, serif'; g.textAlign = 'left'; g.fillText(String(p.name || p.title || ''), 24, 42);
     g.save(); g.translate(W - 46, H - 50); g.strokeStyle = '#2a1d10'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(0, 18); g.lineTo(0, -18); g.moveTo(-6, -10); g.lineTo(0, -18); g.lineTo(6, -10); g.stroke(); g.font = '14px Georgia, serif'; g.textAlign = 'center'; g.fillText('N', 0, -22); g.restore();
@@ -550,6 +562,191 @@ function stables(def, p, ox, oz, M, lights, ground) {
   return H;
 }
 
+// ---- the cathedral --------------------------------------------------------------------------------------------------
+/** a pointed arch's outline w wide, springing at ys, h high in all, from y = 0 */
+function arch(s, w, ys, h, x0 = 0) {
+  const r = h - ys;
+  s.lineTo(x0 - w / 2, ys); s.quadraticCurveTo(x0 - w / 2 * 0.92, ys + r * 0.7, x0, h); s.quadraticCurveTo(x0 + w / 2 * 0.92, ys + r * 0.7, x0 + w / 2, ys);
+}
+const extrude = (s, depth, m, seg) => {
+  const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: seg });
+  g.translate(0, 0, -depth / 2);
+  const uv = g.attributes.uv, k = K(m); for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * k, uv.getY(i) * k);
+  return g;
+};
+/** a pointed panel w wide, h high (springing at ys), depth thick, its foot on y = 0, its middle on z = 0 */
+function pointedG(w, ys, h, depth, m, seg = 5) {
+  const s = new THREE.Shape(); s.moveTo(w / 2, 0); s.lineTo(-w / 2, 0); arch(s, w, ys, h); s.lineTo(w / 2, 0);
+  return extrude(s, depth, m, seg);
+}
+/** a block W wide, H high with a pointed opening (w, ys, h) through it from the ground */
+function portalG(W, H, w, ys, h, depth, m, seg = 8) {
+  const s = new THREE.Shape(); s.moveTo(-W / 2, 0); s.lineTo(-w / 2, 0); arch(s, w, ys, h); s.lineTo(w / 2, 0); s.lineTo(W / 2, 0); s.lineTo(W / 2, H); s.lineTo(-W / 2, H); s.lineTo(-W / 2, 0);
+  return extrude(s, depth, m, seg);
+}
+/** a pyramid / cone of n sides r wide at its foot, h high, its foot on y = 0 */
+const spireG = (r, h, m, n) => { const g = cylG(0.04, r, h, m, n); g.translate(0, h / 2, 0); return g; };
+
+function cathedral(def, p, ox, oz, M, lights, ground) {
+  const H = hallKit(def, 'cathedral', M, lights, ground, ox, oz), { m, group } = H;
+  const outer = new THREE.Group(); H.outer = outer;
+  const pod = def.podium && Array.isArray(def.podium.rect) && def.podium.rect.length >= 4 && typeof def.podium.top === 'number' ? def.podium : null;
+  if (pod) group.position.y = pod.top;                     // it stands on its podium
+  const S = M.stone, ash = tinted(M.stone, new THREE.Color(1.45, 1.4, 1.3));                    // the walls; dressed stone
+  const lead = tinted(M.stone, new THREE.Color(0.38, 0.42, 0.46), { roughness: 0.7 });          // the roofs' lead
+  const dark = tinted(M.stone, new THREE.Color(0.14, 0.14, 0.15));                               // the belfry's depth
+  const gilt = new THREE.MeshStandardMaterial({ color: 0xb8892e, roughness: 0.45, metalness: 0.6 });
+  const k = kit(), kg = kit(), f = kit();                  // near (stone and all), near (glass: it glows at night), far
+  // the measures in the hall's frame (x along the front, the front at -z): nave, aisles, towers, apse
+  const Z0 = -m.d / 2, NX = 8, NW = 1.2, NH = m.eaves, AX = 21, AH = 11, TX = 17, TW = 8, TH = 31, ZT = Z0 + TW, ZA = 7, AR = 8, FT = 2.0;
+  const ZS = Z0 + 0.5 + FT;                                // behind the front's screen: the nave and the aisles' roofs begin here
+  const PITCH = 55 * RAD, ridge = NH + NX * Math.tan(PITCH);
+  const bays = [-4.4, 0, 4.4], butt = [-6.6, -2.2, 2.2, 6.6];
+  /** a window on a wall's face: a frame of dressed stone standing out of the wall, the glass in front of it */
+  const lancet = (x, z, ry, w, ys, h, y) => k.frame(x, y, z, ry, () => {
+    k.put(pointedG(w + 0.5, ys, h + 0.45, 0.24, ash), ash, 0, -0.2, 0.12);
+    kg.put(pointedG(w, ys, h, 0.06, H.glass), H.glass, 0, 0, 0.27);
+  });
+
+  // ---- the plinth all round
+  k.box(2 * AX + 1.2, 0.6, ZA - Z0 + 0.6, ash, 0, 0.3, (Z0 + ZA) / 2);
+  // ---- the nave: high walls with the clerestory, the steep roof, the apse's arch gable, the ridge, the flèche
+  for (const s of [-1, 1]) {
+    wall(k, S, 'z', s * NX, NW, ZS - 0.1, ZA, 0, NH, []);
+    for (const z of bays) lancet(s * (NX + NW / 2), z, s * Math.PI / 2, 1.4, 4.4, 6.0, 14.2);
+    k.box(NW + 0.5, 0.35, ZA - ZS + 0.4, ash, s * NX, NH + 0.18, (ZS + ZA) / 2);
+  }
+  k.frame(0, 0, (ZS + ZA) / 2, Math.PI / 2, () => { roof(k, lead, ZA - ZS, 2 * NX, NH, PITCH, 0.7, 0.3, 0.3); });
+  k.put(gableG(2 * NX, ridge - NH, NW, S), S, 0, NH, ZA, 0, Math.PI / 2, 0);
+  k.box(0.3, 0.3, ZA - ZS + 0.6, lead, 0, ridge + 0.12, (ZS + ZA) / 2);
+  k.cyl(0.9, 0.9, 2.6, lead, 8, 0, ridge + 1.0, 2.5); k.put(spireG(1.1, 7, lead, 8), lead, 0, ridge + 2.3, 2.5);
+  k.cyl(0.05, 0.05, 1.4, gilt, 4, 0, ridge + 9.9, 2.5); k.box(0.7, 0.08, 0.08, gilt, 0, ridge + 10.2, 2.5);
+  // ---- the aisles: walls with tall windows between buttresses, lean-to roofs against the nave, flying buttresses
+  for (const s of [-1, 1]) {
+    wall(k, S, 'z', s * (AX - 0.5), 1.0, ZT, ZA, 0, AH, []);
+    for (const z of bays) { lancet(s * AX, z, s * Math.PI / 2, 1.6, 4.4, 6.4, 2.2); k.box(0.45, 0.12, 2.3, ash, s * (AX + 0.2), 1.95, z); }
+    const run = AX - NX - NW / 2 + 0.6, rise = 2.4, L = Math.hypot(run, rise), ang = Math.atan2(rise, run);
+    k.box(L, 0.25, ZA - ZS + 0.4, lead, s * (NX + NW / 2 + run / 2 - 0.3), AH + rise / 2 + 0.15, (ZS + ZA) / 2, 0, 0, -s * ang);
+    k.box(1.2, 0.4, ZA - ZT + 0.2, ash, s * (AX - 0.5), AH + 0.2, (ZT + ZA) / 2);
+    for (const z of butt) {
+      const bx = s * (AX + 0.55);
+      k.box(1.3, 7.5, 1.4, S, bx, 3.75, z); k.box(1.0, 5.0, 1.2, S, bx - s * 0.15, 9.5, z);
+      k.box(1.5, 0.3, 1.6, ash, bx, 7.6, z, 0, 0, s * 0.4);
+      k.cyl(0.42, 0.42, 1.2, ash, 4, bx - s * 0.15, 12.6, z, 0, Math.PI / 4, 0); k.put(spireG(0.55, 2.6, ash, 4), ash, bx - s * 0.15, 13.2, z, 0, Math.PI / 4, 0);
+      if (Math.abs(z) < 5) {
+        const x0 = bx - s * 0.6, y0 = 11.6, x1 = s * (NX + NW / 2), y1 = 17.2, len = Math.hypot(x1 - x0, y1 - y0), a = Math.atan2(y1 - y0, x1 - x0);
+        k.box(len, 0.7, 0.8, S, (x0 + x1) / 2, (y0 + y1) / 2, z, 0, 0, a);
+        k.box(0.9, 1.6, 1.0, S, s * (NX + NW / 2 + 0.4), y1 - 0.4, z);
+      }
+    }
+    k.box(AX - NX - NW / 2, AH, 1.0, S, s * (NX + NW / 2 + (AX - NX - NW / 2) / 2), AH / 2, ZA - 0.5);   // the aisle's end
+  }
+  // ---- the apse: a half round of walls with tall windows and buttresses, a half cone of lead
+  const NA = 7;
+  for (let i = 0; i < NA; i++) {
+    const a0 = Math.PI * i / NA, am = a0 + Math.PI / NA / 2, cw = 2 * AR * Math.sin(Math.PI / NA / 2) + 0.12;
+    k.frame(Math.cos(am) * (AR - 0.5), 0, ZA + Math.sin(am) * (AR - 0.5), Math.PI / 2 - am, () => k.box(cw, NH, 1.0, S, 0, NH / 2, 0));
+    lancet(Math.cos(am) * AR, ZA + Math.sin(am) * AR, Math.PI / 2 - am, 1.3, 7.5, 9.4, 6);
+    if (i > 0) { const bx = Math.cos(a0) * (AR + 0.2), bz = ZA + Math.sin(a0) * (AR + 0.2); k.box(1.0, 16, 1.2, S, bx, 8, bz, 0, Math.PI / 2 - a0, 0); k.put(spireG(0.55, 2.4, ash, 4), ash, bx, 16, bz, 0, Math.PI / 4 - a0, 0); }
+  }
+  { const g = new THREE.CylinderGeometry(0.05, AR + 0.5, ridge - NH + 0.6, 14, 1, false, -Math.PI / 2, Math.PI); g.translate(0, (ridge - NH + 0.6) / 2, 0); k.put(g, lead, 0, NH - 0.4, ZA); }
+  k.box(2 * NX + 0.6, 0.35, 0.6, ash, 0, NH + 0.18, ZA);
+  // ---- the two towers: string courses, corner buttresses, belfry openings with louvres, lancets, an octagonal spire
+  for (const s of [-1, 1]) {
+    const tx = s * TX, tz = Z0 + TW / 2;
+    k.box(TW, TH, TW, S, tx, TH / 2, tz);
+    for (const y of [AH, 19, 26]) k.box(TW + 0.4, 0.35, TW + 0.4, ash, tx, y, tz);
+    for (const cx2 of [-1, 1]) for (const cz2 of [-1, 1]) {
+      const bx = tx + cx2 * (TW / 2 + 0.2), bz = tz + cz2 * (TW / 2 + 0.2);
+      k.box(1.2, 24, 1.2, S, bx, 12, bz); k.box(0.9, 4, 0.9, S, bx, 26, bz);
+      k.cyl(0.4, 0.4, 1.4, ash, 4, bx, TH + 0.7, bz, 0, Math.PI / 4, 0); k.put(spireG(0.55, 3.6, ash, 4), ash, bx, TH + 1.4, bz, 0, Math.PI / 4, 0);
+    }
+    for (const [nx, nz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) k.frame(tx + nx * TW / 2, 0, tz + nz * TW / 2, Math.atan2(nx, nz), () => {
+      for (const o of [-1.5, 1.5]) {
+        k.put(pointedG(2.1, 3.6, 5.6, 0.2, ash), ash, o, 19.8, 0.06);
+        k.put(pointedG(1.6, 3.6, 5.2, 0.1, dark), dark, o, 20.0, 0.2);
+        for (let j = 0; j < 6; j++) k.box(1.5, 0.08, 0.24, M.timber, o, 20.35 + j * 0.62, 0.32, -0.5, 0, 0);
+      }
+      kg.put(pointedG(1.1, 3.2, 4.6, 0.06, H.glass), H.glass, 0, 13.0, 0.14);
+      k.put(pointedG(1.6, 3.2, 5.0, 0.2, ash), ash, 0, 12.8, 0.0);
+    });
+    k.box(TW + 0.8, 1.0, TW + 0.8, ash, tx, TH + 0.5, tz);
+    k.put(spireG(TW / 2 - 0.2, 15, lead, 8), lead, tx, TH + 1.0, tz, 0, Math.PI / 8, 0);
+    k.cyl(0.06, 0.06, 2.0, gilt, 4, tx, TH + 16.8, tz); k.box(1.0, 0.1, 0.1, gilt, tx, TH + 17.2, tz);
+  }
+  // ---- the front between the towers: the screen, its gable and cross, two buttresses with pinnacles, the rose
+  const FW = 2 * (TX - TW / 2);
+  k.box(FW, NH, FT, S, 0, NH / 2, Z0 + 0.5 + FT / 2);
+  k.put(gableG(2 * NX + 0.6, ridge - NH + 0.4, FT, S), S, 0, NH, Z0 + 0.5 + FT / 2, 0, Math.PI / 2, 0);
+  k.cyl(0.07, 0.07, 2.4, gilt, 4, 0, ridge + 1.6, Z0 + 1.5); k.box(1.3, 0.12, 0.12, gilt, 0, ridge + 2.1, Z0 + 1.5);
+  for (const sx of [-1, 1]) {
+    k.box(1.4, NH + 1, 1.6, S, sx * (NX + 0.4), (NH + 1) / 2, Z0 + 0.3);
+    k.cyl(0.45, 0.45, 1.4, ash, 4, sx * (NX + 0.4), NH + 1.7, Z0 + 0.3, 0, Math.PI / 4, 0); k.put(spireG(0.6, 3.4, ash, 4), ash, sx * (NX + 0.4), NH + 2.4, Z0 + 0.3, 0, Math.PI / 4, 0);
+  }
+  k.box(FW + 0.3, 0.35, FT + 0.5, ash, 0, AH, Z0 + 0.5 + FT / 2);
+  { const RY = 17.6, RR = 3.4, rz = Z0 + 0.5;          // the rose: a ring, a wheel of tracery, the glass
+    k.put(ringG(RR, 0.35, ash, 28), ash, 0, RY, rz); k.put(ringG(0.9, 0.2, ash, 16), ash, 0, RY, rz - 0.1);
+    for (let i = 0; i < 12; i++) { const a = i * Math.PI / 6; k.box(0.18, RR - 0.9, 0.24, ash, Math.sin(a) * (RR + 0.9) / 2, RY + Math.cos(a) * (RR + 0.9) / 2, rz - 0.1, 0, 0, -a); }
+    kg.put(new THREE.CircleGeometry(RR - 0.1, 24), H.glass, 0, RY, rz - 0.04, 0, Math.PI, 0);
+  }
+  // ---- the portal: a porch with stepped arches going in, the doors shut under a tympanum, a figure on the trumeau
+  { const PW = m.door, PF = Z0 - 1.5, PB = Z0 + 0.9, PD = PB - PF, steps = [[PW + 3.2, 9.4], [PW + 2.4, 8.95], [PW + 1.6, 8.5], [PW + 0.8, 8.05]];
+    k.put(portalG(PW + 5.0, 10.6, steps[0][0], 5.6, steps[0][1], PD, S), S, 0, 0, (PF + PB) / 2);
+    k.put(gableG(PW + 5.0, 3.2, PD, S), S, 0, 10.6, (PF + PB) / 2, 0, Math.PI / 2, 0);
+    for (let j = 1; j < steps.length; j++) k.put(portalG(steps[j - 1][0] + 0.02, steps[j - 1][1] + 0.02, steps[j][0], 5.6, steps[j][1], 0.4, j % 2 ? ash : S), j % 2 ? ash : S, 0, 0, PF + 0.2 + 0.4 * j);
+    const [w3, h3] = steps[steps.length - 1];
+    k.put(pointedG(w3, 5.6, h3, 0.1, ash), ash, 0, 0, Z0 + 0.45);                      // the tympanum (behind the doors, over them)
+    k.box(w3, 0.3, 0.3, ash, 0, 5.45, Z0 + 0.3);                                       // the lintel
+    for (const s of [-1, 1]) {
+      k.box(PW / 2 - 0.35, 5.3, 0.18, M.planks, s * (PW / 4 + 0.12), 2.65, Z0 + 0.31);
+      for (const y of [0.8, 2.5, 4.2]) k.box(PW / 2 - 0.5, 0.12, 0.05, M.iron, s * (PW / 4 + 0.12), y, Z0 + 0.2);
+      k.cyl(0.13, 0.13, 0.04, M.iron, 8, s * 0.55, 2.4, Z0 + 0.2, Math.PI / 2, 0, 0);
+    }
+    k.box(0.5, 5.6, 0.6, ash, 0, 2.8, Z0 + 0.2);                                       // the trumeau
+    k.cyl(0.32, 0.32, 1.4, ash, 8, 0, 6.45, Z0 + 0.25); k.put(spireG(0.42, 0.55, ash, 8), ash, 0, 7.15, Z0 + 0.25);
+    for (const s of [-1, 1]) k.put(spireG(0.5, 2.8, ash, 4), ash, s * (PW / 2 + 2.3), 10.6, (PF + PB) / 2, 0, Math.PI / 4, 0);
+    k.box(PW + 6, 0.06, 3.2, ash, 0, 0.03, Z0 - 1.6);                                  // the threshold's flags (flush)
+    for (const s of [-1, 1]) { k.log(0.03, M.iron, s * (PW / 2 + 1.6), 4.2, PF, s * (PW / 2 + 1.6), 4.2, PF - 0.6, 4); k.frame(s * (PW / 2 + 1.6), 3.9, PF - 0.65, 0, () => lanternBody(k, kg, M, H.lampGlass, 1.6)); }
+    H.lamp(0, 4.2, PF - 2.0, 6, 16, 2.2);   // one light for both lanterns (the light pool: only the near ones are lit)
+    H.glows([[-(PW / 2 + 1.6), 3.9, PF - 0.65], [PW / 2 + 1.6, 3.9, PF - 0.65]]);
+  }
+  // ---- seen from afar: the masses
+  f.box(2 * NX, NH, ZA - ZS, S, 0, NH / 2, (ZS + ZA) / 2);
+  f.frame(0, 0, (ZS + ZA) / 2, Math.PI / 2, () => { roof(f, lead, ZA - ZS, 2 * NX, NH, PITCH, 0.6, 0.3, 0.2); });
+  for (const s of [-1, 1]) f.box(AX - NX, AH + 1.2, ZA - ZT, S, s * (NX + (AX - NX) / 2), (AH + 1.2) / 2, (ZT + ZA) / 2);
+  f.cyl(AR, AR, NH, S, 8, 0, NH / 2, ZA); f.put(spireG(AR + 0.4, ridge - NH, lead, 8), lead, 0, NH, ZA);
+  f.box(FW, NH, FT + 0.6, S, 0, NH / 2, Z0 + 0.2 + FT / 2); f.put(gableG(2 * NX, ridge - NH, FT, S), S, 0, NH, Z0 + 0.5 + FT / 2, 0, Math.PI / 2, 0);
+  for (const s of [-1, 1]) { f.box(TW + 0.6, TH + 1, TW + 0.6, S, s * TX, (TH + 1) / 2, Z0 + TW / 2); f.put(spireG(TW / 2, 16, lead, 8), lead, s * TX, TH + 1, Z0 + TW / 2, 0, Math.PI / 8, 0); }
+  const near = new THREE.Group(); near.add(k.build()); near.add(kg.build(false));
+  const lod = new THREE.LOD(); lod.addLevel(near, 0); lod.addLevel(f.build(), 380); group.add(lod);
+  // ---- the podium and its stair, in the place's frame (not turned with the hall); what one walks on is the place's
+  if (pod) {
+    const pk = kit(), G = (x, z) => ground.height(x, z);
+    const [x0, z0, x1, z1] = [Math.min(pod.rect[0], pod.rect[2]) + ox, Math.min(pod.rect[1], pod.rect[3]) + oz, Math.max(pod.rect[0], pod.rect[2]) + ox, Math.max(pod.rect[1], pod.rect[3]) + oz];
+    let lo = Infinity; for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++) lo = Math.min(lo, G(x0 + (x1 - x0) * i / 8, z0 + (z1 - z0) * j / 8));
+    const yb = Math.min(lo, pod.top) - 0.5, ph = pod.top - yb;
+    pk.box(x1 - x0, ph - 0.3, z1 - z0, S, (x0 + x1) / 2, yb + (ph - 0.3) / 2, (z0 + z1) / 2);                      // the mass
+    pk.box(x1 - x0 + 0.4, 0.3, z1 - z0 + 0.4, ash, (x0 + x1) / 2, pod.top - 0.15, (z0 + z1) / 2);                   // the coping, flush on top
+    for (let x = x0 + 6; x < x1 - 3; x += 8) for (const z of [z0, z1]) pk.box(1.0, ph - 0.6, 0.5, ash, x, yb + (ph - 0.6) / 2, z);   // pilasters (half in the wall)
+    for (let z = z0 + 6; z < z1 - 3; z += 8) for (const x of [x0, x1]) pk.box(0.5, ph - 0.6, 1.0, ash, x, yb + (ph - 0.6) / 2, z);
+    const st = def.stair && Array.isArray(def.stair.rect) && def.stair.rect.length >= 4 && typeof def.stair.from === 'number' && typeof def.stair.to === 'number' ? def.stair : null;
+    if (st) {   // the steps climb to -z: from `from` at the rect's +z edge to `to` at its -z edge; each a block down to the ground
+      const [sx0, sz0, sx1, sz1] = [Math.min(st.rect[0], st.rect[2]) + ox, Math.min(st.rect[1], st.rect[3]) + oz, Math.max(st.rect[0], st.rect[2]) + ox, Math.max(st.rect[1], st.rect[3]) + oz];
+      const n = Math.max(2, Math.round(Math.abs(st.to - st.from) / 0.16)), run = (sz1 - sz0) / n;
+      let slo = Infinity; for (let i = 0; i <= 6; i++) for (let j = 0; j <= 4; j++) slo = Math.min(slo, G(sx0 + (sx1 - sx0) * i / 6, sz0 + (sz1 - sz0) * j / 4));
+      const sb = Math.min(slo, st.from) - 0.5;
+      for (let i = 0; i < n; i++) {
+        const top = st.from + (st.to - st.from) * (i + 1) / n, za = sz1 - run * (i + 1), zb = sz1 - run * i;
+        pk.box(sx1 - sx0, top - sb, run + 0.01, i % 2 ? ash : S, (sx0 + sx1) / 2, (top + sb) / 2, (za + zb) / 2);
+      }
+    }
+    const pg = pk.build(); pg.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    outer.add(pg);
+  }
+  outer.add(group);
+  return H;
+}
+
 /**
  * A hall of a place ({id, kind, c: [x, z], deg}), built where it stands. Returns { group (add it to the place's one
  * fixed piece), loose (what moves: add to the scene), solids (what stops one inside, in the world), bare ([cx, cz, hx,
@@ -557,9 +754,9 @@ function stables(def, p, ox, oz, M, lights, ground) {
  */
 export function buildHall(def, p, ox, oz, M, lights, ground) {
   if (!def || !Array.isArray(def.c) || !HALLS[def.kind]) return null;
-  const H = def.kind === 'townhall' ? townhall(def, p, ox, oz, M, lights, ground) : def.kind === 'guild' ? guild(def, p, ox, oz, M, lights, ground) : stables(def, p, ox, oz, M, lights, ground);
+  const H = def.kind === 'townhall' ? townhall(def, p, ox, oz, M, lights, ground) : def.kind === 'guild' ? guild(def, p, ox, oz, M, lights, ground) : def.kind === 'cathedral' ? cathedral(def, p, ox, oz, M, lights, ground) : stables(def, p, ox, oz, M, lights, ground);
   const g = hallGround(def.kind);
-  return { group: H.group, loose: H.loose || [], solids: H.solids, bare: [H.cx, H.cz, g[0], g[1], H.deg], tickers: H.tickers };
+  return { group: H.outer || H.group, loose: H.loose || [], solids: H.solids, bare: [H.cx, H.cz, g[0], g[1], H.deg], tickers: H.tickers };
 }
 
 // ---- the windmill ---------------------------------------------------------------------------------------------------

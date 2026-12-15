@@ -1,5 +1,5 @@
 {
- "about": "The named stretches of the world and where the fallen wake (tools/bake/zones.py, from the old game). zones: rectangles [x0, z0, x1, z1] in world metres; the first in the list that holds a point names it, outside all \"else\"; a zone with \"y\": [lowest, highest] lies under the land (a cave): one is in it only between those heights, and it goes before the zones of the land. revives: one wakes at the revive whose \"near\" is nearest to where one fell, at \"at\" (checked: on land, in no tree or rock), looking along \"yaw\", and \"text\" is said (none: the place has its own way).",
+ "about": "The named stretches of the world and where the fallen wake (tools/bake/zones.py, from the old game). zones: rectangles [x0, z0, x1, z1] in world metres; the first in the list that holds a point names it, outside all \"else\"; a zone with \"y\": [lowest, highest] lies under the land (a cave): one is in it only between those heights, and it goes before the zones of the land. revives: since 2026-12-13 only the one of Blockshire: everyone wakes there (no house of their own yet); one wakes at the revive whose \"near\" is nearest to the hall, at \"at\" (checked: on land, in no tree or rock), looking along \"yaw\", and \"text\" is said (none: the place has its own way).",
  "zones": [
   {
    "id": "spider_cave",
@@ -156,13 +156,43 @@
    ]
   },
   {
+   "id": "genesis_noble_quarter",
+   "name": "Noble Quarter",
+   "rect": [
+    554,
+    -350,
+    1026,
+    -200
+   ]
+  },
+  {
+   "id": "genesis_lower_town",
+   "name": "Lower Town",
+   "rect": [
+    1026,
+    -350,
+    1222,
+    50
+   ]
+  },
+  {
+   "id": "genesis_harbour",
+   "name": "Harbour",
+   "rect": [
+    580,
+    120,
+    1000,
+    307
+   ]
+  },
+  {
    "id": "genesis",
    "name": "Genesis",
    "rect": [
-    508,
-    -214,
-    1131,
-    168
+    507,
+    -364,
+    1236,
+    306
    ]
   },
   {
@@ -180,18 +210,6 @@
  "revives": [
   {
    "at": [
-    -290.0,
-    -28.0
-   ],
-   "near": [
-    -293.0,
-    36.0
-   ],
-   "yaw": 3.1416,
-   "text": "You wake in the grass before the cave's mouth. Something skitters away in the dark below."
-  },
-  {
-   "at": [
     0,
     16
    ],
@@ -200,42 +218,6 @@
     0
    ],
    "yaw": 0
-  },
-  {
-   "at": [
-    246,
-    -460
-   ],
-   "near": [
-    242,
-    -460
-   ],
-   "yaw": 0,
-   "text": "The fishers of Saltwind pull you out of the surf and lay you by the fire."
-  },
-  {
-   "at": [
-    -40.0,
-    -658.0
-   ],
-   "near": [
-    -50.2,
-    -587
-   ],
-   "yaw": 3.1416,
-   "text": "You wake on the pirates' dock, soaked. The sea spat you back."
-  },
-  {
-   "at": [
-    572.0,
-    -40
-   ],
-   "near": [
-    790,
-    -40
-   ],
-   "yaw": -1.5708,
-   "text": "You wake inside the west gate of Genesis. A watchman nods and walks on."
   }
  ]
 }

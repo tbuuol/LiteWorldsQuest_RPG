@@ -2,6 +2,11 @@
 // the house 15 times a second where it is; if the house disagrees (FIX), the player is put where the house says.
 
 const WALK = 4.0, RUN = 6.8, JUMP = 5.0, GRAVITY = 14, EYE = 1.65, SEND_HZ = 15;
+// FLYING, IN THE BETA (the user 2026-11-07, again 2026-12-13: "doppelsprung = flug an, kontakt mit boden = flug aus"):
+// jump, then jump again in the air, and one flies: W goes where one looks (up and down too), Space climbs, C sinks,
+// Shift faster; touching the ground (or a floor) lands one. As the first beta had it (0c5444d). The house allows it
+// for moves flagged 16 (world.rs FLY_*).
+const FLY = 32, FLY_FAST = 70, FLY_TOP = 150;
 // how far down one can look: not straight down into the own collar (self.js draws the body without its head)
 const LOOK_DOWN = 1.3;
 // seated: how far the head turns to either side of where the seat faces (not through the own trunk); how far before
@@ -30,6 +35,7 @@ export function createPlayer(camera, dom, ground, net) {
   // face: where the seat faces (as a camera's yaw), lift: the seat's height over the clips' seat
   const state = { mode: 0, air: false, act: 0, face: 0, lift: 0 };
   let pace = 1;      // how fast this body goes, by its height (figure.js paceOf)
+  let flying = false, spaceHeld = false, onFly = null;   // onFly(true|false): told when one takes off or lands
   // seated: {at: ms when, rising: ms when it began to stand up (0: it sits), down, up: the clips' ms,
   //          to: where the house has it stand already (it made it get up: a villager comes for the seat), else null}
   let seat = null;
@@ -117,6 +123,29 @@ export function createPlayer(camera, dom, ground, net) {
       return false;
     }
     let moving = false;
+    const spaceNow = !!keys.Space, spacePressed = spaceNow && !spaceHeld; spaceHeld = spaceNow;
+    if (spacePressed && !onGround && !flying) { flying = true; if (onFly) onFly(true); }
+    if (flying) {
+      // where one looks, at the flying speed; no gravity; nothing to stand on is no reason to stop (one is in the air)
+      const fs = (keys.ShiftLeft || keys.ShiftRight ? FLY_FAST : FLY) * Math.min(1, len) / Math.max(len, 1e-6);
+      const s = Math.sin(yaw), c = Math.cos(yaw), cp = Math.cos(pitch);
+      if (len > 0.05) {
+        const nx = pos.x + (fx * c + fz * s * cp) * fs * dt, nz = pos.z + (-fx * s + fz * c * cp) * fs * dt;
+        if (ground.inside(nx, nz)) { pos.x = nx; pos.z = nz; moving = true; }
+        if (collideFn) { const [cx, cz] = collideFn(solids, pos.x, pos.z, pos.y); pos.x = cx; pos.z = cz; }
+      }
+      const climb = (keys.ShiftLeft || keys.ShiftRight ? FLY_FAST : FLY) * 0.6;
+      vy = (len > 0.05 ? -fz * Math.sin(pitch) * fs : 0) + (spaceNow ? climb : 0) - (keys.KeyC ? climb : 0);
+      pos.y = Math.min(pos.y + vy * dt, ground.height(pos.x, pos.z) + FLY_TOP);
+      const floor = floorAt(pos.x, pos.z, pos.y);
+      if (pos.y <= floor) { pos.y = floor; vy = 0; onGround = true; flying = false; if (onFly) onFly(false); }
+      else onGround = false;
+      state.mode = 0; state.air = !onGround;
+      camera.position.set(pos.x, pos.y + EYE, pos.z);
+      camera.rotation.set(pitch, yaw, 0, 'YXZ');
+      send(now, (flying ? 16 : 0) | (onGround ? 0 : 8));
+      return moving;
+    }
     if (len > 0.05) {
       const sp = paceFor(fx, fz, run) * pace * Math.min(1, len) / len;
       const s = Math.sin(yaw), c = Math.cos(yaw);
@@ -151,7 +180,7 @@ export function createPlayer(camera, dom, ground, net) {
     get yaw() { return yaw; },
     get pitch() { return pitch; },
     state,
-    place(x, y, z, yw, pt) { pos.x = x; pos.y = y; pos.z = z; if (yw !== undefined) yaw = yw; if (pt !== undefined) pitch = pt; vy = 0; },
+    place(x, y, z, yw, pt) { pos.x = x; pos.y = y; pos.z = z; if (yw !== undefined) yaw = yw; if (pt !== undefined) pitch = pt; vy = 0; if (flying) { flying = false; if (onFly) onFly(false); } },
     fix(x, y, z) { pos.x = x; pos.y = y; pos.z = z; vy = 0; },
     setSolids(s, fn) { solids = s; collideFn = fn; },
     /** what one stands on: fn(x, z, y) -> the height, or null where there is nothing within a step (levels.js) */
@@ -175,6 +204,9 @@ export function createPlayer(camera, dom, ground, net) {
       else { seat.rising = performance.now(); seat.to = { x: m.x, y: m.y, z: m.z }; state.act = 10; }
     },
     get seated() { return !!seat; },
+    get flying() { return flying; },
+    /** fn(true) when one takes off, fn(false) when one lands */
+    setOnFly(fn) { onFly = fn; },
     setTyping(t) { typing = t; if (t) for (const k in keys) keys[k] = false; },
     update,
   };

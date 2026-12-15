@@ -25,6 +25,9 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 pub const HZ: u32 = 20;
+/// how one who fell may come back: the ways the fallen is offered ({"t": "dead", "ways"}) and may choose
+/// ({"t": "wake", "way"}). Today only Blockshire; an own house ("home") and being raised by others ("revive") later.
+pub const WAYS: &[&str] = &["blockshire"];
 /// how far a player sees other things (metres)
 const VIEW: f32 = 160.0;
 /// grid cell for finding who is near whom
@@ -39,6 +42,13 @@ const LAND_SLACK: f32 = 0.15;
 const AIR: f32 = 3.2;
 /// ... and where floors lie above one another (a ship's decks, a cave): a leap's height
 const LEAP: f32 = 1.6;
+/// flying, in the beta (the user 2026-12-13, as the first beta had it): a move flagged FLYING may go this fast and
+/// this high above the terrain (the client's FLY_FAST, FLY_TOP; client/src/player.js)
+const FLYING: u8 = 16;
+const FLY_FAST: f32 = 70.0;
+const FLY_TOP: f32 = 150.0;
+/// the most way one has in hand: this many seconds' at one's speed
+const ROOM: f32 = 0.5;
 /// at most this many messages a second from one connection
 const RATE: u32 = 60;
 const SAVE_EVERY: Duration = Duration::from_secs(30);
@@ -103,6 +113,8 @@ struct Player {
     book: Book,
     /// how fast this body walks (pace.rs): the speeds it may not exceed are times this
     pace: f32,
+    /// the way it may still go (metres), grown with the time and spent by the moves (`moved`)
+    room: f32,
     /// the seat it sits on
     seat: Option<Sit>,
     /// it is getting up from its seat until this tick (0: it is not)
@@ -122,8 +134,13 @@ struct Player {
     drawn: bool,
     /// the shield is held up: a blow from the front does half, and the right hand's blow is the shield's
     blocking: bool,
-    /// struck down: it lies until this tick, then stands in the hall again (0: it is up)
+    /// struck down: it lies, and from this tick on it may choose how to come back (0: it is up)
     down_until: u32,
+    /// the way the fallen chose ({"t": "wake"}): it stands up at the next tick that may (None: it lies on)
+    wake: Option<&'static str>,
+    /// where it would wake in Blockshire, and turned how (x, y, z, yaw): kept as its place while it lies, so that
+    /// one who leaves lying comes back standing there
+    wakes_at: [f32; 4],
     /// the book changed by learning and the owner was not told yet; when it was last told
     learnt: bool,
     rec_at: u32,
@@ -215,7 +232,9 @@ impl Player {
     fn saved(&self) -> Saved {
         // (one who sits is kept as standing before the seat: coming back, it stands)
         let pos = self.seat.as_ref().map(|s| s.stand).unwrap_or(self.pos);
-        Saved { zone: "world".into(), pos, yaw: self.yaw as f32 / proto::TURN, look: self.look.clone(), book: Some(self.book.clone()) }
+        // (one who lies is kept as standing where it would wake: coming back, it stands in Blockshire)
+        let (pos, yaw) = if self.down_until != 0 { ([self.wakes_at[0], self.wakes_at[1], self.wakes_at[2]], self.wakes_at[3]) } else { (pos, self.yaw as f32 / proto::TURN) };
+        Saved { zone: "world".into(), pos, yaw, look: self.look.clone(), book: Some(self.book.clone()) }
     }
 }
 
@@ -351,6 +370,7 @@ impl World {
     pub fn set_land(&mut self, land: Option<crate::land::Land>) {
         self.land = land;
         if let Some(l) = self.land.as_mut() {
+            l.settle(&self.ground);
             let n = l.mask(|x, z| self.places.is_inside(x, z));
             if n > 0 {
                 eprintln!("land: {n} things lie in something of a place and are left out");
@@ -452,6 +472,10 @@ impl World {
                 }
                 if v["t"] == "stand" {
                     self.stand(conn);
+                    return;
+                }
+                if v["t"] == "wake" {
+                    self.wake_by(conn, v["way"].as_str().unwrap_or(""));
                     return;
                 }
                 if v["t"] == "look" {
@@ -652,6 +676,7 @@ impl World {
             look,
             book,
             pace,
+            room: 0.0,
             seat: None,
             rise: 0,
             hp: max as f32,
@@ -664,6 +689,8 @@ impl World {
             drawn: false,
             blocking: false,
             down_until: 0,
+            wake: None,
+            wakes_at: [0.0; 4],
             learnt: false,
             rec_at: 0,
             work: None,
@@ -775,9 +802,10 @@ impl World {
     }
 
     /// Something takes `d` hit points from a player. At none left it is struck down: it lies, and everyone who sees it
-    /// is told; after a while it stands in the hall again (fights()).
+    /// is told; it is asked how it will come back ({"t": "dead"}) and lies until it chooses ({"t": "wake"}, fights()).
     fn hurt(&mut self, conn: u64, d: f32) {
         let tick = self.tick;
+        let (home, home_yaw, _) = self.blockshire();
         let Some(p) = self.players.get_mut(&conn) else { return };
         if p.down_until != 0 || !(d > 0.0) {
             return;
@@ -790,9 +818,12 @@ impl World {
         if p.hp > 0.0 {
             return;
         }
-        p.down_until = tick + (fight::RESPAWN * HZ as f32).ceil() as u32;
+        p.down_until = (tick + (fight::RESPAWN * HZ as f32).ceil() as u32).max(1);
+        (p.wake, p.wakes_at) = (None, [home[0], home[1], home[2], home_yaw]);
         (p.seat, p.rise, p.anim) = (None, 0, 0);
         p.changed = true;
+        // the fallen alone is asked how it will come back (the client's window; free after `wait` seconds)
+        p.send_text(json!({"t": "dead", "wait": fight::RESPAWN, "ways": WAYS}));
         // who falls lets go: the shield is down, the weapons put away (told after the fall, to whom it was told drawn)
         let (id, was) = (p.id, (p.blocking, p.drawn));
         (p.blocking, p.drawn) = (false, false);
@@ -809,25 +840,42 @@ impl World {
         }
     }
 
-    /// Each tick: who lay long enough stands in the hall again, whole; out of the fight hit points come back; what
-    /// was learnt is told (the book anew, now and then).
+    /// Where one wakes in Blockshire, turned how, and what it is told: the revive nearest to the hall (zones.rs; on
+    /// the terrain there, or on the floor of a place its height names); one without a text, or none at all: the hall.
+    /// (Everyone wakes there as long as nobody has a house of their own.)
+    fn blockshire(&self) -> ([f32; 3], f32, Option<String>) {
+        let [sx, sz, syaw] = self.spawn;
+        let there = self.lands.as_ref().and_then(|l| l.revive(sx, sz)).filter(|r| !r.text.is_empty());
+        match there {
+            Some(r) => ([r.at[0], r.y.map_or_else(|| self.ground.height(r.at[0], r.at[1]), |y| self.places.spot_y(&self.ground, r.at[0], r.at[1], Some(y))) + 0.05, r.at[1]], r.yaw, Some(r.text.clone())),
+            None => ([sx, self.ground.height(sx, sz) + 0.05, sz], syaw, None),
+        }
+    }
+
+    /// The fallen chose how to come back ({"t": "wake", "way"}): one of WAYS, once it may (`wait` after the fall);
+    /// anything else is let be without a word.
+    fn wake_by(&mut self, conn: u64, way: &str) {
+        let tick = self.tick;
+        let Some(p) = self.players.get_mut(&conn).filter(|p| p.down_until != 0 && tick >= p.down_until) else { return };
+        if let Some(w) = WAYS.iter().find(|w| **w == way) {
+            p.wake = Some(*w);
+        }
+    }
+
+    /// Each tick: who lies and chose a way stands up there, whole; out of the fight hit points come back; what was
+    /// learnt is told (the book anew, now and then).
     fn fights(&mut self) {
         let tick = self.tick;
-        let [sx, sz, syaw] = self.spawn;
-        let hall = [sx, self.ground.height(sx, sz) + 0.05, sz];
+        let (home, home_yaw, home_text) = self.blockshire();
         let mut said: Vec<(u32, Value)> = Vec::new();
         for p in self.players.values_mut() {
             if p.down_until != 0 {
-                if tick < p.down_until {
+                if tick < p.down_until || p.wake.is_none() {
                     continue;
                 }
-                // where it wakes: the revive nearest to where it fell (zones.rs); one without a text, or none at all:
-                // the hall
-                let there = self.lands.as_ref().and_then(|l| l.revive(p.pos[0], p.pos[2])).filter(|r| !r.text.is_empty());
-                let (hall, syaw, text) = match there {
-                    // (on the terrain there, or on the floor of a place the revive's height names)
-                    Some(r) => ([r.at[0], r.y.map_or_else(|| self.ground.height(r.at[0], r.at[1]), |y| self.places.spot_y(&self.ground, r.at[0], r.at[1], Some(y))) + 0.05, r.at[1]], r.yaw, Some(r.text.clone())),
-                    None => (hall, syaw, None),
+                // where it wakes: by the way it chose (only Blockshire yet)
+                let (hall, syaw, text) = match p.wake.take() {
+                    _ => (home, home_yaw, home_text.clone()),
                 };
                 p.down_until = 0;
                 p.hp = p.max as f32;
@@ -968,9 +1016,15 @@ impl World {
             p.moved_at = now;
             return;
         }
-        let dt = now.duration_since(p.moved_at).as_secs_f32().clamp(0.02, 1.0);
         let run = m.flags & 1 != 0;
-        let reach = (if run { RUN } else { WALK }) * p.pace * dt * SLACK + 0.35;
+        let fly = m.flags & FLYING != 0;
+        // how far it may have gone: a store of way, grown with the time at its speed (to half a second's) and spent
+        // by the moves, so moves that come bunched (a far net, a lost packet, a slow frame) are not taken for too
+        // fast ones (the user 2026-12-13: a friend over the sea was put back again and again)
+        let speed = if fly { FLY_FAST } else { (if run { RUN } else { WALK }) * p.pace };
+        let waited = now.duration_since(p.moved_at).as_secs_f32().clamp(0.02, 1.0);
+        p.room = (p.room + speed * waited * SLACK).min(speed * SLACK * ROOM);
+        let reach = p.room + 0.35;
         let horiz = (m.x - p.pos[0]).hypot(m.z - p.pos[2]);
         let ok_where = ground.inside(m.x, m.z) && m.x.is_finite() && m.y.is_finite() && m.z.is_finite();
         // (the house put it somewhere since: a seat, a waking, a dev's jump)
@@ -979,23 +1033,30 @@ impl World {
         }
         // what it stands on there: the terrain, or a floor no more than a step above where it stood. Nothing there:
         // no place to stand, unless it has nothing under it already (an older save): then it may walk out
-        let surf = if ok_where { self.places.stand(&ground, m.x, m.z, p.on) } else { None };
+        // (flying: what lies under where it is now, whatever it stood on before)
+        let surf = if ok_where { self.places.stand(&ground, m.x, m.z, if fly { m.y } else { p.on }) } else { None };
+        // a rock, a stone or a log one steps onto (or is above): its top, where it is higher (land.rs, real heights)
+        let surf = match (surf, ok_where.then(|| self.land.as_ref().and_then(|l| l.stand(m.x, m.z, if fly { m.y } else { p.on.max(p.pos[1]) }))).flatten()) {
+            (Some(f), Some(t)) => Some(f.max(t)),
+            (f, _) => f,
+        };
         let floor = match surf {
             Some(f) => Some(f),
             None if ok_where && self.places.stand(&ground, p.pos[0], p.pos[2], p.on).is_none() => Some(m.y.min(p.pos[1])),
             None => None,
         };
-        // trunks and rocks stand on the terrain: they are in the way of one who walks on it (not below it, not on a deck)
-        let on_land = !self.places.layered(p.pos[0], p.pos[2]) || (p.pos[1] - ground.height(p.pos[0], p.pos[2])).abs() < places::TALL;
         let ok = ok_where
             && horiz <= reach
             // (higher than a leap above it only falling: never higher than a moment ago; where floors lie above one
             // another a leap is a leap, not the terrain's slack: nobody is up on the next deck by saying so)
-            && floor.is_some_and(|f| m.y >= f - 0.4 && (m.y <= f + if self.places.layered(m.x, m.z) { LEAP } else { AIR } || m.y <= p.pos[1] + 0.05))
+            && floor.is_some_and(|f| m.y >= f - 0.4 && (m.y <= f + if self.places.layered(m.x, m.z) { LEAP } else { AIR } || m.y <= p.pos[1] + 0.05
+                || fly && m.y <= ground.height(m.x, m.z) + FLY_TOP + 1.0))
             && self.places.path_free(p.pos[0], p.pos[2], m.x, m.z, p.pos[1])
             // trunks and rocks, a little thinner than the client has them: nobody is pulled back for a hair's breadth
-            && (!on_land || self.land.as_ref().is_none_or(|l| l.path_free(p.pos[0], p.pos[2], m.x, m.z, -LAND_SLACK)));
+            // trunks and rocks by their real heights: not in the way of one above them or below them (land.rs)
+            && self.land.as_ref().is_none_or(|l| l.path_free_at(p.pos[0], p.pos[2], m.x, m.z, -LAND_SLACK, p.pos[1]));
         if ok {
+            p.room = (p.room - horiz).max(0.0);
             let floor = floor.unwrap_or(m.y);
             p.on = floor;
             p.pos = [m.x, m.y.max(floor), m.z];
@@ -1647,7 +1708,7 @@ mod tests {
     }
 
     #[test]
-    fn struck_down_one_lies_then_stands_in_the_hall_whole() {
+    fn struck_down_one_lies_until_it_chooses_then_stands_in_the_hall_whole() {
         let mut w = world(r#"{"id": "t"}"#, 12.0);
         w.spawn = [6.0, 4.0, 1.0];
         let (mut a, mut b) = (join(&mut w, 1, "ann"), join(&mut w, 2, "bob"));
@@ -1664,15 +1725,28 @@ mod tests {
         assert_eq!(hp, vec![61, 64], "once a second at most");
         steps(&mut w, 400);
         assert_eq!(texts(&mut a).iter().filter(|m| m["t"] == "hp").last().unwrap()["hp"], 90);
-        // struck down: both are told; lying, it neither walks nor strikes nor sits
+        // struck down: both are told; the fallen alone is asked how it will come back; lying, it neither walks nor
+        // strikes nor sits
         send(&mut w, 1, json!({"t": "hurt", "n": 500}));
-        assert!(texts(&mut a).contains(&json!({"t": "down", "id": 1})) && texts(&mut b).contains(&json!({"t": "down", "id": 1})));
+        let (ta, tb) = (texts(&mut a), texts(&mut b));
+        assert!(ta.contains(&json!({"t": "down", "id": 1})) && tb.contains(&json!({"t": "down", "id": 1})));
+        assert!(ta.contains(&json!({"t": "dead", "wait": 3.0, "ways": ["blockshire"]})) && !tb.iter().any(|m| m["t"] == "dead"), "{ta:?}");
         w.moved(1, mv(1.5, 1.0, 0));
         send(&mut w, 1, json!({"t": "hurt", "n": 5}));
+        send(&mut w, 1, json!({"t": "wake", "way": "blockshire"}));   // too soon: let be
         steps(&mut w, 59);
         assert!((w.players[&1].pos[0], w.players[&1].pos[2]) == (1.0, 1.0) && texts(&mut a).iter().all(|m| m["t"] != "up" && m["t"] != "hp"));
-        // after three seconds: in the hall, whole, and everyone who saw it fall is told
+        // it no longer stands up by itself, nor by a way that is none
+        steps(&mut w, 200);
+        send(&mut w, 1, json!({"t": "wake", "way": "home"}));
         steps(&mut w, 2);
+        assert!(texts(&mut a).iter().all(|m| m["t"] != "up") && w.players[&1].down_until != 0);
+        // left lying, it would come back standing in the hall
+        let s = w.players[&1].saved();
+        assert_eq!((s.pos[0], s.pos[2], s.yaw), (6.0, 4.0, 1.0));
+        // it chooses Blockshire: in the hall, whole, and everyone who saw it fall is told
+        send(&mut w, 1, json!({"t": "wake", "way": "blockshire"}));
+        steps(&mut w, 1);
         let up = texts(&mut a);
         let m = up.iter().find(|m| m["t"] == "up").expect("up again");
         assert_eq!((m["id"].as_i64(), m["pos"][0].as_f64(), m["pos"][2].as_f64(), m["yaw"].as_f64()), (Some(1), Some(6.0), Some(4.0), Some(1.0)));
@@ -2078,9 +2152,12 @@ mod tests {
         assert!((39..=41).contains(&n) && !told.iter().any(|m| m["t"] == "blow" && m["by"] == 1), "{n}");
         // the next one finds her nearly spent: struck down, she lies, then stands in the hall, whole
         w.players.get_mut(&1).unwrap().hp = 5.0;
-        let (told, _) = until(&mut w, &mut a, 600, |m| m["t"] == "up" && m["id"] == 1);
+        let (told, _) = until(&mut w, &mut a, 600, |m| m["t"] == "dead");
         let down = told.iter().position(|m| *m == json!({"t": "down", "id": 1})).expect("down");
         assert!(told[..down].iter().any(|m| m["t"] == "blow" && m["on"] == 1 && m["hp"] == 0));
+        steps(&mut w, 61);
+        send(&mut w, 1, json!({"t": "wake", "way": "blockshire"}));
+        until(&mut w, &mut a, 2, |m| m["t"] == "up" && m["id"] == 1);
         assert_eq!((w.players[&1].hp, w.players[&1].pos[0], w.players[&1].pos[2]), (90.0, 0.0, 0.0));
         // a villager or another player is no foe: nothing
         send(&mut w, 1, json!({"t": "hit", "on": 2}));
@@ -2104,6 +2181,41 @@ mod tests {
 
     fn mvy(x: f32, y: f32, z: f32) -> proto::Move {
         proto::Move { seq: 1, x, y, z, yaw: 0, pitch: 0, flags: 0 }
+    }
+
+    #[test]
+    fn one_flies_only_when_flying_and_not_into_the_clouds() {
+        let mut w = world(DECKS, 12.0);
+        let _a = join(&mut w, 1, "ann");
+        let at = |w: &World| w.players[&1].pos;
+        let fly = |x: f32, y: f32, z: f32| proto::Move { flags: FLYING | 8, ..mvy(x, y, z) };
+        let g = w.ground.height(0.0, 0.0);
+        put(&mut w, [0.0, g, 0.0]);
+        // up ten metres on foot: no
+        w.moved(1, mvy(0.0, g + 10.0, 0.0));
+        assert_eq!(at(&w), [0.0, g, 0.0]);
+        // flying: up and on, one bit at a time
+        let mut y = g;
+        for _ in 0..40 {
+            y += 1.0;
+            w.moved(1, fly(0.0, y, 0.0));
+        }
+        assert_eq!(at(&w), [0.0, g + 40.0, 0.0]);
+        w.moved(1, fly(1.5, g + 40.0, 0.0));
+        assert_eq!(at(&w), [1.5, g + 40.0, 0.0]);
+        // not higher than FLY_TOP above the land
+        put(&mut w, [1.5, g + FLY_TOP, 0.0]);
+        w.moved(1, fly(1.5, g + FLY_TOP + 2.0, 0.0));
+        assert_eq!(at(&w)[1], g + FLY_TOP);
+        // moves that come bunched (as at 70 m/s, 15 a second, over a net that holds some back): taken
+        put(&mut w, [1.5, g + 40.0, 0.0]);
+        w.players.get_mut(&1).unwrap().room = FLY_FAST * ROOM / 2.0;
+        w.moved(1, fly(6.2, g + 40.0, 0.0));
+        w.moved(1, fly(10.9, g + 40.0, 0.0));
+        assert_eq!(at(&w)[0], 10.9);
+        // not faster than flying: more than half a second's way at once is not
+        w.moved(1, fly(10.9 + FLY_FAST * SLACK * ROOM + 5.0, g + 40.0, 0.0));
+        assert_eq!(at(&w)[0], 10.9);
     }
 
     #[test]
@@ -2297,7 +2409,7 @@ mod tests {
     }
 
     #[test]
-    fn the_lands_are_named_coming_somewhere_counts_and_the_fallen_wake_at_the_nearest_revive() {
+    fn the_lands_are_named_coming_somewhere_counts_and_the_fallen_wake_in_blockshire_wherever_they_fell() {
         let mut w = world(r#"{"id": "t", "solids": [[20, 20, 1, 1, 0, 2]]}"#, 12.0);
         w.spawn = [6.0, 4.0, 1.0];
         w.set_lands(Some(
@@ -2321,23 +2433,28 @@ mod tests {
         steps(&mut w, 1);
         assert!(texts(&mut a).contains(&json!({"t": "zone", "name": "Mermaid Cove"})));
         assert_eq!(w.players[&1].book.q["c"].p, vec![1, 0], "coming into the land counts");
-        // fallen there: she wakes where the fishers lay her, turned as the revive says, and is told its words
+        // fallen there: no longer where the fishers would lay her: she wakes in the hall, as everyone without a house
         send(&mut w, 1, json!({"t": "hurt", "n": 500}));
         texts(&mut a);
-        steps(&mut w, 70);
+        steps(&mut w, 61);
+        send(&mut w, 1, json!({"t": "wake", "way": "blockshire"}));
+        steps(&mut w, 2);
         let told = texts(&mut a);
         let up = told.iter().find(|m| m["t"] == "up").unwrap_or_else(|| panic!("{told:?}"));
-        assert_eq!((&up["id"], &up["pos"][0], &up["pos"][2], &up["yaw"]), (&json!(1), &json!(150.0), &json!(160.0), &json!(1.0)), "{told:?}");
-        assert!(told.contains(&json!({"t": "note", "text": "The fishers pull you out."})));
+        assert_eq!((&up["id"], &up["pos"][0], &up["pos"][2], &up["yaw"]), (&json!(1), &json!(6.0), &json!(4.0), &json!(1.0)), "{told:?}");
+        assert!(!told.iter().any(|m| m["t"] == "note"));
         // at the place of the quest: counted, and the quest is ready
         put(&mut w, [20.0, 2.0, 20.0]);
         steps(&mut w, 1);
         let told = texts(&mut a);
-        assert!(told.contains(&json!({"t": "quest", "id": "c", "s": "ready"})) && told.contains(&json!({"t": "zone", "name": "Greenwood"})), "{told:?}");
+        // (no land told: she woke in the hall, in Greenwood already)
+        assert!(told.contains(&json!({"t": "quest", "id": "c", "s": "ready"})) && !told.iter().any(|m| m["t"] == "zone"), "{told:?}");
         // fallen near the village: the hall, as ever, without a word
         send(&mut w, 1, json!({"t": "hurt", "n": 500}));
         texts(&mut a);
-        steps(&mut w, 70);
+        steps(&mut w, 61);
+        send(&mut w, 1, json!({"t": "wake", "way": "blockshire"}));
+        steps(&mut w, 2);
         let told = texts(&mut a);
         let up = told.iter().find(|m| m["t"] == "up").unwrap_or_else(|| panic!("{told:?}"));
         assert_eq!((&up["pos"][0], &up["pos"][2], &up["yaw"]), (&json!(6.0), &json!(4.0), &json!(1.0)), "{told:?}");
@@ -3633,10 +3750,11 @@ mod tests {
             let p = w.players.get_mut(&1).unwrap();
             p.pace = pace;
             p.pos = [0.0, 2.0, 0.0];
-            p.moved_at = Instant::now() - Duration::from_secs(1);
-            // a second of walking: 4.6 m/s * pace * slack + 0.35 m
-            w.moved(1, mv(6.0, 0.0, 0));
-            w.players[&1].pos[0] == 6.0
+            p.moved_at = Instant::now() - Duration::from_millis(500);
+            p.room = 0.0;
+            // half a second of walking (the most one has in hand): 4.6 m/s * pace * slack + 0.35 m
+            w.moved(1, mv(3.1, 0.0, 0));
+            w.players[&1].pos[0] == 3.1
         };
         assert!(try_move(&mut w, 1.0));
         assert!(try_move(&mut w, 1.08));
@@ -4281,11 +4399,13 @@ mod tests {
         put(&mut w, [45.0, 2.0, 0.0]);
         steps(&mut w, 1);
         assert!(texts(&mut a).contains(&json!({"t": "zone", "name": "Hills"})));
-        // fallen in the cave: she wakes on its floor, not on the land above it
+        // the revive nearest the hall lies in the cave: she wakes on its floor, not on the land above it, and is told
         put(&mut w, [25.0, -3.0, 0.0]);
         send(&mut w, 1, json!({"t": "hurt", "n": 500}));
         texts(&mut a);
-        steps(&mut w, 70);
+        steps(&mut w, 61);
+        send(&mut w, 1, json!({"t": "wake", "way": "blockshire"}));
+        steps(&mut w, 2);
         let told = texts(&mut a);
         let up = told.iter().find(|m| m["t"] == "up").unwrap_or_else(|| panic!("{told:?}"));
         assert!((up["pos"][1].as_f64().unwrap() + 2.95).abs() < 1e-3 && up["pos"][0] == json!(30.0), "{up}");

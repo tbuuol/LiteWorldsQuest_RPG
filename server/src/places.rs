@@ -489,9 +489,21 @@ struct PlotFile {
     kind: String,
     #[serde(default)]
     next: Vec<String>,
+    /// what it will cost in: "tLTC" or "tBTC" (none: tBTC in the noble quarter, else tLTC)
+    #[serde(default)]
+    coin: Option<String>,
+    /// the quarter of the town it lies in ("core", "harbour", "lower", "noble"; none: not told)
+    #[serde(default)]
+    quarter: Option<String>,
 }
 
-/// A plot of a town: what it is for ("home", "workshop", "large") and the plots it shares a side with.
+/// what a plot may be for: a house, a shop, a workshop, a large plot of the noble quarter ("large": the older name
+/// of it, still read)
+pub const PLOT_KINDS: &[&str] = &["home", "shop", "workshop", "noble", "large"];
+/// what a plot may cost in (the user 2026-12-13: the noble quarter in tBTC, the rest in tLTC; in the beta)
+pub const PLOT_COINS: &[&str] = &["tLTC", "tBTC"];
+
+/// A plot of a town: what it is for (PLOT_KINDS), what it costs in, its quarter, and the plots it shares a side with.
 /// (kept for the day plots can be bought: nothing reads them yet)
 #[allow(dead_code)]
 pub struct Plot {
@@ -499,6 +511,8 @@ pub struct Plot {
     pub kind: String,
     pub next: Vec<String>,
     pub zone: usize,
+    pub coin: String,
+    pub quarter: Option<String>,
 }
 
 /// a solid of a place file: [cx, cz, hx, hz, turn, height], the same with lo and hi after it (solid only from lo
@@ -650,6 +664,18 @@ thread_local! {
 pub const DOOR_REACH: f32 = 2.6;
 
 impl Solid {
+    /// the lowest and the highest ground under the box (its corners and its middle)
+    fn ground_span(&self, ground: &Ground) -> (f32, f32) {
+        let mut span = (f32::MAX, f32::MIN);
+        for (a, b) in [(0.0, 0.0), (1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+            let (lx, lz) = (a * self.hx, b * self.hz);
+            // (out of the box's frame: the inverse of `hit`'s turn)
+            let h = ground.height(self.cx + lx * self.c + lz * self.s, self.cz - lx * self.s + lz * self.c);
+            span = (span.0.min(h), span.1.max(h));
+        }
+        span
+    }
+
     /// does a body of radius `r` at (x, z) touch the box?
     fn hit(&self, x: f32, z: f32, r: f32) -> bool {
         let (dx, dz) = (x - self.cx, z - self.cz);
@@ -817,13 +843,30 @@ impl Places {
                     (s.lo, s.hi) = (lo.min(hi), lo.max(hi));
                     let g = ground.height(s.cx, s.cz);
                     s.low = s.at(g);
+                } else if b[5] > 0.0 {
+                    // only its height (the user 2026-12-13: walls were in the way of flyers far above them): from a
+                    // metre under the lowest ground under it to its height over the highest (a wall on a slope, a
+                    // retaining wall: its crown); the same as the client's places.js solidOf
+                    let (lo, hi) = s.ground_span(ground);
+                    // (a low one, a fire pit's ring: no sill to step over, in the way as ever)
+                    (s.lo, s.hi) = (lo - 1.0, hi + b[5].max(0.5));
                 }
                 let r = s.hx.hypot(s.hz);
                 spots.extend([[s.cx - r, s.cz - r], [s.cx + r, s.cz + r]]);
                 out.solids.push(s);
             }
             for f in p.plots {
-                out.plots.push(Plot { id: f.id, kind: f.kind, next: f.next, zone });
+                if !PLOT_KINDS.contains(&f.kind.as_str()) {
+                    out.errors.push(format!("{}: plot {}: no such kind {:?}", p.id, f.id, f.kind));
+                    continue;
+                }
+                let noble = f.kind == "noble" || f.kind == "large" || f.quarter.as_deref() == Some("noble");
+                let coin = f.coin.unwrap_or_else(|| if noble { "tBTC" } else { "tLTC" }.to_string());
+                if !PLOT_COINS.contains(&coin.as_str()) {
+                    out.errors.push(format!("{}: plot {}: no such coin {coin:?}", p.id, f.id));
+                    continue;
+                }
+                out.plots.push(Plot { id: f.id, kind: f.kind, next: f.next, zone, coin, quarter: f.quarter });
             }
             for f in p.floors.into_iter().chain(p.docks) {
                 let [a, b, c, d] = f.rect;
@@ -1730,8 +1773,19 @@ pub mod tests {
             solids.push(format!("[{x:.2}, {z:.2}, 10.5, 1.5, {turn:.1}, 9]"));
         }
         for i in 0..400 {
-            plots.push(format!(r#"{{"id": "G-{i:03}", "c": [{}, {}], "w": 10, "d": 14, "deg": 0, "kind": "home", "street": "s1", "next": ["G-{:03}"]}}"#, (i % 20) * 12 - 120, (i / 20) * 16 - 160, (i + 1) % 400));
+            // (every kind; the noble ones in their quarter, some told their coin)
+            let (kind, more) = match i % 5 {
+                0 => ("home", ""),
+                1 => ("shop", r#", "quarter": "core""#),
+                2 => ("workshop", r#", "quarter": "lower", "coin": "tLTC""#),
+                3 => ("noble", r#", "quarter": "noble""#),
+                _ => ("large", ""),
+            };
+            plots.push(format!(r#"{{"id": "G-{i:03}", "c": [{}, {}], "w": 10, "d": 14, "deg": 0, "kind": "{kind}"{more}, "street": "s1", "next": ["G-{:03}"]}}"#, (i % 20) * 12 - 120, (i / 20) * 16 - 160, (i + 1) % 400));
         }
+        // a plot of no kind there is, and one of no coin there is: told of, left out
+        plots.push(r#"{"id": "bad-1", "c": [0, 300], "w": 10, "d": 14, "deg": 0, "kind": "castle", "next": []}"#.to_string());
+        plots.push(r#"{"id": "bad-2", "c": [20, 300], "w": 10, "d": 14, "deg": 0, "kind": "shop", "coin": "DOGE", "next": []}"#.to_string());
         for (x, w, d) in [(-30.0, 11.0, 7.0), (0.0, 9.0, 6.0), (30.0, 8.0, 4.0)] {
             solids.push(format!("[{x}, {}, {w}, 0.3, 0, 7]", -d));
             solids.push(format!("[{x}, {d}, {w}, 0.3, 0, 7]"));
@@ -1749,7 +1803,13 @@ pub mod tests {
         let q = &p.zones[0];
         let bytes = q.free.len() + q.lay.as_ref().map_or(0, |l| l.h.len() * 4 + l.ok.len());
         println!("a town of 540 x 380 m: {} solids, {} plots, way grid {} x {} cells = {:.1} MB, loaded in {:?}", solids.len(), p.plots.len(), q.w, q.free.len() / q.w, bytes as f64 / 1e6, took);
-        assert_eq!((p.plots.len(), p.npcs.len(), p.npcs[0].plots, p.npcs[1].dailies, p.errors.len()), (400, 2, true, true, 0));
+        assert_eq!((p.plots.len(), p.npcs.len(), p.npcs[0].plots, p.npcs[1].dailies, p.errors.len()), (400, 2, true, true, 2), "{:?}", p.errors);
+        assert!(p.errors[0].contains("bad-1") && p.errors[1].contains("bad-2"), "{:?}", p.errors);
+        use std::collections::HashSet;
+        let coins = |k: &str| p.plots.iter().filter(|q| q.kind == k).map(|q| q.coin.as_str()).collect::<HashSet<_>>();
+        assert_eq!((coins("home"), coins("shop"), coins("workshop"), coins("noble"), coins("large")),
+                   (HashSet::from(["tLTC"]), HashSet::from(["tLTC"]), HashSet::from(["tLTC"]), HashSet::from(["tBTC"]), HashSet::from(["tBTC"])));
+        assert_eq!(p.plots.iter().filter(|q| q.quarter.as_deref() == Some("noble")).count(), 80);
         assert!(bytes < 40_000_000, "the way grid of a town: {bytes} bytes");
         assert!(took < std::time::Duration::from_secs(2), "a town loads in {took:?}");
         // through the west gate to the middle: a way, not a straight line through the wall

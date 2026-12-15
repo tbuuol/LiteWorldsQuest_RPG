@@ -10,8 +10,10 @@ import { boxG, cylG, latheG, kit, halo, row, tinted, K } from './build.js';
 
 const RAD = Math.PI / 180;
 const FAR = 400, SECTOR = 96;
-const HALLS = { townhall: [22, 14], guild: [18, 12], stables: [16, 8] };
-const KIND = { home: ['#b89a62', 'Home'], workshop: ['#6f8fa8', 'Workshop'], large: ['#a8604e', 'Large'] };
+const HALLS = { townhall: [22, 14], guild: [18, 12], stables: [16, 8], cathedral: [44, 30] };
+const KIND = { home: ['#b89a62', 'Home'], shop: ['#d9a441', 'Shop'], workshop: ['#6f8fa8', 'Workshop'], noble: ['#9a6fb0', 'Noble estate'], large: ['#a8604e', 'Large'] };
+const KINDS_SHOWN = ['home', 'shop', 'workshop', 'noble'];   // in the plan's counts ('large': an old plan's, shown only if there)
+const QUARTER_FILL = ['rgba(154,111,176,.16)', 'rgba(150,110,70,.16)', 'rgba(90,140,190,.16)', 'rgba(200,190,120,.16)'];
 
 /** the towns of the game, for the town plan: [{id, name, ox, oz, wall, streets, squares, fountain, plots, halls}] */
 export const cityPlans = [];
@@ -248,6 +250,58 @@ export function buildCity(p, ox, oz, M, lights, ground, group, bare, tickers, ha
     }
   }
 
+  // -- the quarters' walls (`walls`: open lines, no gates, the town's own wall is `wall`): each stretch stands on the
+  // lowest ground along it; its top lies h over the HIGHER side, so where the ground differs on the two sides (a raised
+  // quarter) it is a retaining wall below and a curtain wall above, seen from both. Its outside (the battered foot,
+  // the corbelled parapet) is the lower side; where both sides are level, the side away from the town's middle.
+  {
+    const mid = (() => { const q = (W && W.points) || []; if (!q.length) return null; let sx = 0, sz = 0; for (const a of q) { sx += a[0]; sz += a[1]; } return [sx / q.length + ox, sz / q.length + oz]; })();
+    for (const OW of Array.isArray(p.walls) ? p.walls : []) {
+      if (!OW || !Array.isArray(OW.points) || OW.points.length < 2) continue;
+      const pts = OW.points.map(q => [q[0] + ox, q[1] + oz]), wh = OW.h || 7, th = OW.thick || 2.5;
+      const cen = mid || (() => { let sx = 0, sz = 0; for (const a of pts) { sx += a[0]; sz += a[1]; } return [sx / pts.length, sz / pts.length]; })();
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const a = pts[i], b = pts[i + 1], vx = b[0] - a[0], vz = b[1] - a[1], L = Math.hypot(vx, vz);
+        if (L < 0.5) continue;
+        const ux = vx / L, uz = vz / L, ry = Math.atan2(-uz, ux), lnx = -uz, lnz = ux;   // (lnx, lnz): the stretch's own +z
+        const nc = Math.max(1, Math.ceil(L / 6)), Lc = L / nc;
+        for (let c = 0; c < nc; c++) {
+          const sm = (c + 0.5) * Lc, mx = a[0] + ux * sm, mz = a[1] + uz * sm;
+          let lo = Infinity, hi = -Infinity, sP = 0, sN = 0;
+          for (const ds of [-Lc / 2, 0, Lc / 2]) for (const dn of [th / 2 + 0.8, th / 2 + 3]) {
+            const yp = H(mx + ux * ds + lnx * dn, mz + uz * ds + lnz * dn), yn = H(mx + ux * ds - lnx * dn, mz + uz * ds - lnz * dn);
+            lo = Math.min(lo, yp, yn); hi = Math.max(hi, yp, yn); sP += yp; sN += yn;
+          }
+          let out = sP < sN - 0.9 ? 1 : sN < sP - 0.9 ? -1 : ((mx - cen[0]) * lnx + (mz - cen[1]) * lnz >= 0 ? 1 : -1);   // +1: outside is the own +z
+          const yb = lo - 0.3, top = Math.round((hi + wh) / 0.3) * 0.3, hh = top - yb;
+          const s = sector(mx, mz), k = s.near; s.yb = Math.min(s.yb, yb);
+          const Z = v => v * out;
+          k.frame(mx, yb, mz, ry, () => {
+            k.box(Lc + 0.02, hh, th, wallM, 0, hh / 2, 0);
+            k.put(quadG(...(out > 0
+              ? [[-Lc / 2, 0, Z(th / 2 + 0.75)], [Lc / 2, 0, Z(th / 2 + 0.75)], [Lc / 2, 2.4, Z(th / 2)], [-Lc / 2, 2.4, Z(th / 2)]]
+              : [[Lc / 2, 0, Z(th / 2 + 0.75)], [-Lc / 2, 0, Z(th / 2 + 0.75)], [-Lc / 2, 2.4, Z(th / 2)], [Lc / 2, 2.4, Z(th / 2)]]), wallM), wallM);
+            k.box(Lc + 0.02, 0.22, th + 0.16, wallM, 0, hh - 0.75, 0);
+            const nb = Math.max(1, Math.round(Lc / 1.2));
+            for (let j = 0; j < nb; j++) k.box(0.32, 0.42, 0.5, wallM, -Lc / 2 + (j + 0.5) * Lc / nb, hh - 0.2, Z(th / 2 + 0.2));
+            k.box(Lc + 0.02, 1.05, 0.5, wallM, 0, hh + 0.52, Z(th / 2 + 0.2));
+            const nm = Math.max(1, Math.round(Lc / 2.3)), ml = Lc / nm * 0.6;
+            for (let j = 0; j < nm; j++) k.box(ml, 0.9, 0.5, wallM, -Lc / 2 + (j + 0.5) * Lc / nm, hh + 1.5, Z(th / 2 + 0.2));
+            k.box(Lc + 0.02, 0.9, 0.35, wallM, 0, hh + 0.45, Z(-th / 2 + 0.175));
+          });
+          s.far.frame(mx, yb, mz, ry, () => { s.far.box(Lc + 0.02, hh + 1.2, th + 0.5, wallM, 0, (hh + 1.2) / 2, out * 0.1); });
+          bare.push([mx, mz, Lc / 2 + 0.1, th / 2 + 0.95, ry / RAD]);
+        }
+      }
+      for (const tw of OW.towers || []) if (tw && Array.isArray(tw.at)) {
+        const x = tw.at[0] + ox, z = tw.at[1] + oz, r = tw.r || 4;
+        let lo = Infinity, hi = -Infinity;
+        for (let q = 0; q < 8; q++) { const y = H(x + Math.sin(q * Math.PI / 4) * r * 1.2, z + Math.cos(q * Math.PI / 4) * r * 1.2); lo = Math.min(lo, y); hi = Math.max(hi, y); }
+        tower(x, z, r, (tw.h || wh + 4) + (hi - lo), lo - 0.3);   // as high over the higher side as the wall's own towers
+      }
+    }
+  }
+
   // -- streets and squares: earth painted into the ground under all of them; cobbles on the main streets, the streets
   // and the squares (lying a little over the ground, crowned), kerbs along the main streets; lanes stay trodden earth
   const streets = (p.streets || []).filter(s => s && Array.isArray(s.pts) && s.pts.length >= 2).map(s => ({ ...s, pts: s.pts.map(q => [q[0] + ox, q[1] + oz]), w: s.width || 5, kind: s.kind || 'street' }));
@@ -423,7 +477,7 @@ export function buildCity(p, ox, oz, M, lights, ground, group, bare, tickers, ha
   probe.frustumCulled = false; probe.onBeforeRender = (r, sc2, cam) => { if (cam && cam.isPerspectiveCamera && !cam.userData.mirror) { const e = cam.matrixWorld.elements; eye.x = e[12]; eye.z = e[14]; eye.set = true; } };
   group.add(probe);
 
-  cityPlans.push({ id: p.id, name: p.name || p.title || p.id, ox, oz, wall: p.wall, streets: p.streets || [], squares: p.squares || [], fountain: p.fountain, plots, halls: p.halls || [] });
+  cityPlans.push({ id: p.id, name: p.name || p.title || p.id, ox, oz, wall: p.wall, walls: Array.isArray(p.walls) ? p.walls : [], quarters: Array.isArray(p.quarters) ? p.quarters : [], streets: p.streets || [], squares: p.squares || [], fountain: p.fountain, plots, halls: p.halls || [] });
   stats.tris = Math.round(stats.tris); stats.farTris = Math.round(stats.farTris);
   return stats;
 }
@@ -455,6 +509,8 @@ export function townPlan(panel, touch = false) {
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     const add = (x, z) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); };
     for (const q of (plan.wall && plan.wall.points) || []) add(q[0], q[1]);
+    for (const w of plan.walls) for (const q of w.points || []) add(q[0], q[1]);
+    for (const qu of plan.quarters) for (const q of qu.poly || []) add(q[0], q[1]);
     for (const s of plan.streets) for (const q of s.pts || []) add(q[0], q[1]);
     for (const pl of plan.plots) add(pl.c[0], pl.c[1]);
     for (const h of plan.halls) if (Array.isArray(h.c)) add(h.c[0], h.c[1]);
@@ -467,7 +523,9 @@ export function townPlan(panel, touch = false) {
     c2.fillStyle = '#d9cba6'; c2.fillRect(0, 0, cv.width, cv.height);
     const poly = (list, fill, stroke, lw) => { c2.beginPath(); list.forEach((q, i) => { const [x, y] = S(q[0], q[1]); if (i) c2.lineTo(x, y); else c2.moveTo(x, y); }); c2.closePath(); if (fill) { c2.fillStyle = fill; c2.fill(); } if (stroke) { c2.strokeStyle = stroke; c2.lineWidth = lw; c2.stroke(); } };
     const W = plan.wall;
+    plan.quarters.forEach((qu, i) => { if (Array.isArray(qu.poly) && qu.poly.length >= 3) poly(qu.poly, '#cfc39c', null, 0); });
     if (W && W.points) poly(W.points, '#cfc39c', null, 0);
+    plan.quarters.forEach((qu, i) => { if (Array.isArray(qu.poly) && qu.poly.length >= 3) poly(qu.poly, QUARTER_FILL[i % QUARTER_FILL.length], null, 0); });
     c2.lineCap = 'round'; c2.lineJoin = 'round';
     for (const pass of ['lane', 'street', 'main']) for (const s of plan.streets) if ((s.kind || 'street') === pass && s.pts) {
       c2.beginPath(); s.pts.forEach((q, i) => { const [x, y] = S(q[0], q[1]); if (i) c2.lineTo(x, y); else c2.moveTo(x, y); });
@@ -479,7 +537,18 @@ export function townPlan(panel, touch = false) {
     if (zoom > 5) { c2.fillStyle = '#2a1c0e'; c2.font = `${Math.round(Math.min(15, zoom * 1.6))}px Georgia, serif`; c2.textAlign = 'center'; c2.textBaseline = 'middle'; for (const pl of plan.plots) { const [x, y] = S(pl.c[0], pl.c[1]); if (x > -40 && y > -20 && x < cv.width + 40 && y < cv.height + 20) c2.fillText(String(pl.id), x, y); } }
     for (const h of plan.halls) if (Array.isArray(h.c)) {
       const sz = HALLS[h.kind] || [12, 10]; poly(corners(h.c, sz[0], sz[1], h.deg), '#5a4630', '#2a1c0e', 1.5);
-      if (zoom > 1.2) { const [x, y] = S(h.c[0], h.c[1]); c2.fillStyle = '#f3ead6'; c2.font = `${Math.round(Math.max(10, Math.min(16, zoom * 2.4)))}px Georgia, serif`; c2.textAlign = 'center'; c2.textBaseline = 'middle'; c2.fillText(h.kind === 'townhall' ? 'Town hall' : h.kind === 'guild' ? 'Guild' : h.kind === 'stables' ? 'Stables' : String(h.kind), x, y); }
+      if (zoom > 1.2) { const [x, y] = S(h.c[0], h.c[1]); c2.fillStyle = '#f3ead6'; c2.font = `${Math.round(Math.max(10, Math.min(16, zoom * 2.4)))}px Georgia, serif`; c2.textAlign = 'center'; c2.textBaseline = 'middle'; c2.fillText(h.kind === 'townhall' ? 'Town hall' : h.kind === 'guild' ? 'Guild' : h.kind === 'stables' ? 'Stables' : h.kind === 'cathedral' ? 'Cathedral' : String(h.kind), x, y); }
+    }
+    for (const w of plan.walls) if (Array.isArray(w.points) && w.points.length >= 2) {
+      c2.beginPath(); w.points.forEach((q, i) => { const [x, y] = S(q[0], q[1]); if (i) c2.lineTo(x, y); else c2.moveTo(x, y); });
+      c2.strokeStyle = '#4a4338'; c2.lineWidth = Math.max(1.5, (w.thick || 2.5) * zoom); c2.stroke();
+      for (const t of w.towers || []) { const [x, y] = S(t.at[0], t.at[1]); c2.beginPath(); c2.arc(x, y, Math.max(2, (t.r || 4) * zoom), 0, Math.PI * 2); c2.fillStyle = '#4a4338'; c2.fill(); }
+    }
+    for (const qu of plan.quarters) if (qu.name && Array.isArray(qu.poly) && qu.poly.length && zoom > 0.6) {
+      let sx = 0, sz = 0; for (const q of qu.poly) { sx += q[0]; sz += q[1]; }
+      const [x, y] = S(sx / qu.poly.length, sz / qu.poly.length);
+      c2.font = `italic ${Math.round(Math.max(11, Math.min(22, zoom * 4)))}px Georgia, serif`; c2.textAlign = 'center'; c2.textBaseline = 'middle';
+      c2.lineWidth = 3; c2.strokeStyle = 'rgba(243,234,214,.85)'; c2.strokeText(qu.name, x, y); c2.fillStyle = '#3a2a18'; c2.fillText(qu.name, x, y);
     }
     if (W && W.points) {
       poly(W.points, null, '#4a4338', Math.max(2, (W.thick || 3) * zoom));
@@ -497,9 +566,9 @@ export function townPlan(panel, touch = false) {
     if (!plan) return;
     on = true; sheet.classList.add('on'); picked = null;
     title.textContent = `Town plan${plan.name ? ' · ' + plan.name : ''}`;
-    const n = { home: 0, workshop: 0, large: 0 }; for (const pl of plan.plots) n[KIND[pl.kind] ? pl.kind : 'home']++;
+    const n = { home: 0, shop: 0, workshop: 0, noble: 0, large: 0 }; for (const pl of plan.plots) n[KIND[pl.kind] ? pl.kind : 'home']++;
     counts.replaceChildren();
-    for (const k of ['home', 'workshop', 'large']) { const s = el('span', 'k'); const sw = el('i'); sw.style.background = KIND[k][0]; s.append(sw, document.createTextNode(`${KIND[k][1]} ${n[k]}`)); counts.appendChild(s); }
+    for (const k of [...KINDS_SHOWN, ...(n.large ? ['large'] : [])]) { const s = el('span', 'k'); const sw = el('i'); sw.style.background = KIND[k][0]; s.append(sw, document.createTextNode(`${KIND[k][1]} ${n[k]}`)); counts.appendChild(s); }
     counts.appendChild(el('span', 'k all', `${plan.plots.length} plots`));
     info.textContent = touch ? 'Drag to move, two fingers to zoom. Tap a plot.' : 'Drag to move, wheel to zoom. Click a plot.';
     size();
@@ -522,7 +591,8 @@ export function townPlan(panel, touch = false) {
     }
     if (picked) {
       const nx = Array.isArray(picked.next) ? picked.next.length : 0;
-      info.textContent = `Plot ${picked.id} · ${(KIND[picked.kind] || KIND.home)[1]} · ${Math.round(picked.w * 10) / 10} × ${Math.round(picked.d * 10) / 10} m (${Math.round(picked.w * picked.d)} m²)${nx ? ` · borders ${picked.next.join(', ')}` : ''} · not for sale yet`;
+      const qn = picked.quarter && (plan.quarters.find(q => q.id === picked.quarter) || {}).name;
+      info.textContent = `Plot ${picked.id} · ${(KIND[picked.kind] || KIND.home)[1]}${qn ? ` · ${qn}` : ''} · ${Math.round(picked.w * 10) / 10} × ${Math.round(picked.d * 10) / 10} m (${Math.round(picked.w * picked.d)} m²)${nx ? ` · borders ${picked.next.join(', ')}` : ''}${picked.coin ? ` · paid in ${picked.coin}` : ''} · not for sale yet`;
     } else info.textContent = 'No plot there.';
     draw();
   }

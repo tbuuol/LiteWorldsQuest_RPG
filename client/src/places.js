@@ -17,6 +17,7 @@ import { wind } from './wind.js';
 import { house } from './houses.js';
 import { createLevels } from './levels.js';
 import { buildShip, buildDock, buildBoat, netMaterial } from './ship.js';
+import { buildCog } from './cog.js';
 import { buildCity } from './city.js';   // city.js
 import { buildCave } from './cave.js';   // cave.js
 import { buildHalls } from './halls.js';   // halls.js
@@ -739,6 +740,16 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
     const yr = Array.isArray(s) ? (Array.isArray(s[6]) ? s[6] : null) : s.y;
     const o = [a[0] + ox, a[1] + oz, a[2], a[3], a[4] || 0, typeof a[5] === 'number' ? a[5] : 3];
     if (Array.isArray(yr) && yr.length >= 2) { o[6] = Math.min(yr[0], yr[1]); o[7] = Math.max(yr[0], yr[1]); }
+    else if (Array.isArray(s) && typeof a[5] === 'number' && a[5] > 0) {
+      // only its height (the user 2026-12-13: walls were in the way of flyers far above them): from a metre under
+      // the lowest ground under it to its height over the highest (its corners and middle); as the house's places.rs
+      const r = THREE.MathUtils.degToRad(o[4]), c = Math.cos(r), sn = Math.sin(r); let lo = Infinity, hi = -Infinity;
+      for (const [u, v] of [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        const lx = u * o[2], lz = v * o[3], h = ground.height(o[0] + lx * c + lz * sn, o[1] - lx * sn + lz * c);
+        lo = Math.min(lo, h); hi = Math.max(hi, h);
+      }
+      o[6] = lo - 1; o[7] = hi + Math.max(0.5, a[5]);   // (a low one, a fire pit's ring: in the way as ever)
+    }
     return o;
   };
   for (const id of list) {
@@ -783,6 +794,10 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
         scene.add(s.group); scene.add(s.extras); s.group.updateMatrixWorld(true); ships.push(s);
         for (const o of s.solids) fixed.push(o);
       } catch (e) { console.warn('ship', p.id, e); }
+    }
+    // trading cogs at anchor off the harbour (cog.js): they ride the waves with the boats (floaters), only seen from outside
+    for (const a of Array.isArray(p.anchored) ? p.anchored : []) if (a && Array.isArray(a.at)) {
+      try { const c = buildCog(a, ox, oz, M, lights, ground); scene.add(c.group); floaters.push(c.floater); } catch (e) { console.warn('cog', p.id, e); }
     }
     (p.huts || []).forEach((h, i) => {
       const x = ox + h.pos[0], z = oz + h.pos[1];
@@ -1015,9 +1030,10 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
       for (const s of ships) { try { s.update(t, sdt, seaAt, eye); } catch (e) { console.warn('ship', e); ships.splice(ships.indexOf(s), 1); break; } }
       if (seaAt) for (const f of floaters) {
         if (eye && Math.hypot(eye.x - f.x, eye.z - f.z) > 200) continue;
-        const sn = Math.sin(f.yaw), cs = Math.cos(f.yaw), h = seaAt(f.x, f.z);
-        const a = -Math.atan((seaAt(f.x + sn * 1.6, f.z + cs * 1.6) - seaAt(f.x - sn * 1.6, f.z - cs * 1.6)) / 3.2), b = Math.atan((seaAt(f.x + cs * 0.6, f.z - sn * 0.6) - seaAt(f.x - cs * 0.6, f.z + sn * 0.6)) / 1.2);
-        const k = Math.min(1, sdt * 4); f.a += (a - f.a) * k; f.b += (b - f.b) * k;
+        const sn = Math.sin(f.yaw), cs = Math.cos(f.yaw), fl = f.l || 1.6, fw = f.w || 0.6;   // how far apart the water is read (a cog: farther; it is heavy, k slow)
+        const a = -Math.atan((seaAt(f.x + sn * fl, f.z + cs * fl) - seaAt(f.x - sn * fl, f.z - cs * fl)) / (2 * fl)), b = Math.atan((seaAt(f.x + cs * fw, f.z - sn * fw) - seaAt(f.x - cs * fw, f.z + sn * fw)) / (2 * fw));
+        const k = Math.min(1, sdt * (f.k || 4)); f.a += (a - f.a) * k; f.b += (b - f.b) * k;
+        const h = f.k ? (f.h = (f.h == null ? seaAt(f.x, f.z) : f.h + (seaAt(f.x, f.z) - f.h) * k)) : seaAt(f.x, f.z);
         f.o.position.y = ground.meta.sea + h; f.o.rotation.set(f.a, f.yaw, f.b);
       }
       // candles: lit or out (as someone left them), each flame flickering a little on its own
