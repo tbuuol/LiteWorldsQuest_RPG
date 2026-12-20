@@ -342,6 +342,8 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
       return best;
     },
     get count() { return all.size; },
+    /** the other players near: where they stand and their names (the map) */
+    players() { const out = []; for (const r of all.values()) if (!r.npc && !r.foe && r.obj) out.push({ x: r.obj.position.x, z: r.obj.position.z, name: r.tag ? '@' + r.tag : r.name || '' }); return out; },
     /** everyone's figure, as it stands in the picture (the ship moves those aboard: main.js) */
     each(fn) { for (const r of all.values()) if (r.obj) fn(r.obj); },
     /** the figures asked for so far: {done, total}; ready() when none is still loading */

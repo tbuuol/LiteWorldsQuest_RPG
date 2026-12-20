@@ -29,6 +29,7 @@ import { createBoot } from './boot.js';
 import { createQuality, firstLevel, LEVELS } from './quality.js';
 import { createMenu } from './menu.js';
 import { createBook } from './book.js';
+import { createMap } from './map.js';
 import { createBar, roman } from './bar.js';
 import { createTalk } from './talk.js';
 import { createDummies, createFloats, createPulses } from './fight.js';
@@ -211,9 +212,10 @@ async function start() {
        onPropose: (to, fps, from) => menu.propose(to, from) });
   let downed = false;   // the own figure fell (the house: 'down'): no walking until it is up again
   const death = createDeath({ onWake: way => net && net.wake(way), touch: TOUCH });   // the window after a fall (the house: 'dead' / 'up')
+  let worldMap = null; const mapOpen = () => !!(worldMap && worldMap.open);   // the world's map (K), made below
   // the graphics menu (G): the player chooses the level; while it is open the keys do not walk
   const menu = createMenu({ quality, levels: LEVELS, touch: TOUCH,
-    blocked: () => !player || book.open || craft.open || talk.open || $('#chat').style.display === 'block' || !!document.getElementById('creator'),
+    blocked: () => !player || book.open || craft.open || talk.open || mapOpen() || $('#chat').style.display === 'block' || !!document.getElementById('creator'),
     onOpen: () => { player.setTyping(true); document.exitPointerLock && document.exitPointerLock(); },
     onClose: () => player.setTyping(downed) });
 
@@ -221,12 +223,12 @@ async function start() {
   let myBook = null;
   const book = createBook({ contentBase: CONTENT, net: { wear: uid => net.wear(uid), unwear: slot => net.unwear(slot), codex: (kind, skill) => net.codex(kind, skill), slot: (i, uid) => net.slot(i, uid) }, touch: TOUCH,
     names: { villager: id => remotes.villagerName(id), gather: kind => gather.nameOf(kind) },
-    blocked: () => !player || !myBook || menu.open || craft.open || talk.open || $('#chat').style.display === 'block' || !!document.getElementById('creator'),
+    blocked: () => !player || !myBook || menu.open || craft.open || talk.open || mapOpen() || $('#chat').style.display === 'block' || !!document.getElementById('creator'),
     onOpen: () => { player.setTyping(true); document.exitPointerLock && document.exitPointerLock(); },
     onClose: () => player.setTyping(downed) });
   // the craft panel (E at a bench): what is made there, what is taken apart (craft.js); the keys do not walk meanwhile
   const craft = createCraft({ contentBase: CONTENT, net: { craft: (b, r, bp) => net.craft(b, r, bp), salvage: (b, uid) => net.salvage(b, uid) }, nameOf: id => book.nameOf(id), touch: TOUCH,
-    blocked: () => !player || !myBook || downed || menu.open || book.open || talk.open || $('#chat').style.display === 'block' || !!document.getElementById('creator'),
+    blocked: () => !player || !myBook || downed || menu.open || book.open || talk.open || mapOpen() || $('#chat').style.display === 'block' || !!document.getElementById('creator'),
     onOpen: () => { player.setTyping(true); document.exitPointerLock && document.exitPointerLock(); },
     onClose: () => player.setTyping(downed) });
 
@@ -237,9 +239,17 @@ async function start() {
     onOpen: () => { player.setTyping(true); document.exitPointerLock && document.exitPointerLock(); },
     onClose: () => player.setTyping(downed) });
 
+  // the world's map (K, map.js): the land and all there is on it; while it is open the keys do not walk
+  const lookDir = new THREE.Vector3();
+  worldMap = createMap({ contentBase: CONTENT, ground, places, touch: TOUCH,
+    blocked: () => !player || menu.open || book.open || craft.open || talk.open || $('#chat').style.display === 'block' || !!document.getElementById('creator'),
+    me: () => { if (!player) return null; camera.getWorldDirection(lookDir); return { x: player.pos.x, z: player.pos.z, dx: lookDir.x, dz: lookDir.z }; },
+    others: () => remotes.players(),
+    onOpen: () => { player.setTyping(true); document.exitPointerLock && document.exitPointerLock(); },
+    onClose: () => player.setTyping(downed) });
   // the ability bar (bar.js): the runes on its six places, used with 1 to 6 or a tap on what the crosshair is on
   const bar = createBar({ contentBase: CONTENT, touch: TOUCH,
-    hidden: () => !player || downed || menu.open || book.open || craft.open || talk.open || $('#chat').style.display === 'block' || !!document.getElementById('creator'),
+    hidden: () => !player || downed || menu.open || book.open || craft.open || talk.open || mapOpen() || $('#chat').style.display === 'block' || !!document.getElementById('creator'),
     ask: (i, def) => {
       const aimed = def.target === 'foe' ? remotes.aimedFoe(camera, (Number(def.range) || 2.6) + 2.5) : def.target === 'friend' ? remotes.aimedPlayer(camera, Number(def.range) || 7) : null;
       net.cast(i, aimed ? aimed.id : null);
@@ -310,8 +320,8 @@ async function start() {
       for (const s of Array.isArray(m.spent) ? m.spent : []) gather.spent(s);   // what is gathered bare just now
       if (m.gone && typeof m.gone === 'object') for (const what of ['tree', 'plant', 'clutter']) landGone(what, m.gone[what], true);   // felled, picked
       $('#who').textContent = m.tag ? '@' + m.tag : 'guest';
-      line(null, TOUCH ? 'Welcome to LiteWorldsQuest. Left thumb to walk, right thumb to look around, the buttons to jump, run, talk to villagers and chat, Left and Right for your hands, 🎒 for your character.'
-        : 'Welcome to LiteWorldsQuest. WASD to walk, Shift to run, Space to jump, Enter to chat, E to speak to villagers and open doors, the mouse buttons strike with the left and the right hand, R draws and sheathes, I for your character, M for sound on/off.');
+      line(null, TOUCH ? 'Welcome to LiteWorldsQuest. Left thumb to walk, right thumb to look around, the buttons to jump, run, talk to villagers and chat, Left and Right for your hands, 🎒 for your character, 🗺 for the map.'
+        : 'Welcome to LiteWorldsQuest. WASD to walk, Shift to run, Space to jump, Enter to chat, E to speak to villagers and open doors, the mouse buttons strike with the left and the right hand, R draws and sheathes, the torch in your left hand lights the night, I for your character, K for the map, M for sound on/off.');
     },
     spawn(m) { remotes.spawn(m); },
     despawn(m) { remotes.despawn(m); },
@@ -454,7 +464,7 @@ async function start() {
   // not more often than four times a second. An empty hand strikes with the fist. With a shield on the left arm and
   // the weapons out, the left button holds the shield up for as long as it is down; R draws and puts away.
   let struckAt = 0, blockSent = false;
-  const busy = () => downed || menu.open || book.open || craft.open || talk.open || chat.style.display === 'block' || !!document.getElementById('creator');
+  const busy = () => downed || menu.open || book.open || craft.open || talk.open || mapOpen() || chat.style.display === 'block' || !!document.getElementById('creator');
   const shielded = () => !!(myHold && myHold.off && myHold.off.model === 'shield');
   const strike = hand => {
     const now = performance.now();
@@ -508,7 +518,11 @@ async function start() {
       menu.toggle();
     } else if (e.code === 'Escape' && menu.open) {
       menu.close();
-    } else if ((e.code === 'KeyI' || e.code === 'Tab') && chat.style.display !== 'block' && !document.getElementById('creator')) {
+    } else if (e.code === 'KeyK' && !e.repeat && chat.style.display !== 'block' && !document.getElementById('creator') && (worldMap.open || (player && !menu.open && !book.open && !craft.open && !talk.open))) {
+      worldMap.toggle();
+    } else if (e.code === 'Escape' && worldMap.open) {
+      worldMap.close();
+    } else if ((e.code === 'KeyI' || e.code === 'Tab') && chat.style.display !== 'block' && !document.getElementById('creator') && !worldMap.open) {
       book.toggle(); e.preventDefault();
     } else if (e.code === 'Escape' && book.open) {
       book.close();

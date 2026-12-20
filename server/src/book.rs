@@ -36,7 +36,8 @@ pub struct Rules {
 }
 
 /// The newest starter kit: a book that has an older one is given what it lacks of it, once (Rules::starter_kit).
-pub const KIT: u32 = 1;
+/// 2 (2026-12-20): the torch.
+pub const KIT: u32 = 2;
 
 /// How doing teaches (user, 2026-12-12): not every deed gives something. With the chance `chance` x the effort
 /// (at most 1) it does; then each skill and attribute of the deed gets a roll between `min` and `max`, times `mult`
@@ -173,7 +174,8 @@ impl Rules {
     }
 
     /// A book with an older starter kit is given what it lacks of the newest: every starter thing it has none of,
-    /// into the bag, not worn. Whether anything was given.
+    /// into the bag; a thing that is not for the main hand is put on too where its place is free (as a new book has
+    /// it: the torch in the off hand). Whether anything was given.
     pub fn starter_kit(&self, b: &mut Book) -> bool {
         if b.kit >= KIT {
             return false;
@@ -183,9 +185,15 @@ impl Rules {
         let mut any = false;
         for (id, it) in &self.items {
             if it["starter"] == true && !b.bag.iter().any(|e| e.1 == *id) {
-                b.bag.push(Entry(b.n, id.clone(), Value::Null));
+                let uid = b.n;
+                b.bag.push(Entry(uid, id.clone(), Value::Null));
                 b.n += 1;
                 any = true;
+                if let Some(kind) = it["slot"].as_str().filter(|k| *k != "main") {
+                    if let Some(s) = self.slots.iter().find(|s| s.1 == kind && !b.eq.contains_key(&s.0)) {
+                        b.eq.insert(s.0.clone(), uid);
+                    }
+                }
             }
         }
         any
@@ -507,16 +515,33 @@ pub mod tests {
         let mut b: Book = serde_json::from_value(json!({"v": 1, "n": 7, "bag": [[3, "copper_ring", null]], "eq": {"ring1": 3}})).unwrap();
         assert_eq!(b.kit, 0);
         assert!(r.starter_kit(&mut b));
-        assert_eq!((b.bag.len(), &b.bag[1], b.n, b.kit, b.eq.len()), (2, &Entry(7, "training_sword".into(), Value::Null), 8, 1, 1));
+        assert_eq!((b.bag.len(), &b.bag[1], b.n, b.kit, b.eq.len()), (2, &Entry(7, "training_sword".into(), Value::Null), 8, KIT, 1));
         // once: thrown away after that, it stays away; a new book has it all from the start
         b.bag.pop();
         assert!(!r.starter_kit(&mut b) && b.bag.len() == 1);
         let mut new = r.fresh();
-        assert!(new.kit == 1 && !r.starter_kit(&mut new) && new.bag.len() == 1);
+        assert!(new.kit == KIT && !r.starter_kit(&mut new) && new.bag.len() == 1);
         // one that still has its starter things gets none twice
         let mut old = r.fresh();
         old.kit = 0;
-        assert!(!r.starter_kit(&mut old) && old.bag.len() == 1 && old.kit == 1);
+        assert!(!r.starter_kit(&mut old) && old.bag.len() == 1 && old.kit == KIT);
+    }
+
+    #[test]
+    fn a_starter_thing_for_the_off_hand_is_put_on_where_the_hand_is_free() {
+        // (as the torch: given to an old book it is held at once; a hand that holds something keeps it, the torch waits in the bag)
+        let mut r = rules();
+        r.items.get_mut("oak_shield").unwrap()["starter"] = json!(true);
+        let mut free: Book = serde_json::from_value(json!({"v": 1, "n": 3, "bag": [], "eq": {}})).unwrap();
+        assert!(r.starter_kit(&mut free));
+        let shield = free.bag.iter().find(|e| e.1 == "oak_shield").unwrap().0;
+        assert_eq!(free.eq.get("off"), Some(&shield));
+        assert!(!free.eq.contains_key("main"));
+        let mut full: Book = serde_json::from_value(json!({"v": 1, "n": 3, "bag": [[2, "rusty_sword", null]], "eq": {"off": 2}})).unwrap();
+        assert!(r.starter_kit(&mut full));
+        assert_eq!(full.eq.get("off"), Some(&2));
+        // a new book holds it from the start
+        assert!(r.fresh().eq.contains_key("off"));
     }
 
     #[test]

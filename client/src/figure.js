@@ -9,6 +9,8 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { buildPerson, kitCatalogue, diceLook, lookForNpc, checkLook } from './kit.js';
 import { codePerson } from './people.js';
+import { flameMaterial, halo } from './build.js';
+import { carry, uncarry } from './lightpool.js';
 
 /**
  * speed (m/s) at which each clip's feet keep pace with the ground, for the standard body (1.75 m tall, its hips
@@ -103,6 +105,7 @@ function crankAt(t) {
 }
 const TILT = { axe: 30, hammer: 30, ladle: -25, pickaxe: 30 };   // how far the helve lies aslant in the fist, its head toward the fingers (degrees; tools/bake/work.py counts on it)
 const TOOL_MAT = {};
+const TORCH_TILT = 38;   // how far the torch's head leans from the fist's line toward the wrist (degrees)
 const WEAPON_MAT = new Map();
 const weaponMat = (hex, rough, metal) => {
   const k = hex + '/' + rough + '/' + metal;
@@ -139,6 +142,8 @@ export function makeWeapon(model, look) {
     add(new THREE.CylinderGeometry(0.29, 0.29, 0.02, 28).rotateX(Math.PI / 2), board, 0, 0, 0.01);
     add(new THREE.TorusGeometry(0.29, 0.012, 6, 28), iron, 0, 0, 0.01);
     add(new THREE.SphereGeometry(0.06, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(Math.PI / 2), iron, 0, 0, 0.02);
+  } else if (model === 'torch') {
+    return makeTorch();
   } else if (model === 'pick') {
     return makeTool('pickaxe');
   } else if (model === 'sickle') {
@@ -148,6 +153,43 @@ export function makeWeapon(model, look) {
     const R = 0.105, blade = add(new THREE.TorusGeometry(R, 0.011, 4, 18, Math.PI * 1.05), steel, R, 0.11, 0);
     blade.scale.z = 0.3;
   } else return null;
+  return g;
+}
+/**
+ * A torch: a shaft of wood, its head wound with pitch-soaked cloth under two iron bands, the flame over it and its
+ * light (carried: the light pool reaches it). userData.fire: what burns (the flame, its glow, the light); lit(on)
+ * kindles it or puts it out (rig: it burns while it is held; taken off, it goes out). The flame rises upright however the hand holds the torch, and flickers, and so does the
+ * light.
+ */
+function makeTorch() {
+  // (held aslant, its head toward the wrist: up and forward, out of the hanging hand; the grip stays at the origin)
+  const g = new THREE.Group(), body = new THREE.Group(); body.rotation.z = THREE.MathUtils.degToRad(TORCH_TILT); g.add(body);
+  const add = (geo, mat, x, y, z, parent = body) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; parent.add(m); return m; };
+  const wood = weaponMat('#5a3e26', 0.9, 0), iron = weaponMat('#3e4044', 0.5, 0.7);
+  const pitch = TOOL_MAT.pitch ||= new THREE.MeshStandardMaterial({ color: 0x2a1d14, roughness: 1 });
+  const ember = TOOL_MAT.ember ||= new THREE.MeshStandardMaterial({ color: 0x1a0d06, emissive: 0xff6a1a, emissiveIntensity: 1.6, roughness: 1 });
+  add(new THREE.CylinderGeometry(0.019, 0.016, 0.56, 8), wood, 0, 0.17, 0);                    // the shaft: grip at the origin
+  add(new THREE.CylinderGeometry(0.036, 0.028, 0.12, 10), pitch, 0, 0.5, 0);                    // the wound head (its foot in the shaft)
+  for (const y of [0.465, 0.53]) add(new THREE.TorusGeometry(0.035, 0.005, 4, 12).rotateX(Math.PI / 2), iron, 0, y, 0);
+  const top = add(new THREE.CylinderGeometry(0.031, 0.0345, 0.02, 10), ember, 0, 0.555, 0); top.castShadow = false;   // glowing on top (5 mm out of the head)
+  const fire = new THREE.Group(); fire.position.set(0, 0.58, 0); body.add(fire);
+  const flame = new THREE.Group(); fire.add(flame);
+  const mat = flameMaterial(Math.random() * 10); mat.uniforms.uK.value = 1.15;
+  for (const a of [0, Math.PI / 2]) { const p = new THREE.Mesh(new THREE.PlaneGeometry(0.17, 0.32).translate(0, 0.15, 0), mat); p.rotation.y = a; p.castShadow = false; p.renderOrder = 5; flame.add(p); }
+  const glow = halo(0.9, 0xffa040, 0.35); glow.sp.position.y = 0.1; glow.sp.material.opacity = 0.35; flame.add(glow.sp);
+  const light = new THREE.PointLight(0xffa04a, 0, 16, 2); light.position.y = 0.12; flame.add(light);
+  const BASE = 8.5, q = new THREE.Quaternion();
+  let on = true;
+  // each frame it is drawn: the flame's time, the light's flicker, the flame turned upright against the hand
+  flame.children[0].onBeforeRender = () => {
+    const t = performance.now() / 1000;
+    mat.uniforms.uT.value = t;
+    light.intensity = on ? BASE * (0.86 + 0.08 * Math.sin(t * 13.1) + 0.06 * Math.sin(t * 7.3 + 1.7)) : 0;
+    if (fire.parent) { fire.parent.getWorldQuaternion(q); flame.quaternion.copy(q.invert()); }
+  };
+  const lit = v => { on = !!v; fire.visible = on; top.material = on ? ember : pitch; light.intensity = on ? BASE : 0; if (on) carry(light); else uncarry(light); };
+  lit(true);
+  g.userData.fire = { lit, light };
   return g;
 }
 /** a tool, made here: its grip at the origin, standing along +y out of the fist's thumb side (the ladle hangs down) */
@@ -390,7 +432,7 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
     const key = JSON.stringify([h, out]);
     if (key === heldKey) return;
     heldKey = key;
-    for (const o of heldObjs) o.removeFromParent();
+    for (const o of heldObjs) { o.removeFromParent(); if (o.userData.fire) o.userData.fire.lit(false); }   // (a torch taken away: its light goes with it)
     heldObjs = []; grips = []; shield = null;
     for (const [place, side] of [['main', 'r'], ['off', 'l']]) {
       const w = h && h[place];
@@ -398,7 +440,9 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
       const mesh = w && hand && mid && idx && pinky && arm ? makeWeapon(w.model, w.look) : null;
       if (!mesh) continue;
       heldObjs.push(mesh);
-      if (!out) { stow(mesh, w.model, side); continue; }
+      // a torch is never put away: it stays in its hand and burns, weapons out or not (one carries it to see by)
+      if (mesh.userData.fire) mesh.userData.fire.lit(true);
+      if (!out && !mesh.userData.fire) { stow(mesh, w.model, side); continue; }
       const F = mid.position.clone().normalize();
       const A = idx.position.clone().sub(pinky.position); A.addScaledVector(F, -A.dot(F)).normalize();
       const N = new THREE.Vector3().crossVectors(F, A);

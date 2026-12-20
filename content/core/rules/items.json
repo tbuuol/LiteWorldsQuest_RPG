@@ -123,6 +123,12 @@
 9
 ]
 },
+"torch": {
+"name": "Torch",
+"slot": "off",
+"model": "torch",
+"starter": true
+},
 "wooden_buckler": {
 "name": "Wooden Buckler",
 "slot": "off",

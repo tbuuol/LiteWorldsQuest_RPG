@@ -1004,7 +1004,7 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
   const refit = () => { solids.length = 0; solids.push(...fixed); for (const d of doors) if (!d.open) solids.push(d.solid); };
   refit();
   return {
-    solids, npcs, doors, seats, stores, dummies, clips, mask, levels, ids: list, ships, sight,
+    solids, npcs, doors, seats, stores, dummies, clips, mask, levels, ids: list, ships, sight, benches,
     /** how high the sea stands over its level at a spot now (water.js): what floats rides on it */
     setSea(fn) { seaAt = fn; },
     /** the bench the camera looks at (the sight line within 0.6 m of a point 0.8 m above its place), within reach, or null */

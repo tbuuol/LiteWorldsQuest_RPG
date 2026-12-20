@@ -1936,7 +1936,7 @@ mod tests {
         let mut a = join(&mut w, 2, "ann");
         let rec = texts(&mut a).into_iter().find(|m| m["t"] == "rec").expect("the book");
         assert_eq!((&rec["rec"]["bag"], &rec["rec"]["eq"]), (&json!([[2, "training_sword", null]]), &json!({})));
-        assert_eq!(w.players[&2].book.kit, 1);
+        assert_eq!(w.players[&2].book.kit, crate::book::KIT);
         // once: lost again, it stays lost
         w.players.get_mut(&2).unwrap().book.bag.clear();
         w.event(Event::Leave { conn: 2 });

@@ -11,6 +11,14 @@ import * as THREE from 'three';
 
 export const POOL = 8;
 
+// lights that come and go with what carries them (a torch in a player's hand): never drawn themselves (visible false,
+// so the number of lights three counts never changes); while what holds them is in the scene and shown, a source
+const carried = new Map();
+/** a light that is carried: the pool reaches it as it does the places' lights */
+export function carry(l) { l.visible = false; if (!carried.has(l)) carried.set(l, { l, p: new THREE.Vector3(), d: 0, carried: true }); }
+/** it is gone (put away, or what held it left) */
+export function uncarry(l) { carried.delete(l); }
+
 export function createLightPool(scene, n = POOL) {
   const pool = [], sources = [], mine = new Set();
   for (let i = 0; i < n; i++) {
@@ -22,7 +30,7 @@ export function createLightPool(scene, n = POOL) {
     adopt() {
       const known = new Set(sources.map(s => s.l));
       scene.traverse(o => {
-        if (!o.isPointLight || mine.has(o) || known.has(o)) return;
+        if (!o.isPointLight || mine.has(o) || known.has(o) || carried.has(o)) return;
         o.visible = false;
         sources.push({ l: o, p: new THREE.Vector3(), d: 0 });
       });
@@ -32,11 +40,11 @@ export function createLightPool(scene, n = POOL) {
     /** eye: where the camera is (after the places set their lights for this moment) */
     update(eye) {
       cand.length = 0;
-      for (const s of sources) {
+      for (const s of sources.length && carried.size ? [...sources, ...carried.values()] : carried.size ? carried.values() : sources) {
         const l = s.l; if (!(l.intensity > 0)) continue;
         if (!l.parent) continue;
-        let hidden = false; for (let q = l.parent; q; q = q.parent) if (!q.visible) { hidden = true; break; }
-        if (hidden) continue;
+        let hidden = false, top = l; for (let q = l.parent; q; q = q.parent) { if (!q.visible) { hidden = true; break; } top = q; }
+        if (hidden || (s.carried && !top.isScene)) continue;   // (a carried one: only while what holds it is in the scene)
         l.getWorldPosition(s.p);
         s.d = Math.max(0, s.p.distanceTo(eye) - (l.distance || 0));   // how far its light is from reaching the eye
         cand.push(s);
