@@ -106,6 +106,7 @@ function crankAt(t) {
 const TILT = { axe: 30, hammer: 30, ladle: -25, pickaxe: 30 };   // how far the helve lies aslant in the fist, its head toward the fingers (degrees; tools/bake/work.py counts on it)
 const TOOL_MAT = {};
 const TORCH_TILT = 38;   // how far the torch's head leans from the fist's line toward the wrist (degrees)
+const TORCH_LIGHT = 5, TORCH_REACH = 48;   // the torch's light: how strong (falling off as 1/d) and how far it reaches (m)
 const WEAPON_MAT = new Map();
 const weaponMat = (hex, rough, metal) => {
   const k = hex + '/' + rough + '/' + metal;
@@ -118,7 +119,7 @@ const HEX6 = /^#[0-9a-f]{6}$/i;
  * at the origin, standing along +y out of the fist's thumb side, its edge along +x (the knuckles' way). A shield: its
  * back at the origin, its face along +z. null: nothing to show (fists).
  */
-export function makeWeapon(model, look) {
+export function makeWeapon(model, look, fp = false) {
   const g = new THREE.Group();
   const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
   const flat = (pts, depth) => new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y))), { depth, bevelEnabled: false }).translate(0, 0, -depth / 2);
@@ -143,7 +144,7 @@ export function makeWeapon(model, look) {
     add(new THREE.TorusGeometry(0.29, 0.012, 6, 28), iron, 0, 0, 0.01);
     add(new THREE.SphereGeometry(0.06, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(Math.PI / 2), iron, 0, 0, 0.02);
   } else if (model === 'torch') {
-    return makeTorch();
+    return makeTorch(fp);
   } else if (model === 'pick') {
     return makeTool('pickaxe');
   } else if (model === 'sickle') {
@@ -158,10 +159,14 @@ export function makeWeapon(model, look) {
 /**
  * A torch: a shaft of wood, its head wound with pitch-soaked cloth under two iron bands, the flame over it and its
  * light (carried: the light pool reaches it). userData.fire: what burns (the flame, its glow, the light); lit(on)
- * kindles it or puts it out (rig: it burns while it is held; taken off, it goes out). The flame rises upright however the hand holds the torch, and flickers, and so does the
+ * kindles it or puts it out (rig: it burns while it is held; taken off, it goes out).
+ * The light falls off gently (decay 1, not as the square) and reaches far (48 m): the world about one is lit, and
+ * what is next to the flame is not drowned in it. fp: one's own torch, seen from one's own eyes: its light stands
+ * higher, at the height of the head (not a hand's breadth from the eyes, on the hand and the grass before them),
+ * and it has no glow about the flame (that close to the eyes the glow filled the picture); others see it as it is. The flame rises upright however the hand holds the torch, and flickers, and so does the
  * light.
  */
-function makeTorch() {
+function makeTorch(fp = false) {
   // (held aslant, its head toward the wrist: up and forward, out of the hanging hand; the grip stays at the origin)
   const g = new THREE.Group(), body = new THREE.Group(); body.rotation.z = THREE.MathUtils.degToRad(TORCH_TILT); g.add(body);
   const add = (geo, mat, x, y, z, parent = body) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; parent.add(m); return m; };
@@ -176,9 +181,9 @@ function makeTorch() {
   const flame = new THREE.Group(); fire.add(flame);
   const mat = flameMaterial(Math.random() * 10); mat.uniforms.uK.value = 1.15;
   for (const a of [0, Math.PI / 2]) { const p = new THREE.Mesh(new THREE.PlaneGeometry(0.17, 0.32).translate(0, 0.15, 0), mat); p.rotation.y = a; p.castShadow = false; p.renderOrder = 5; flame.add(p); }
-  const glow = halo(0.9, 0xffa040, 0.35); glow.sp.position.y = 0.1; glow.sp.material.opacity = 0.35; flame.add(glow.sp);
-  const light = new THREE.PointLight(0xffa04a, 0, 16, 2); light.position.y = 0.12; flame.add(light);
-  const BASE = 8.5, q = new THREE.Quaternion();
+  if (!fp) { const glow = halo(0.9, 0xffa040, 0.35); glow.sp.position.y = 0.1; glow.sp.material.opacity = 0.35; flame.add(glow.sp); }
+  const light = new THREE.PointLight(0xffa04a, 0, TORCH_REACH, 1); light.position.y = fp ? 0.92 : 0.12; flame.add(light);   // (the flame stands upright: y is up)
+  const BASE = TORCH_LIGHT, q = new THREE.Quaternion();
   let on = true;
   // each frame it is drawn: the flame's time, the light's flicker, the flame turned upright against the hand
   flame.children[0].onBeforeRender = () => {
@@ -437,7 +442,7 @@ export function createBody(gltf, { yawBase = 0, own = false, fp = false, faceLoo
     for (const [place, side] of [['main', 'r'], ['off', 'l']]) {
       const w = h && h[place];
       const hand = bones['hand_' + side], mid = bones['middle_01_' + side], idx = bones['index_01_' + side], pinky = bones['pinky_01_' + side], arm = bones['lowerarm_' + side];
-      const mesh = w && hand && mid && idx && pinky && arm ? makeWeapon(w.model, w.look) : null;
+      const mesh = w && hand && mid && idx && pinky && arm ? makeWeapon(w.model, w.look, fp) : null;
       if (!mesh) continue;
       heldObjs.push(mesh);
       // a torch is never put away: it stays in its hand and burns, weapons out or not (one carries it to see by)
