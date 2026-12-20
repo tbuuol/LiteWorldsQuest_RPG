@@ -108,7 +108,7 @@ export function buildShip(def, p, ox, oz, M, lights, ground) {
   const sail = M.cloth('#6a6250'), gilt = new THREE.MeshStandardMaterial({ color: 0xb8892e, roughness: 0.45, metalness: 0.6 });
   const glass = new THREE.MeshStandardMaterial({ color: 0x1c2a30, roughness: 0.2, metalness: 0.2, emissive: 0xffa850, emissiveIntensity: 0, side: THREE.DoubleSide });
   const lampGlass = new THREE.MeshStandardMaterial({ color: 0x3a2a14, roughness: 0.3, emissive: 0xffb050, emissiveIntensity: 0 });
-  const paper = new THREE.MeshStandardMaterial({ map: chartTexture(), roughness: 1 });
+  const paper = new THREE.MeshStandardMaterial({ map: chartTexture(), roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 });
 
   const group = new THREE.Group(); group.position.set(cx, sea, cz);
   const far = new THREE.Group(), near = new THREE.Group(), inner = new THREE.Group();   // seen from afar; within 250 m; within 80 m
@@ -196,7 +196,14 @@ export function buildShip(def, p, ox, oz, M, lights, ground) {
   // ---- keel, stem, sternpost, rudder, transom, gallery ----------------------------------------------------------------
   const kf = kit(), kn = kit(), ki = kit();   // far, near, inner
   kf.box(0.32, 0.4, 45.6, wale, 0, -D0 - 0.12, -1.3);
-  for (let y = -D0; y < 6.6; y += 0.7) { const z0 = zEnd(y), z1 = zEnd(y + 0.7); kf.log(0.2, wale, 0, y - 0.05, z0 + 0.05, 0, y + 0.75, z1 + 0.05, 6); }
+  { // the stem: one round timber along its curve, its top closed (its foot stands in the keel)
+    const pts = []; for (let y = -D0; y < 6.6 + 1e-6; y += 0.35) pts.push(new THREE.Vector3(0, y, zEnd(y) + 0.05));
+    const c = new THREE.CatmullRomCurve3(pts), L = c.getLength(), g = new THREE.TubeGeometry(c, pts.length * 3, 0.2, 6, false), uv = g.attributes.uv, kk = K(wale);
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * L * kk, uv.getY(i) * 2 * Math.PI * 0.2 * kk);
+    kf.put(g, wale);
+    const e = c.getPoint(1), t = c.getTangent(1), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), t), r = new THREE.Euler().setFromQuaternion(q);
+    kf.put(discG(0.2, wale, 6), wale, e.x, e.y, e.z, r.x, r.y, r.z);
+  }
   kf.box(0.34, 4.6, 0.36, wale, 0, -D0 + 2.1, -24.12);
   kf.box(0.16, 4.3, 1.25, tar, 0, -D0 + 2.05, -24.9); for (const y of [-2.2, -0.6, 0.6]) kf.box(0.22, 0.09, 0.7, M.iron, 0, y, -24.5);
   {
@@ -225,7 +232,7 @@ export function buildShip(def, p, ox, oz, M, lights, ground) {
     for (const s of [-1, 1]) { kn.box(0.07, 0.07, 0.9, wale, s * 4.62, 4.92, -24.47); for (let z = -24.75; z < -24.05; z += 0.3) kn.cyl(0.03, 0.03, 0.8, oak, 6, s * 4.62, 4.52, z); }
     const top = sheer(-24);
     kf.box(2 * half(top, -24) + 0.1, 0.07, TW + 0.14, wale, 0, top + 0.035, -24 + TW / 2);   // the taffrail on the transom's top
-    kf.box(8.6, 0.55, 0.14, wale, 0, top + 0.3, -24.02); kf.box(5.2, 0.4, 0.14, wale, 0, top + 0.75, -24.02); kf.box(2.2, 0.3, 0.14, gilt, 0, top + 1.08, -24.02);
+    kf.box(8.6, 0.55, 0.14, wale, 0, top + 0.345, -24.02); kf.box(5.2, 0.4, 0.14, wale, 0, top + 0.82, -24.02); kf.box(2.2, 0.3, 0.14, gilt, 0, top + 1.17, -24.02);   // (stacked on the taffrail, each on the one below)
   }
 
   // ---- the decks --------------------------------------------------------------------------------------------------------
@@ -258,7 +265,7 @@ export function buildShip(def, p, ox, oz, M, lights, ground) {
     const kk = dest === inner ? ki : kn;
     for (let z = Math.ceil((z0 + 0.4) / 1.5) * 1.5 - 0.75; z < z1 - 0.3; z += 1.5) {
       const w = inside(y - 0.25, z); if (w < 0.6) continue;
-      if (hole && z > hole[1] - 0.15 && z < hole[3] + 0.15) { for (const s of [-1, 1]) { const x0 = s < 0 ? -w : hole[2] + 0.06, x1 = s < 0 ? hole[0] - 0.06 : w; kk.box(x1 - x0, 0.2, 0.18, M.timber, (x0 + x1) / 2, y - th - 0.1, z); } }
+      if (hole && z > hole[1] - 0.15 && z < hole[3] + 0.15) { for (const s of [-1, 1]) { const x0 = s < 0 ? -w : hole[2] + 0.17, x1 = s < 0 ? hole[0] - 0.17 : w; kk.box(x1 - x0, 0.2, 0.18, M.timber, (x0 + x1) / 2, y - th - 0.1, z); } }
       else kk.box(2 * w, 0.2, 0.18, M.timber, 0, y - th - 0.1, z);
       for (const s of [-1, 1]) kk.box(0.14, 0.55, 0.14, M.timber, s * (w - 0.24), y - th - 0.36, z, 0, 0, s * 0.62);
     }
@@ -280,21 +287,21 @@ export function buildShip(def, p, ox, oz, M, lights, ground) {
   {
     // the cabin's front (a door 1.1 m wide in its middle) and the forecastle's back, open under the forecastle
     const wq = inside(4.6, -12);
-    for (const s of [-1, 1]) kn.box(wq - 0.55, DECK.quarter - 0.1 - DECK.main, 0.14, oak, s * (0.55 + (wq - 0.55) / 2), (DECK.main + DECK.quarter - 0.1) / 2, -12.07);
-    kn.box(1.1, 0.5, 0.14, oak, 0, DECK.quarter - 0.35, -12.07);
-    for (const s of [-1, 1]) kn.box(0.1, 2.1, 0.18, wale, s * 0.6, DECK.main + 1.05, -12.07); kn.box(1.3, 0.1, 0.18, wale, 0, DECK.main + 2.13, -12.07);
-    for (const s of [-1, 1]) { kn.box(0.5, 0.5, 0.04, glass, s * 2.4, DECK.main + 1.5, -12.0); kn.box(0.6, 0.06, 0.16, wale, s * 2.4, DECK.main + 1.78, -12.07); kn.box(0.6, 0.06, 0.16, wale, s * 2.4, DECK.main + 1.22, -12.07); }
+    for (const s of [-1, 1]) kn.box(wq - 0.6, DECK.quarter - 0.1 - DECK.main, 0.14, oak, s * (0.6 + (wq - 0.6) / 2), (DECK.main + DECK.quarter - 0.1) / 2, -12.07);   // (ending in the door's posts)
+    kn.box(1.2, 0.5, 0.14, oak, 0, DECK.quarter - 0.35, -12.07);
+    for (const s of [-1, 1]) kn.box(0.1, 2.1, 0.18, wale, s * 0.6, DECK.main + 1.05, -12.07); kn.box(1.3, 0.1, 0.18, wale, 0, DECK.main + 2.15, -12.07);   // (the lintel on the posts)
+    for (const s of [-1, 1]) { kn.box(0.5, 0.5, 0.04, glass, s * 2.4, DECK.main + 1.5, -11.95); kn.box(0.6, 0.06, 0.16, wale, s * 2.4, DECK.main + 1.78, -12.05); kn.box(0.6, 0.06, 0.16, wale, s * 2.4, DECK.main + 1.22, -12.05); }   // (the pane 3 cm before the bulkhead, between its sill and head)
     // under the forecastle a store, shut: its bulkhead across the deck, a battened door with its bar
     const wf = inside(4.3, 14), hb2 = DECK.fore - 0.1 - DECK.main;
     kn.box(2 * wf, hb2, 0.14, oak, 0, DECK.main + hb2 / 2, 14.08);
-    kn.box(2 * wf + 0.1, 0.22, 0.2, wale, 0, DECK.fore - 0.21, 14.05);
-    kn.box(0.95, 1.55, 0.06, tar, 0.6, DECK.main + 0.8, 13.99); for (const yy of [0.3, 0.8, 1.3]) kn.box(0.95, 0.07, 0.03, M.iron, 0.6, DECK.main + yy, 13.955);
+    kn.box(2 * wf + 0.1, 0.22, 0.2, wale, 0, DECK.fore - 0.21, 13.91);   // (before the bulkhead, under the deck's edge)
+    kn.box(0.95, 1.55, 0.06, tar, 0.6, DECK.main + 0.8, 13.99); for (const yy of [0.3, 0.8, 1.3]) kn.box(0.94, 0.07, 0.03, M.iron, 0.6, DECK.main + yy, 13.945);   // (on the door, between its posts)
     for (const sx of [-1, 1]) kn.box(0.1, 1.68, 0.1, wale, 0.6 + sx * 0.52, DECK.main + 0.84, 13.99); kn.box(1.14, 0.1, 0.1, wale, 0.6, DECK.main + 1.66, 13.99);
-    kn.box(1.3, 0.09, 0.07, M.timber, 0.6, DECK.main + 0.95, 13.93);
+    kn.box(1.3, 0.09, 0.07, M.timber, 0.6, DECK.main + 0.95, 13.895);   // (the bar, across the bands)
     // in the cabin: the table with a chart, a chair, the bunk, a chest
     const y = DECK.main;
     kn.box(1.9, 0.07, 1.05, oak, 0, y + 0.78, -19.5); for (const [a, b] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) kn.box(0.09, 0.76, 0.09, M.timber, a * 0.82, y + 0.38, -19.5 + b * 0.42);
-    kn.put(new THREE.PlaneGeometry(1.1, 0.75), paper, 0.1, y + 0.822, -19.5, -Math.PI / 2, 0, 0.12);
+    kn.put(new THREE.PlaneGeometry(1.1, 0.75), paper, 0.1, y + 0.816, -19.5, -Math.PI / 2, 0, 0.12);   // (on the table: paper drawn as lying on it)
     kn.box(0.5, 0.06, 0.5, oak, 0, y + 0.46, -18.4); for (const [a, b] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) kn.box(0.05, 0.46, 0.05, M.timber, a * 0.21, y + 0.23, -18.4 + b * 0.21); kn.box(0.5, 0.6, 0.05, oak, 0, y + 0.78, -18.17);
     const xb = inside(y + 0.5, -20) - 0.55;
     kn.box(0.95, 0.5, 2.1, oak, -xb, y + 0.25, -20.4); kn.box(0.85, 0.14, 1.95, M.sack, -xb, y + 0.57, -20.4); kn.box(0.6, 0.12, 0.4, M.cloth('#5a2a24'), -xb, y + 0.68, -21.1);
@@ -314,29 +321,33 @@ export function buildShip(def, p, ox, oz, M, lights, ground) {
     for (let i = 1; i < 8; i++) { const hi = yb + rise * i / 8 - 0.4; if (hi > yb + 0.1) solid((x0 + x1) / 2, zb + dir * run * (i + 0.5) / 8, w / 2, run / 16, yb, hi); }
     const L = Math.hypot(run, rise), a = Math.atan2(-rise, dir * run);
     for (const x of [x0 + 0.05, x1 - 0.05]) kk.box(0.06, 0.26, L + 0.1, M.timber, x, (yt + yb) / 2 - 0.12, (zt + zb) / 2, a);
-    if (rail) { const x = rail > 0 ? x1 - 0.05 : x0 + 0.05; kk.box(0.06, 0.07, L, wale, x, (yt + yb) / 2 + 0.95, (zt + zb) / 2, a); for (const f of [0.04, 0.5, 0.96]) kk.box(0.06, 0.95, 0.06, wale, x, yb + rise * f + 0.48, zb + dir * run * f); }
+    if (rail) { const x = rail > 0 ? x1 - 0.05 : x0 + 0.05; kk.box(0.07, 0.07, L, wale, x, (yt + yb) / 2 + 0.95, (zt + zb) / 2, a); for (const f of [0.04, 0.5, 0.96]) kk.box(0.05, 0.95, 0.05, wale, x, yb + rise * f + 0.48, zb + dir * run * f); }   // (posts thinner than stringer and hand rail)
   };
-  const rail = (kk, ax, az, bx, bz, y, h = 1.0) => {
-    const L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.round(L / 0.32)), ry = Math.atan2(bx - ax, bz - az);
-    kk.box(0.09, 0.07, L + 0.09, wale, (ax + bx) / 2, y + h, (az + bz) / 2, 0, ry);
-    for (let i = 0; i <= n; i++) { const f = i / n, big = i === 0 || i === n; kk.cyl(big ? 0.05 : 0.028, big ? 0.05 : 0.028, h, big ? wale : oak, 6, ax + (bx - ax) * f, y + h / 2, az + (bz - az) * f); }
+  // a rail from a to b: a post at either end (none where p0 / p1 is false: there it meets another rail's corner post,
+  // and its hand rail runs to the side of that one's)
+  const rail = (kk, ax, az, bx, bz, y, h = 1.0, p0 = true, p1 = true) => {
+    const L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.round(L / 0.32)), ry = Math.atan2(bx - ax, bz - az), ux = (bx - ax) / L, uz = (bz - az) / L;
+    const e0 = p0 ? -0.045 : 0.045, e1 = p1 ? L + 0.045 : L - 0.045, m = (e0 + e1) / 2;
+    kk.box(0.09, 0.07, e1 - e0, wale, ax + ux * m, y + h, az + uz * m, 0, ry);
+    for (let i = 0; i <= n; i++) { if ((i === 0 && !p0) || (i === n && !p1)) continue; const f = i / n, big = i === 0 || i === n; kk.cyl(big ? 0.05 : 0.028, big ? 0.05 : 0.028, big ? h : h - 0.035, big ? wale : oak, 6, ax + (bx - ax) * f, y + (big ? h : h - 0.035) / 2, az + (bz - az) * f); }   // (the balusters end under the hand rail)
   };
   for (const s of [-1, 1]) stair(kn, s > 0 ? 3.2 : -4.4, s > 0 ? 4.4 : -3.2, -12, DECK.quarter, -8.2, DECK.main, -s);
   stair(kn, -4.4, -3.2, 14, DECK.fore, 11, DECK.main, 1);
   stair(kn, -1.1, 0.1, 6.2, DECK.main, 2, DECK.gun);
   stair(ki, -1.1, 0.1, -2, DECK.gun, -6.2, DECK.hold);
-  rail(kn, -3.2, -11.95, 3.2, -11.95, DECK.quarter);                                 // the quarterdeck's break, between the stairs
-  rail(kn, -3.2, 13.95, inside(DECK.fore + 0.5, 14), 13.95, DECK.fore);              // the forecastle's break, beside its stair
-  rail(kn, 1.1, 2, 1.1, 6.2, DECK.main); rail(kn, -1.1, 2, 1.1, 2, DECK.main); rail(kn, -1.1, 2, -1.1, 6.2, DECK.main); rail(kn, 0.1, 6.2, 1.1, 6.2, DECK.main);
-  rail(ki, 1.1, -6.2, 1.1, -2, DECK.gun); rail(ki, -1.1, -6.2, 1.1, -6.2, DECK.gun); rail(ki, -1.1, -6.2, -1.1, -2, DECK.gun); rail(ki, 0.1, -2, 1.1, -2, DECK.gun);
+  rail(kn, -3.15, -12.05, 3.15, -12.05, DECK.quarter);                               // the quarterdeck's break, between the stairs (on the deck's edge)
+  rail(kn, -3.2, 14.05, inside(DECK.fore + 0.5, 14) - 0.05, 14.05, DECK.fore);       // the forecastle's break, beside its stair (on the deck, up to the side)
+  // the hatches' rails: each corner one post
+  rail(kn, 1.1, 2, 1.1, 6.2, DECK.main); rail(kn, -1.1, 2, 1.1, 2, DECK.main, 1.0, false, false); rail(kn, -1.1, 2, -1.1, 6.2, DECK.main); rail(kn, 0.1, 6.2, 1.1, 6.2, DECK.main, 1.0, true, false);
+  rail(ki, 1.1, -6.2, 1.1, -2, DECK.gun); rail(ki, -1.1, -6.2, 1.1, -6.2, DECK.gun, 1.0, false, false); rail(ki, -1.1, -6.2, -1.1, -2, DECK.gun); rail(ki, 0.1, -2, 1.1, -2, DECK.gun, 1.0, true, false);
   if (gang) for (const z of [gang.z0 - 0.1, gang.z1 + 0.1]) kn.box(0.3, 1.25, 0.16, wale, gang.side * (inside(4, z) + 0.11), DECK.main + 0.62, z);
 
   // ---- on deck: the wheel, the capstan, the bell, bitts, gratings --------------------------------------------------------
   {
     const y = DECK.quarter, zw = -14.2;
-    kn.box(0.5, 0.9, 0.34, oak, 0, y + 0.45, zw + 0.3); kn.cyl(0.05, 0.05, 0.5, M.iron, 8, 0, y + 1.0, zw + 0.05, Math.PI / 2);
+    kn.box(0.5, 0.9, 0.34, oak, 0, y + 0.45, zw + 0.3); kn.cyl(0.05, 0.05, 0.48, M.iron, 8, 0, y + 1.0, zw + 0.06, Math.PI / 2);   // (its end in the hub)
     kn.put(new THREE.TorusGeometry(0.55, 0.045, 6, 22), oak, 0, y + 1.0, zw - 0.12); kn.cyl(0.1, 0.1, 0.16, wale, 10, 0, y + 1.0, zw - 0.12, Math.PI / 2);
-    for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; kn.box(0.04, 1.42, 0.04, oak, 0, y + 1.0, zw - 0.12, 0, 0, a); }
+    for (let i = 0; i < 4; i++) { const a = i * Math.PI / 4; kn.box(0.04, 1.42, 0.04, oak, 0, y + 1.0, zw - 0.12, 0, 0, a); }   // (each spoke right through: four make eight handles)
     kn.box(0.42, 1.0, 0.42, oak, 0, y + 0.5, zw - 1.3); kn.box(0.46, 0.05, 0.46, wale, 0, y + 1.02, zw - 1.3);   // the binnacle
     solid(0, zw + 0.1, 0.6, 0.35, y, y + 1.6); solid(0, zw - 1.3, 0.23, 0.23, y, y + 1.05);
     // the capstan on the main deck
@@ -345,7 +356,7 @@ export function buildShip(def, p, ox, oz, M, lights, ground) {
     for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3; kn.box(0.07, 0.07, 1.5, M.timber, Math.sin(a) * 0.9, yc + 0.97, zc + Math.cos(a) * 0.9, 0, a); }
     solid(0, zc, 0.45, 0.45, yc, yc + 1.15);
     // gratings beside the hatch's rail (planks set close with dark between), the bell at the forecastle's break
-    for (let i = 0; i < 7; i++) kn.box(1.9, 0.035, 0.09, M.timber, 0, DECK.main + 0.02, -1.6 + i * 0.3); for (let i = 0; i < 7; i++) kn.box(0.09, 0.03, 2.0, M.timber, -0.9 + i * 0.3, DECK.main + 0.045, -0.7);
+    for (let i = 0; i < 7; i++) kn.box(1.9, 0.035, 0.09, M.timber, 0, DECK.main + 0.0175, -1.6 + i * 0.3); for (let i = 0; i < 7; i++) kn.box(0.09, 0.03, 2.0, M.timber, -0.9 + i * 0.3, DECK.main + 0.05, -0.7);   // (on the deck; the cross pieces on them)
     kn.box(0.08, 0.7, 0.08, wale, -0.25, DECK.fore + 0.35, 14.5); kn.box(0.08, 0.7, 0.08, wale, 0.25, DECK.fore + 0.35, 14.5); kn.box(0.6, 0.08, 0.08, wale, 0, DECK.fore + 0.72, 14.5);
     kn.put(latheG([[0.02, 0.26], [0.07, 0.24], [0.1, 0.1], [0.15, 0], [0.13, 0]], gilt, 10), gilt, 0, DECK.fore + 0.4, 14.5);
     // bitts fore and aft (where the lines are made fast), the cathead beams at the bow
@@ -360,8 +371,8 @@ export function buildShip(def, p, ox, oz, M, lights, ground) {
       const xin = inside(y + 0.8, zc), xm = s * (xin - 0.85);
       ki.put(latheG(prof, M.iron, 10), M.iron, s * (xin - 1.75), y + 0.78, zc, 0, 0, -s * Math.PI / 2);
       ki.box(1.5, 0.12, 0.62, M.timber, xm - s * 0.25, y + 0.3, zc);
-      for (const dz of [-0.27, 0.27]) { ki.box(1.5, 0.3, 0.09, M.timber, xm - s * 0.25, y + 0.5, zc + dz); ki.box(0.7, 0.2, 0.09, M.timber, xm + s * 0.05, y + 0.72, zc + dz); }
-      for (const dx of [-0.75, 0.25]) for (const dz of [-0.36, 0.36]) ki.cyl(0.16, 0.16, 0.08, M.timber, 10, xm + s * dx, y + 0.16, zc + dz, Math.PI / 2);
+      for (const dz of [-0.27, 0.27]) { ki.box(1.5, 0.3, 0.09, M.timber, xm - s * 0.25, y + 0.51, zc + dz); ki.box(0.7, 0.2, 0.09, M.timber, xm + s * 0.05, y + 0.76, zc + dz); }   // (on the bed; the steps on the cheeks)
+      for (const dx of [-0.75, 0.25]) for (const dz of [-0.35, 0.35]) ki.cyl(0.16, 0.16, 0.08, M.timber, 10, xm + s * dx, y + 0.16, zc + dz, Math.PI / 2);   // (against the bed's sides)
       solid(s * (xin - 1.0), zc, 1.0, 0.45, y, y + 1.1);
     }
     const ham = M.cloth('#7a7460');
@@ -394,7 +405,7 @@ export function buildShip(def, p, ox, oz, M, lights, ground) {
     kfm.cyl(m.r * 0.52, m.r * 0.38, tmTop - topY + 1.2, M.timber, 10, 0, Y((tmTop + topY - 1.2) / 2 + 0.6), m.r * 0.9);
     if (m.name !== 'mizzen') kfm.cyl(m.r * 0.3, m.r * 0.2, tgTop - tmTop + 1.4, M.timber, 8, 0, Y((tgTop + tmTop - 1.4) / 2 + 0.7), m.r * 0.9 + 0.22);
     // the top: a round platform on its trestle trees, a low rail
-    kfm.cyl(1.25, 1.35, 0.1, oak, 16, 0, Y(topY), m.r * 0.4); for (const s of [-1, 1]) kfm.box(0.14, 0.2, 2.4, M.timber, s * 0.45, Y(topY - 0.15), m.r * 0.4); kfm.box(2.5, 0.18, 0.14, M.timber, 0, Y(topY - 0.14), m.r * 0.4);
+    kfm.cyl(1.25, 1.35, 0.1, oak, 16, 0, Y(topY), m.r * 0.4); for (const s of [-1, 1]) kfm.box(0.14, 0.2, 2.4, M.timber, s * 0.45, Y(topY - 0.15), m.r * 0.4); kfm.box(2.5, 0.14, 0.14, M.timber, 0, Y(topY - 0.12), m.r * 0.4);   // (under the platform; its foot 6 cm above the trestle trees')
     for (let i = 0; i < 12; i++) { const a = i * Math.PI / 6; knm.cyl(0.02, 0.02, 0.8, wale, 5, Math.sin(a) * 1.28, Y(topY + 0.45), m.r * 0.4 + Math.cos(a) * 1.28); }
     knm.put(new THREE.TorusGeometry(1.28, 0.03, 5, 24), wale, 0, Y(topY + 0.85), m.r * 0.4, Math.PI / 2);
     // the yards, each with its sail furled on it
@@ -455,7 +466,7 @@ export function buildShip(def, p, ox, oz, M, lights, ground) {
     const c0 = [hx - 0.2, 3.9, 22.45], c1 = [-7.5, -7.5, 33.5], n = 46;
     for (let i = 0; i < n; i++) { const f = (i + 0.5) / n, sag = -1.2 * Math.sin(Math.PI * f); kn.put(new THREE.TorusGeometry(0.11, 0.035, 4, 6), M.iron, c0[0] + (c1[0] - c0[0]) * f, c0[1] + (c1[1] - c0[1]) * f + sag, c0[2] + (c1[2] - c0[2]) * f, 0.6, i % 2 ? 0.4 : 0.4 + Math.PI / 2, i % 2 ? 0 : Math.PI / 2); }
     const az = 20.9, ay = 4.3, ax = half(ay + 1.3, az) + 0.22;
-    kn.box(0.14, 2.6, 0.14, M.iron, ax, ay, az); kn.box(0.16, 0.16, 2.2, M.timber, ax, ay + 1.15, az); kn.put(new THREE.TorusGeometry(0.16, 0.04, 5, 10), M.iron, ax, ay + 1.42, az, 0, Math.PI / 2);
+    kn.box(0.14, 2.52, 0.14, M.iron, ax, ay - 0.04, az); kn.box(0.16, 0.16, 2.2, M.timber, ax, ay + 1.15, az); kn.put(new THREE.TorusGeometry(0.16, 0.04, 5, 10), M.iron, ax, ay + 1.42, az, 0, Math.PI / 2);
     kn.put(new THREE.TorusGeometry(0.85, 0.07, 5, 12, Math.PI), M.iron, ax, ay - 0.45, az, 0, Math.PI / 2, Math.PI);
     for (const s of [-1, 1]) kn.box(0.05, 0.4, 0.3, M.iron, ax, ay - 0.5, az + s * 0.86, s * 0.5);
     kn.log(0.03, hemp, ax, ay + 1.5, az, ax + 0.5, DECK.fore + 0.8, 20.6, 4);
@@ -495,8 +506,8 @@ export function buildShip(def, p, ox, oz, M, lights, ground) {
   if (gang) {
     const A = new THREE.Vector3(cx + gang.xOut, sea + gang.yOut, cz + (gang.z0 + gang.z1) / 2), w = gang.z1 - gang.z0;
     const k2 = kit(), L0 = 1;
-    k2.box(w - 0.1, 0.06, L0, deckM, 0, -0.03, L0 / 2);
-    for (let i = 1; i < 12; i++) k2.box(w - 0.1, 0.03, 0.05, M.timber, 0, 0.015, i / 12);
+    k2.box(w - 0.16, 0.06, L0, deckM, 0, -0.03, L0 / 2);   // (between its side pieces)
+    for (let i = 1; i < 12; i++) k2.box(w - 0.16, 0.03, 0.05, M.timber, 0, 0.015, i / 12);
     for (const s of [-1, 1]) k2.box(0.08, 0.14, L0, M.timber, s * (w / 2 - 0.04), 0.01, L0 / 2);
     plank = k2.build(); plank.position.copy(A); extras.add(plank);
     plank.userData = { A, B: new THREE.Vector3(gang.xIn - gang.side * 0.5, gang.yIn, (gang.z0 + gang.z1) / 2) };   // B: in the ship's frame
@@ -675,7 +686,10 @@ export function buildDock(d, ox, oz, M, ground, k) {
     const [xa, za] = P(a, 0.1), [xb, zb] = P(a, W - 0.1);
     k.log(0.08, M.timber, xa, y - 0.3, za, xb, y - 0.3, zb, 6);
     const deep = y - Math.max(ends[0][2], ends[1][2]);
-    if (deep > 1.8) { const lo = y - Math.min(deep - 0.4, 2.6); k.log(0.05, M.timber, xa, y - 0.4, za, xb, lo, zb, 5); k.log(0.05, M.timber, xb, y - 0.4, zb, xa, lo, za, 5); }
+    if (deep > 1.8) {   // a cross of braces, one on either side of the piles (in one plane their faces would lie in each other where they cross)
+      const lo = y - Math.min(deep - 0.4, 2.6), [ox2, oz2] = alongX ? [0.08, 0] : [0, 0.08];
+      k.log(0.05, M.timber, xa - ox2, y - 0.4, za - oz2, xb - ox2, lo, zb - oz2, 5); k.log(0.05, M.timber, xb + ox2, y - 0.4, zb + oz2, xa + ox2, lo, za + oz2, 5);
+    }
   }
   return [(x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2 + 0.2, (z1 - z0) / 2 + 0.2, 0];
 }

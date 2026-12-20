@@ -23,6 +23,10 @@ mod ground;
 mod look;
 mod pace;
 mod places;
+mod plan;
+mod plan_cave;
+mod plan_ship;
+mod plan_town;
 mod quests;
 mod runes;
 mod proto;
@@ -186,6 +190,11 @@ async fn connection(stream: TcpStream, conn: u64, cfg: Arc<Cfg>, events: mpsc::U
 
 #[tokio::main]
 async fn main() {
+    // (lwq-house --plan <place file>: what the house reckons for a place, and what does not fit in it)
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() == 3 && args[1] == "--plan" {
+        std::process::exit(crate::plan::print(&args[2]));
+    }
     let bind = env("LWQ_BIND", "127.0.0.1:8095");
     let content = PathBuf::from(env("LWQ_CONTENT", "/state/lwq/content"));
     let state = PathBuf::from(env("LWQ_STATE", "/state/lwq/data"));

@@ -608,6 +608,8 @@ pub struct Places {
     pub plots: Vec<Plot>,
     /// ids taken so far, by what they name: no two places may use the same
     ids: std::collections::HashSet<String>,
+    /// (while the places are read) what grows and lies on the land of the module being read: a place is held against it
+    flora: Option<crate::plan::Flora>,
     /// what was wrong with the files (an id used twice): the house does not start with any
     pub errors: Vec<String>,
     pub doors: Vec<Door>,
@@ -719,7 +721,13 @@ impl Places {
             p.file_stem().and_then(|s| s.to_str()).is_some_and(|id| list.iter().any(|x| x == id || x["id"] == id))
         });
         let mut out = Places::empty();
+        let mut module: Option<std::path::PathBuf> = None;
         for f in files {
+            let m = f.parent().and_then(|d| d.parent()).map(|d| d.join("flora"));
+            if m != module {
+                out.flora = m.as_deref().and_then(crate::plan::Flora::load);
+                module = m;
+            }
             match std::fs::read(&f).map_err(|e| e.to_string()).and_then(|b| out.add(&b, ground, heights)) {
                 Ok(()) => {}
                 Err(e) => {
@@ -730,6 +738,7 @@ impl Places {
                 }
             }
         }
+        out.flora = None;
         eprintln!(
             "places: {} places, {} floors, {} stationed foes; {} solids, {} doors, {} villagers, {} stores, {} seats",
             out.zones.len(),
@@ -753,6 +762,7 @@ impl Places {
             posts: Vec::new(),
             plots: Vec::new(),
             ids: Default::default(),
+            flora: None,
             errors: Vec::new(),
             doors: Vec::new(),
             switches: Vec::new(),
@@ -781,7 +791,14 @@ impl Places {
     /// one place file more
     fn add(&mut self, file: &[u8], ground: &Ground, heights: &Heights) -> Result<(), String> {
         let out = self;
-        let mut p: PlaceFile = serde_json::from_slice(file).map_err(|e| e.to_string())?;
+        // what the author leaves to the house is reckoned first (plan.rs: furniture, solids, doors, seats, days)
+        let mut v: serde_json::Value = serde_json::from_slice(file).map_err(|e| e.to_string())?;
+        if let Some(plan) = crate::plan::complete(&mut v, Some(ground)) {
+            for b in plan.check(&v, &crate::plan::Lay { ground: Some(ground), flora: out.flora.as_ref() }) {
+                eprintln!("place {}: does not fit: {b}", v["id"].as_str().unwrap_or("?"));
+            }
+        }
+        let mut p: PlaceFile = serde_json::from_value(v).map_err(|e| e.to_string())?;
         // (a dock the bake has also written among the floors is that floor: once)
         let floors: std::collections::HashSet<String> = p.floors.iter().map(|f| f.id.clone()).collect();
         p.docks.retain(|d| d.id.is_empty() || !floors.contains(&d.id));

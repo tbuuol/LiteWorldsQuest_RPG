@@ -9,12 +9,17 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { shadowWhereSeen } from './seen.js';
+import { joinMaterials } from './atlas.js';
 import { lamps } from './lamps.js';
 
-import { material, tinted, boxG, cylG, latheG, discG, stoneG, rng, kit, at, halo, flameSprite, row, smooth, barrelG, flameMaterial, NOISE, K } from './build.js';
+import { material, tinted, boxG, prismG, cylG, latheG, discG, stoneG, rng, kit, at, halo, flameSprite, row, smooth, barrelG, flameMaterial, NOISE, K } from './build.js';
 import { rockGeometry } from './clutter.js';
 import { wind } from './wind.js';
 import { house } from './houses.js';
+import { codeMaterials } from './matter.js';
+import { completePlace } from './plan.js';                       // what a place's author leaves to code: furniture, solids, doors, seats
+import { buildShire, stall, runestone } from './shire.js';       // Blockshire's own structures (its file: "shire")   // a place built of materials from code (its file: "matter": "code")
 import { createLevels } from './levels.js';
 import { buildShip, buildDock, buildBoat, netMaterial } from './ship.js';
 import { buildCog } from './cog.js';
@@ -105,8 +110,9 @@ function gate(gt, [c, , , alongX], f, ground, M, group, lights) {
   for (const s of [-1, 1]) {
     const lw = half - 0.05, lk = kit(), n = Math.max(3, Math.round(lw / 0.22));
     for (let i = 0; i < n; i++) lk.box(lw / n - 0.012, 2.6, 0.07, M.planks, -s * (i + 0.5) * lw / n, 0, 0);
-    for (const y of [-0.85, 0.85]) lk.box(lw - 0.1, 0.16, 0.05, M.timber, -s * lw / 2, y, -0.06);
-    lk.box(0.12, Math.hypot(lw, 1.7) - 0.1, 0.045, M.timber, -s * lw / 2, 0, -0.06, 0, 0, s * Math.atan2(lw - 0.1, 1.7));
+    // (the brace half as thick as the battens it crosses: its face is not theirs)
+    for (const y of [-0.85, 0.85]) lk.box(lw - 0.1, 0.16, 0.07, M.timber, -s * lw / 2, y, -0.07);
+    lk.box(0.12, Math.hypot(lw, 1.7) - 0.1, 0.04, M.timber, -s * lw / 2, 0, -0.055, 0, 0, s * Math.atan2(lw - 0.1, 1.7));
     const leaf = lk.build(); const hingeY = hAt(s * (P - 0.25), -0.1);
     leaf.position.set(s * (P - 0.3), hingeY + 1.45, -0.05); leaf.rotation.y = -s * 1.25; G.add(leaf);
   }
@@ -127,8 +133,9 @@ function gate(gt, [c, , , alongX], f, ground, M, group, lights) {
 // ------------------------------------------------------------------------------------------------------ props
 // A cloth (tent side, wagon cover, banner): a sheet through the points fn(u, v) (u, v from 0 to 1), t thick: two
 // faces, one to each side (a single skin would be gone from behind). out: roughly where its outside looks (which
-// face is the front); flat: every normal is out itself (a sheet that runs to a point has none of its own there).
-function clothG(fn, nu, nv, t, m, out, flat = false) {
+// face is the front); flat: every normal is out itself (a sheet that runs to a point has none of its own there);
+// one: a single skin (for a material that shows both its sides: a net).
+function clothG(fn, nu, nv, t, m, out, flat = false, one = false) {
   const P = [], N = [], k = K(m), e = 1e-3, o = out.clone().normalize();
   // which way round the sheet runs: its normals (and its faces) are turned so that the front looks where out says
   const turn = fn(0.5 + e, 0.5).sub(fn(0.5 - e, 0.5)).cross(fn(0.5, 0.5 + e).sub(fn(0.5, 0.5 - e))).dot(o) < 0;
@@ -148,7 +155,7 @@ function clothG(fn, nu, nv, t, m, out, flat = false) {
     uv.push(i / nu * W * k, j / nv * H * k); uvw.push(i / nu, j / nv);
   };
   const tri = (a, b, c2, s) => { for (const [i, j] of (s > 0) !== turn ? [a, b, c2] : [a, c2, b]) vtx(i, j, s); };
-  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) for (const s of [1, -1]) {
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) for (const s of one ? [1] : [1, -1]) {
     tri([i, j], [i + 1, j], [i + 1, j + 1], s); tri([i, j], [i + 1, j + 1], [i, j + 1], s);
   }
   const g = new THREE.BufferGeometry();
@@ -187,7 +194,7 @@ function bannerMaterial(base) {
 // a net hung over its rack to dry: a sheet of mesh from the rail down, moved as the banners are (by the wind alone)
 function netCloth(o, mat) {
   o.updateMatrixWorld(true);
-  const g = clothG((u, v) => new THREE.Vector3(-1.2 + 2.4 * u, 1.7 - 1.35 * v * (1 - 0.1 * Math.sin(Math.PI * u)), 0.05 + 0.12 * v), 8, 6, 0.006, mat, new THREE.Vector3(0, 0, 1), true);
+  const g = clothG((u, v) => new THREE.Vector3(-1.2 + 2.4 * u, 1.7 - 1.35 * v * (1 - 0.1 * Math.sin(Math.PI * u)), 0.05 + 0.12 * v), 8, 6, 0, mat, new THREE.Vector3(0, 0, 1), true, true);
   g.applyMatrix4(o.matrixWorld);
   const n = g.attributes.position.count, aT = new Float32Array(n), aW = new Float32Array(n * 4);
   const ax = new THREE.Vector3(0, 0, 1).transformDirection(o.matrixWorld), root = new THREE.Vector3().setFromMatrixPosition(o.matrixWorld);
@@ -232,7 +239,7 @@ async function rockMaterial(contentBase) {
 // disc): nothing grows there. The bake's solids are its own; these are the same measures.
 export const PROP_GROUND = { barrel: [0.4, 0.4], crate: [0.5, 0.5], cart: [1.05, 0.75], haystack: [1.1, 1.1], logpile: [1.45, 0.65],
   net_rack: [1.3, 0.25], crab_pot: 0.4,
-  tent: [1.65, 1.8], wagon: [1.05, 2.9, -0.85], tower: [2.3, 2.3], mine_mouth: [4.6, 2.9, 1.9], standing_stone: 0.55, signpost: 0.22, banner: 0.18 };
+  tent: [1.65, 1.8], wagon: [1.05, 2.9, -0.85], tower: [2.3, 2.3], mine_mouth: [4.6, 2.9, 1.9], standing_stone: 0.55, signpost: 0.22, banner: 0.18, stall: [1.45, 0.95], runestone: 0.7 };
 const unknownProps = new Set();
 function prop(p, M, seed) {
   const k = kit(), R = rng(seed);
@@ -245,13 +252,14 @@ function prop(p, M, seed) {
       break;
     case 'crate': {   // planks and a frame of battens round every edge
       const s = 0.78;
-      k.box(s - 0.04, s - 0.04, s - 0.04, M.planks, 0, s / 2, 0);
+      // (the uprights whole, the battens round top and bottom butt between them: at a corner no three lie in each other)
+      k.box(s - 0.07, s - 0.07, s - 0.07, M.planks, 0, s / 2, 0);
       for (const [a, b] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
         k.box(0.07, s, 0.07, M.timber, a * (s / 2 - 0.03), s / 2, b * (s / 2 - 0.03));
-        k.box(s, 0.07, 0.07, M.timber, 0, s / 2 + a * (s / 2 - 0.03), b * (s / 2 - 0.03));
-        k.box(0.07, 0.07, s, M.timber, a * (s / 2 - 0.03), s / 2 + b * (s / 2 - 0.03), 0);
+        k.box(s - 0.13, 0.07, 0.07, M.timber, 0, s / 2 + a * (s / 2 - 0.035), b * (s / 2 - 0.03));
+        k.box(0.07, 0.07, s - 0.13, M.timber, a * (s / 2 - 0.03), s / 2 + b * (s / 2 - 0.035), 0);
       }
-      k.box(0.05, s * 1.3, 0.05, M.timber, 0, s / 2, s / 2 + 0.005, 0, 0, Math.PI / 4);
+      k.box(0.05, s * 1.3, 0.06, M.timber, 0, s / 2, s / 2 + 0.005, 0, 0, Math.PI / 4);   // (a slanting batten over one side, proud of the frame)
       break;
     }
     case 'barrel': barrelG(k, M, 0, 0, 0); break;
@@ -266,8 +274,9 @@ function prop(p, M, seed) {
       k.put(latheG([[0.46, 0], [0.42, 0.06], [0.34, 0.16], [0.31, 0.4], [0.3, 0.58]], M.bark, 12), M.bark, 0, 0, 0);
       k.put(discG(0.3, M.ends, 12), M.ends, 0, 0.58, 0, -Math.PI / 2);
       if (p.axe) {   // the axe, bitten into the top
-        k.box(0.04, 0.08, 0.75, M.timber, 0.05, 0.86, 0.12, -0.75);
-        k.box(0.03, 0.17, 0.2, M.iron, 0.05, 0.63, -0.08, -0.75);
+        const c = Math.cos(0.75), sn = Math.sin(0.75), s = 0.1 + 0.29;   // (the helve stands on the head's upper end: 0.58 long from there)
+        k.box(0.04, 0.17, 0.2, M.iron, 0.05, 0.63, -0.08, -0.75);
+        k.box(0.03, 0.05, 0.58, M.timber, 0.05, 0.63 + 0.032 * c + s * sn, -0.08 - 0.032 * sn + s * c, -0.75);
       }
       break;
     case 'haystack': {
@@ -281,10 +290,11 @@ function prop(p, M, seed) {
       k.box(2.2, 0.08, 1.2, M.planks, 0, BY, 0);
       for (const s of [-1, 1]) {
         k.box(2.4, 0.1, 0.1, M.timber, 0.05, BY - 0.09, s * 0.45);
-        for (const y of [0.18, 0.4]) k.box(2.2, 0.1, 0.045, M.planks, 0, BY + y, s * 0.6);
-        for (const x of [-1.05, -0.35, 0.35, 1.05]) k.box(0.07, 0.52, 0.07, M.timber, x, BY + 0.24, s * 0.63);
+        // (the stakes stand against the bed's edge, the side boards against the stakes inside, the tail board between the side boards)
+        for (const y of [0.18, 0.4]) k.box(2.2, 0.1, 0.045, M.planks, 0, BY + y, s * 0.5775);
+        for (const x of [-1.05, -0.35, 0.35, 1.05]) k.box(0.07, 0.54, 0.07, M.timber, x, BY + 0.23, s * 0.635);
       }
-      k.box(0.045, 0.3, 1.2, M.planks, -1.08, BY + 0.2, 0);
+      k.box(0.045, 0.3, 1.11, M.planks, -1.08, BY + 0.19, 0);
       k.log(0.05, M.iron, 0.15, 0.55, -0.85, 0.15, 0.55, 0.85, 8);
       for (const s of [-1, 1]) {
         const z = s * 0.78;
@@ -357,7 +367,7 @@ function prop(p, M, seed) {
         while (px > 20 && x.measureText(t).width > 480) { px -= 4; x.font = `bold ${px}px Georgia, serif`; }
         x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#20140a'; x.fillText(t, 256, 50);
         const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-        const mat = new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.4, roughness: 1 });
+        const mat = new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.4, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 });   // (written on the board: drawn as lying on it at every distance)
         const arm = new THREE.Group(); arm.position.y = y; arm.rotation.y = ry;
         for (const s of [1, -1]) {   // read from both sides
           const w = new THREE.Mesh(new THREE.PlaneGeometry(0.94, 0.176), mat); w.position.set(0.5, 0, 0.096 + s * 0.0185); if (s < 0) w.rotation.y = Math.PI; w.receiveShadow = true; arm.add(w);
@@ -401,10 +411,14 @@ function prop(p, M, seed) {
     case 'mine_mouth': {   // a timbered way into the rock (it opens towards +z): a dark recess 3 m deep, rock about and over it
       k.frame(0, 0, 0, Math.PI, () => {   // (built with its mouth at +z; a thing's own front is -z, as a house's door)
       const D = M.dark, Rk = M.rock, sd = Math.abs(Math.floor((p.pos ? p.pos[0] * 3.7 + p.pos[1] * 9.1 : seed))) % 991 + 1;
-      k.box(2.72, 0.06, 3.0, M.planks, 0, 0.03, -1.5);
-      for (const s of [-1, 1]) { k.box(0.9, 3.9, 3.4, Rk, s * 1.85, 1.45, -1.7); k.box(0.04, 2.56, 3.0, D, s * 1.38, 1.28, -1.5); }
-      k.box(4.6, 0.8, 3.4, Rk, 0, 3.0, -1.7); k.box(2.72, 0.04, 3.0, D, 0, 2.58, -1.5);
-      k.box(4.6, 3.9, 0.4, Rk, 0, 1.45, -3.2); k.box(2.72, 2.56, 0.04, D, 0, 1.28, -2.98);
+      k.box(2.72, 0.06, 2.96, M.planks, 0, 0.03, -1.48);
+      // the rock about the way in: one body (an arch 3 m deep), the back wall behind it; the dark lining stands in it,
+      // its sides beside the floor, its top on them, its back behind all three
+      k.put(prismG([[-2.3, -0.5], [-1.4, -0.5], [-1.4, 2.6], [1.4, 2.6], [1.4, -0.5], [2.3, -0.5], [2.3, 3.4], [-2.3, 3.4]], 3.0, Rk), Rk, 0, 0, -1.5);
+      k.box(4.6, 3.9, 0.4, Rk, 0, 1.45, -3.2);
+      for (const s of [-1, 1]) k.box(0.04, 2.56, 2.96, D, s * 1.38, 1.28, -1.48);
+      k.box(2.8, 0.04, 2.96, D, 0, 2.58, -1.48);
+      k.box(2.8, 2.6, 0.04, D, 0, 1.3, -2.98);
       for (const s of [-1, 1]) k.put(rockGeometry(sd + (s > 0 ? 1 : 2), 3, [1.1, 3.4, 1.6]), Rk, s * 3.15, -0.4, -1.3);
       k.put(rockGeometry(sd + 3, 3, [2.6, 1.3, 1.5]), Rk, 0, 3.2, -1.5);
       k.put(rockGeometry(sd + 4, 3, [3.0, 3.6, 1.0]), Rk, 0, -0.4, -4.4);
@@ -462,10 +476,12 @@ function prop(p, M, seed) {
       for (const s of [-1, 1]) k.log(0.016, M.timber, s * 0.33, 0.04, -0.36, s * 0.33, 0.04, 0.36, 4);
       k.log(0.016, M.timber, 0, 0.36, -0.36, 0, 0.36, 0.36, 4);
       for (let x = -0.28; x <= 0.281; x += 0.14) k.box(0.08, 0.02, 0.74, M.planks, x, 0.02, 0);
-      k.put(new THREE.CylinderGeometry(0.325, 0.325, 0.7, 10, 1, true, Math.PI / 2, Math.PI), M.net, 0, 0.03, 0, Math.PI / 2);
+      k.put(new THREE.CylinderGeometry(0.35, 0.35, 0.7, 10, 1, true, Math.PI / 2, Math.PI), M.net, 0, 0.03, 0, Math.PI / 2);   // (lying on the hoops and laths)
       k.log(0.012, M.sack, 0.1, 0.36, 0, 0.45, 0.02, 0.2, 4);
       break;
     }
+    case 'stall': stall(k, M, R, p); break;                               // (shire.js)
+    case 'runestone': for (const e of runestone(k, M, R, p)) extras.push(e); break;
     default:
       if (!unknownProps.has(p.kind)) { unknownProps.add(p.kind); console.warn('prop kind not known, left out:', p.kind); }
       return null;
@@ -645,7 +661,7 @@ const MERGE_CELL = 64;
 function mergeFixed(group, doors) {
   const moving = new Set();
   for (const d of doors) for (const l of d.leaves || []) l.g.traverse(o => moving.add(o));
-  const sets = new Map(), throwers = new Map();   // (throwers: which side the sun sees of them, and the cell -> the joined meshes that throw a shadow)
+  const sets = new Map(), throwers = new Map(), joined = [];   // (throwers: which side the sun sees of them, and the cell -> the joined meshes that throw a shadow)
   const mid = new THREE.Vector3(), cellOf = (o) => {
     const ge = o.geometry; if (!ge.boundingBox) ge.computeBoundingBox();
     ge.boundingBox.getCenter(mid).applyMatrix4(o.matrixWorld);
@@ -671,7 +687,7 @@ function mergeFixed(group, doors) {
     const mesh = new THREE.Mesh(merged, list[0].material);
     mesh.castShadow = list[0].castShadow; mesh.receiveShadow = list[0].receiveShadow; mesh.matrixAutoUpdate = false;
     for (const o of list) o.parent.remove(o);
-    group.add(mesh); mesh.updateMatrixWorld(true);
+    group.add(mesh); mesh.updateMatrixWorld(true); joined.push(mesh);
     const m = mesh.material;
     if (mesh.castShadow && !m.alphaTest && !mesh.customDepthMaterial) {
       const side = m.shadowSide ?? m.side, tk = side + '|' + cellOf(mesh);
@@ -681,7 +697,9 @@ function mergeFixed(group, doors) {
   }
   // The shadow picture asks for the shape alone, not for what a thing is made of: all that was joined above throws
   // its shadow as one mesh (one for each side the sun may see), instead of one draw call per material there too.
-  // That mesh is drawn into the picture itself as well, writing nothing (three.js has no mesh for the shadow alone).
+  // It is shown for the shadow picture alone (shadowPass, as the trees' throwers: flora.js); not drawn into the
+  // picture or the mirror, where it would write nothing.
+  const shades = [];
   for (const list of throwers.values()) {
     if (list.length < 2) continue;
     const side = list[0].material.shadowSide ?? list[0].material.side;
@@ -695,7 +713,69 @@ function mergeFixed(group, doors) {
     shade.castShadow = true; shade.matrixAutoUpdate = false;
     for (const o of list) o.castShadow = false;
     group.add(shade); shade.updateMatrixWorld(true);
+    shade.visible = false; shades.push(shade);
   }
+  // and the joined meshes of a cell, whatever their material, into one (atlas.js: the pictures in texture arrays)
+  try { joinMaterials(group, joined, cellOf); } catch (e) { console.warn('places: materials not joined', e); }
+  return shades;
+}
+
+// --------------------------------------------------------------------------------------------- out of sight
+// A thing too small to be seen from where the eye is, is not drawn at all: not into the picture, not into the
+// shadow, not into the water's mirror (all of them draw layer 0 only; the thing is put on layer 31 meanwhile).
+// It goes beyond SIGHT_K times its size (the radius of its hull), at least SIGHT_MIN metres off: a cup 120 m, a
+// barrel 70 m.., a joined cell of a place (tens of metres) never. What glows (windows, fires, halos) is seen from
+// farther at night: at least SIGHT_GLOW. Its own visible flag is left alone (candles, flames and windows switch that
+// themselves); the places' things stand still (doors and flames move a little, within their hull).
+// The water's mirror (half the picture's size, rippled) shows the small sooner: beyond MIRROR_K times its size (at
+// least MIRROR_MIN off) a thing is on layer SIGHT_MAIN only, which the picture's camera sees (and so the shadow),
+// the mirror's not. Nothing is ever looked for along a ray this far off (no raycaster here: layer 0 near the eye).
+const SIGHT_K = 120, SIGHT_MIN = 60, SIGHT_GLOW = 450, SIGHT_OFF = 31;
+export const SIGHT_MAIN = 30;
+const MIRROR_K = 40, MIRROR_MIN = 40;
+// a fire's sparks and smoke: [as far as the picture shows them, as far as the mirror does] (metres)
+const PARTICLES = { sparks: [90, 40], smoke: [450, 150] };
+function sightCull(group) {
+  const list = [], c = new THREE.Vector3(), s = new THREE.Vector3();
+  group.updateMatrixWorld(true);
+  group.traverse(o => {
+    if (!(o.isMesh || o.isSprite || o.isPoints)) return;
+    // a fire's sparks and smoke (drawn without a hull: they rise out of it): sparks are seen near, smoke from afar
+    if (o.frustumCulled === false) {
+      const n = o.isPoints && o.material && o.material.name, d = n === 'sparks' ? PARTICLES.sparks : n === 'smoke' ? PARTICLES.smoke : null;
+      if (!d) return;
+      o.getWorldPosition(c);
+      list.push({ o, x: c.x, y: c.y, z: c.z, f2: d[0] * d[0], m2: d[1] * d[1], state: 0 });
+      return;
+    }
+    let r;
+    if (o.isSprite) { o.getWorldPosition(c); s.setFromMatrixScale(o.matrixWorld); r = Math.max(s.x, s.y) / 2; }
+    else {
+      const b = o.isInstancedMesh ? (o.computeBoundingSphere(), o.boundingSphere) : (o.geometry.boundingSphere || (o.geometry.computeBoundingSphere(), o.geometry.boundingSphere));
+      c.copy(b.center).applyMatrix4(o.matrixWorld); r = b.radius * o.matrixWorld.getMaxScaleOnAxis();
+    }
+    const m = Array.isArray(o.material) ? o.material[0] : o.material;
+    const glows = o.isSprite || o.isPoints || (m && (m.blending === THREE.AdditiveBlending || (m.emissive && (m.emissive.r + m.emissive.g + m.emissive.b) > 0.05) || /fire|flame|ember|glow/i.test(m.name || '')));
+    const far = Math.max(SIGHT_MIN, r * SIGHT_K, glows ? SIGHT_GLOW : 0);
+    if (!(far < 3000)) return;   // seen from anywhere one can see it from (and a hull that is not a number)
+    const mir = Math.min(far, Math.max(MIRROR_MIN, r * MIRROR_K, glows ? SIGHT_GLOW : 0));
+    list.push({ o, x: c.x, y: c.y, z: c.z, f2: far * far, m2: mir * mir, state: 0 });
+    if (o.castShadow) shadowWhereSeen(o, c, r);   // seen.js: no shadow from what stands behind the camera
+  });
+  let i = 0;
+  const step = Math.ceil(list.length / 8);   // a slice each frame: the whole list in 8 frames
+  return {
+    count: list.length,
+    update(eye) {
+      for (let k = 0; k < step && list.length; k++, i = (i + 1) % list.length) {
+        const e = list[i], dx = e.x - eye.x, dy = e.y - eye.y, dz = e.z - eye.z, d2 = dx * dx + dy * dy + dz * dz;
+        const state = d2 > e.f2 ? 2 : d2 > e.m2 ? 1 : 0;   // 0 everywhere, 1 not in the mirror, 2 nowhere
+        if (state !== e.state) { e.state = state; e.o.layers.set(state === 2 ? SIGHT_OFF : state === 1 ? SIGHT_MAIN : 0); }
+      }
+    },
+    get hidden() { let n = 0; for (const e of list) if (e.state === 2) n++; return n; },
+    get unmirrored() { let n = 0; for (const e of list) if (e.state === 1) n++; return n; },
+  };
 }
 
 export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
@@ -712,7 +792,7 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
     material(B, 'thatch', 2.0, { roughness: 1, color: new THREE.Color(1.9, 1.55, 1.0) }),
     material(B, 'stone', 1.6, { color: new THREE.Color(1.35, 1.32, 1.28) }), material(B, 'bark', 1.2, { color: new THREE.Color(1.35, 1.3, 1.2) }),
     material(B, 'plaster', 2.0, { color: new THREE.Color(0.95, 0.85, 0.7), roughness: 1 })]);
-  const M = {
+  let M = {
     timber, planks, thatch, stone, bark, plaster, walls: planks,
     ends: tinted(timber, new THREE.Color(2.1, 1.75, 1.3)),                                           // end grain of cut logs
     char: tinted(bark, new THREE.Color(0.22, 0.19, 0.17), { roughness: 1 }),                          // charred wood
@@ -728,6 +808,7 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
     return cloths.get(color);
   };
   let rockLoaded = false;
+  const M0 = M; let MC;   // the materials from the pictures; those from code (matter.js), made when the first place asks for them
   const group = new THREE.Group(); scene.add(group);
   const lights = [], tickers = [], solids = [], npcs = [], doors = [], rooms = [], candles = [], dummies = [], benches = [];   // rooms: the houses' insides
   const ships = [], floaters = []; let seaAt = null, netMat = null, shipT = 0;   // the ships (ship.js); boats afloat; how high the sea stands at a spot (water.js)
@@ -754,12 +835,14 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
   };
   for (const id of list) {
     let p = null;
-    try { const r = await fetch(`${contentBase}/core/places/${id}.json`); if (r.ok) p = await r.json(); } catch (e) { p = null; }
+    try { const r = await fetch(`${contentBase}/core/places/${id}.json`); if (r.ok) p = completePlace(await r.json(), { G: ground.planHeight, sea: ground.meta.sea }); } catch (e) { console.warn('place', id, e); p = null; }
     if (!p) { console.warn('place not there:', id); continue; }
+    if (p.matter === 'code' && MC === undefined) { MC = codeMaterials(); if (MC && rockLoaded) MC.rock = M0.rock; }
+    M = (p.matter === 'code' && MC) || M0;
     const bare = [];   // where no grass grows: [cx, cz, hx, hz, deg] boxes and [cx, cz, r] discs
     if (!rockLoaded && (p.props || []).some(q => q && (q.kind === 'standing_stone' || q.kind === 'mine_mouth'))) {
       rockLoaded = true;
-      try { M.rock = await rockMaterial(contentBase); } catch (e) { console.warn('rock material', e); }
+      try { M0.rock = await rockMaterial(contentBase); if (MC) MC.rock = M0.rock; } catch (e) { console.warn('rock material', e); }
     }
     const [ox, oz] = p.origin || [0, 0];
     levels.add(p, ox, oz);
@@ -777,6 +860,7 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
       }
       const o = k.build ? k.build() : null; if (o) group.add(o);
     }
+    if (p.shire) { try { const k = kit(); buildShire(p, ox, oz, M, ground, k, bare, rng(733)); if (!k.empty) group.add(k.build()); } catch (e) { console.warn('shire', p.id, e); } }
     ground.paintEarth && ground.paintEarth(p.paths, ox, oz);
     try { buildCity(p, ox, oz, M, lights, ground, group, bare, tickers, (o, col) => { if (!banners.has(col)) banners.set(col, bannerMaterial(M.cloth(col))); group.add(bannerCloth(o, banners.get(col))); }); } catch (e) { console.warn('city', p.id, e); }   // city.js
     try { const hs = { solids: [], bare, tickers }; buildHalls(p, ox, oz, M, lights, ground, group, scene, hs); for (const o of hs.solids) fixed.push(o); } catch (e) { console.warn('halls', p.id, e); }   // halls.js: town hall, guild, stables, windmill, rail fence
@@ -892,7 +976,9 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
   } : null;
   // nothing of a place moves (but doors and fires, which do so themselves): no matrix work each frame
   group.updateMatrixWorld(true);
-  mergeFixed(group, doors);
+  const shades = mergeFixed(group, doors);
+  let shadeOn = false;
+  const sight = sightCull(group);   // what is too small to be seen from the eye is not drawn (after the joining: the joined go by their own size)
   // where the lights stand, for lamps.js; each source its own moment to be lit (lanterns first) and its own flicker
   for (const c of candles) c.world = c.house.localToWorld(c.at.clone());
   const rows = [];
@@ -918,7 +1004,7 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
   const refit = () => { solids.length = 0; solids.push(...fixed); for (const d of doors) if (!d.open) solids.push(d.solid); };
   refit();
   return {
-    solids, npcs, doors, seats, stores, dummies, clips, mask, levels, ids: list, ships,
+    solids, npcs, doors, seats, stores, dummies, clips, mask, levels, ids: list, ships, sight,
     /** how high the sea stands over its level at a spot now (water.js): what floats rides on it */
     setSea(fn) { seaAt = fn; },
     /** the bench the camera looks at (the sight line within 0.6 m of a point 0.8 m above its place), within reach, or null */
@@ -1022,8 +1108,11 @@ export async function loadPlaces(contentBase, ground, scene, say = () => {}) {
     },
     /** for the fire's sparks and smoke: how big a point is on this screen */
     setRenderer(r) { renderer = r; },
+    /** the joined shadow throwers: shown for the shadow picture only (on before it, off after the frame) */
+    shadowPass(on) { if (on === shadeOn) return; shadeOn = on; for (const m of shades) m.visible = on; },
     /** t: seconds; night: 0 day .. 1 full night (the sky's darkness, dark weather a little); hour: of the game day */
     update(t, night = 0, hour = 12, eye = null) {
+      if (eye) sight.update(eye);
       for (const f of tickers) f(t, renderer);
       // the ships on the swell, the boats on the waves (a boat is light: it follows the water under it at once)
       const sdt = Math.min(0.1, Math.max(0, t - (shipT || t))); shipT = t;

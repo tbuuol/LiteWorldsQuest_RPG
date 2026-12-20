@@ -4,11 +4,18 @@
 // capsule only until the person is put together.
 
 import * as THREE from 'three';
+import { castShadows } from './seen.js';
 import { personFor, createBody } from './figure.js';
 import { createCreatures } from './creatures.js';
 
 const DELAY = 120;
+// the villagers and the players are people built from code (people.js); ?people=kit shows them from the kit as before
+import { CODE_PEOPLE } from './people.js';
 const FIGURE_NEAR = 70;     // closer than this a baked figure is drawn and moved; farther the mixer rests
+// A figure throws its shadow only where it could be seen: within SHADOW_SEEN metres of the picture's view (its
+// shadow falls a few metres, longer at a low sun); one behind the camera or off to the side draws none (each part of
+// a body is a draw in the shadow picture: twenty villagers round about were some 150 draws a frame)
+const SHADOW_SEEN = 10;
 
 function figure(hue) {
   const g = new THREE.Group();
@@ -30,6 +37,7 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
   const seats = (places && places.seats) || [], stores = (places && places.stores) || [];
   const nearest = (list, x, z, d) => { let best = null; for (const s of list) { const e = Math.hypot(s.x - x, s.z - z); if (e < d) { d = e; best = s; } } return best; };
   const all = new Map();   // id -> {obj, tag, samples, label, body}
+  let view = null, vm = null, seen = null;   // the picture's view, for the shadows (castShadows)
   const creatures = createCreatures(contentBase, camera);   // the beasts' bodies (creatures.js)
   const loading = new Set();   // figures still coming (the curtain waits for them)
   let loaded = 0, lastNow = 0;
@@ -89,7 +97,7 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
     const npc = r.npc;
     const n = (r.dressing = (r.dressing || 0) + 1);
     // (a foe is no villager of the place: rolled from its figure's name, dressed as the house says)
-    const pr = personFor(contentBase, m, npc ? (npcDefs.get(m.figure) || { id: m.figure || String(m.id), seed: m.figure || String(m.id), wear: m.wear }) : null).then(g => {
+    const pr = personFor(contentBase, m, npc ? (npcDefs.get(m.figure) || { id: m.figure || String(m.id), seed: m.figure || String(m.id), wear: m.wear }) : null, (!npc || (!r.foe && !r.beast)) && CODE_PEOPLE).then(g => {
       if (!g || all.get(m.id) !== r || n !== r.dressing) return;
       // villagers' yaw faces them (atan2(dx, dz)); a player's yaw is where its camera looks (-Z): turned round
       const body = createBody(g, { yawBase: npc ? 0 : Math.PI, own: true, faceLook: !npc, arms: !npc });
@@ -227,6 +235,7 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
     talking(id, ms = 5000) { const r = all.get(id); if (r) r.talkUntil = performance.now() + ms; },
     update(now, dt = 0.016) {
       const t = now - DELAY - (ahead || 0);   // on the house's clock (the samples' t)
+      if (!view) { view = new THREE.Frustum(); vm = new THREE.Matrix4(); seen = new THREE.Sphere(new THREE.Vector3(), SHADOW_SEEN); }
       // the places below move by the clock: so does the speed the bodies measure (dt is capped)
       const span = Math.min(1, (now - (lastNow || now)) / 1000); lastNow = now;
       creatures.frame();
@@ -234,6 +243,7 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
         const s = sinking[i]; s.t += span;
         if (s.t >= SINK_S) { scene.remove(s.obj); sinking.splice(i, 1); } else s.obj.position.y = s.y - SINK * s.t / SINK_S;
       }
+      view.setFromProjectionMatrix(vm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       for (const r of all.values()) {
         const s = r.samples; if (!s.length) continue;
         let a = s[0], b = s[s.length - 1];
@@ -266,6 +276,8 @@ export function createRemotes(scene, camera, hudEl, contentBase, ground = null, 
               since, lift, seated: !!seat, kind: act === 14 ? nearest(stores, p.x, p.z, 1.6)?.kind : undefined }
             : { mode: sits ? 0 : b.anim & 7, air: !sits && (b.anim & 8) !== 0, talk: false, act, since, lift, head }, dt, span);
           else r.obj.position.copy(p);
+          const cast = near && view.intersectsSphere(seen.set(p, SHADOW_SEEN));
+          if (cast !== r.cast) { r.cast = cast; castShadows(r.obj, cast); }
           if (near && act === 13 && onCrank) { const a = r.body.crank(); if (a !== null) onCrank(a); }
         } else {
           r.obj.position.copy(p);

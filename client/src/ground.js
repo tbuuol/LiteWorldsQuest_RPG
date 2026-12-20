@@ -63,6 +63,14 @@ export async function loadGround(contentBase, say) {
     return tx >= tz ? a + (b - a) * tx + (d - b) * tz : a + (d - c) * tx + (c - a) * tz;
   }
   const inside = (x, z) => x >= x0 && x <= x1 && z >= z0 && z <= z1;
+  // the height as the place plans reckon with it (plan.js; the house: Ground::plan_height): straight between the four
+  // samples about the point, from the file's own centimetres
+  const cm = (ix, iz) => base + Math.round((H[iz * nx + ix] - base) * 100) / 100.0;
+  function planHeight(x, z) {
+    const fx = (x - x0) / step, fz = (z - z0) / step;
+    const ix = Math.min(Math.max(Math.trunc(fx), 0), nx - 2), iz = Math.min(Math.max(Math.trunc(fz), 0), nz - 2), tx = fx - ix, tz = fz - iz;
+    return (cm(ix, iz) * (1 - tx) + cm(ix + 1, iz) * tx) * (1 - tz) + (cm(ix, iz + 1) * (1 - tx) + cm(ix + 1, iz + 1) * tx) * tz;
+  }
 
   // material weights per sample, two RGBA textures (grass forest dirt moss | rock road sand -)
   say('Painting the land…');
@@ -225,9 +233,10 @@ export async function loadGround(contentBase, say) {
         }`);
   };
 
-  // one tile at a level of detail (step 2, 4, 8 or 16 m), with a skirt against cracks between levels
+  // one tile at a level of detail: TILE << lod metres wide, a sample every step << lod (2, 4, 8 m): every tile has
+  // the same 33 x 33 points, the farther the wider; with a skirt against cracks between levels
   function buildTile(tx, tz, lod) {
-    const s = step << lod, n = TILE / s + 1, ox = x0 + tx * TILE, oz = z0 + tz * TILE;
+    const s = step << lod, n = TILE / step + 1, ox = x0 + tx * TILE, oz = z0 + tz * TILE;
     const pos = [], nor = [], ind = [];
     const sample = (x, z) => height(x, z);
     const normalAt = (x, z) => {
@@ -256,51 +265,92 @@ export async function loadGround(contentBase, say) {
       const a = edge[k], b = edge[k + 1], c = first + k, d = first + k + 1;
       ind.push(a, b, c, b, d, c, a, c, b, b, c, d);   // both sides: a skirt is seen from wherever the crack is
     }
+    return { pos: new Float32Array(pos), nor: new Float32Array(nor), ind: new Uint16Array(ind) };
+  }
+
+  // the tiles of one field (TOP_LOD's square) joined into one mesh: one draw for the field, not one per tile
+  function joinField(parts) {
+    let nv = 0, ni = 0;
+    for (const t of parts) { nv += t.pos.length / 3; ni += t.ind.length; }
+    const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), ind = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+    let v = 0, i = 0;
+    for (const t of parts) {
+      pos.set(t.pos, v * 3); nor.set(t.nor, v * 3);
+      for (let k = 0; k < t.ind.length; k++) ind[i + k] = t.ind[k] + v;
+      v += t.pos.length / 3; i += t.ind.length;
+    }
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-    g.setIndex(ind);
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    g.setIndex(new THREE.BufferAttribute(ind, 1));
     g.computeBoundingSphere();
     const m = new THREE.Mesh(g, material);
     m.receiveShadow = true;
     m.matrixAutoUpdate = false;
+    m.updateMatrix();
     return m;
   }
 
   const group = new THREE.Group();
   const TX = Math.ceil((x1 - x0) / TILE), TZ = Math.ceil((z1 - z0) / TILE);
-  const tiles = new Map();   // "tx,tz" -> {lod, mesh}
+  const tiles = new Map();    // "lod,tx,tz" -> a tile's vertices (buildTile), kept while it is wanted
+  const fields = new Map();   // "qx,qz" -> {mesh, sig}: the drawn mesh of a field and which tiles it is made of
   let viewDist = 600, detail = 1, building = 0;
 
   // the sea and the rivers: water.js
 
   function lodFor(d) { return d < 260 ? 0 : d < 520 ? 1 : d < GROUND_REACH ? 2 : 3; }
 
-  // tiles near the player at the right detail, others dropped; a few new tiles per frame, so walking never stutters
+  // tiles near the player at the right detail, others dropped; a few new tiles per frame, so walking never stutters.
+  // A tree of tiles: the land in squares of TOP_LOD's size (256 m); a square is split in four while some of it is
+  // near enough to want a finer level. So near the player 64 m tiles, then 128 m, beyond 520 m 256 m ones: each a
+  // draw call (and again in the water's mirror), about a tenth of what one tile every 64 m out to 950 m was.
+  // And the tiles of a square are joined into one mesh (joinField): one draw per square. When a square wants other
+  // tiles (one walks), its mesh stays until all the new tiles are built and joined, so no hole opens meanwhile.
+  const TOP_LOD = 2;
+  const distTo = (px, pz, tx, tz, w) => {   // from the player to the nearest point of a square of tiles
+    const ax = x0 + tx * TILE, az = z0 + tz * TILE, bx = ax + w * TILE, bz = az + w * TILE;
+    return Math.hypot(Math.max(ax - px, 0, px - bx), Math.max(az - pz, 0, pz - bz));
+  };
   function update(px, pz, budget = 4) {
     building = 0;
-    const r = Math.ceil(viewDist / TILE), ctx = Math.floor((px - x0) / TILE), ctz = Math.floor((pz - z0) / TILE);
-    const want = new Map();
-    for (let tz = ctz - r; tz <= ctz + r; tz++) for (let tx = ctx - r; tx <= ctx + r; tx++) {
-      if (tx < 0 || tz < 0 || tx >= TX || tz >= TZ) continue;
-      const cx = x0 + (tx + 0.5) * TILE, cz = z0 + (tz + 0.5) * TILE, d = Math.hypot(cx - px, cz - pz) - TILE * 0.7;
-      if (d > viewDist) continue;
-      want.set(`${tx},${tz}`, [tx, tz, lodFor(Math.max(0, d)), d]);
+    const W = 1 << TOP_LOD, r = Math.ceil(viewDist / (TILE * W)) + 1;
+    const ctx = Math.floor((px - x0) / (TILE * W)), ctz = Math.floor((pz - z0) / (TILE * W));
+    const want = new Map(), wantField = new Map();
+    let keys;
+    const visit = (tx, tz, lod) => {
+      if (tx >= TX || tz >= TZ) return;
+      const w = 1 << lod, d = distTo(px, pz, tx, tz, w);
+      if (d > viewDist) return;
+      if (lod > 0 && lodFor(d) < lod) { const h = w >> 1; visit(tx, tz, lod - 1); visit(tx + h, tz, lod - 1); visit(tx, tz + h, lod - 1); visit(tx + h, tz + h, lod - 1); return; }
+      const k = `${lod},${tx},${tz}`;
+      want.set(k, [tx, tz, lod, d]); keys.push(k);
+    };
+    for (let qz = ctz - r; qz <= ctz + r; qz++) for (let qx = ctx - r; qx <= ctx + r; qx++) {
+      if (qx < 0 || qz < 0) continue;
+      keys = [];
+      visit(qx * W, qz * W, TOP_LOD);
+      if (keys.length) wantField.set(`${qx},${qz}`, keys);
     }
-    for (const [k, t] of tiles) if (!want.has(k)) { group.remove(t.mesh); t.mesh.geometry.dispose(); tiles.delete(k); }
-    const todo = [...want.values()].filter(([tx, tz, lod]) => { const t = tiles.get(`${tx},${tz}`); return !t || t.lod !== lod; })
-      .sort((a, b) => a[3] - b[3]);
-    for (const [tx, tz, lod] of todo) {
+    for (const k of tiles.keys()) if (!want.has(k)) tiles.delete(k);
+    for (const [fk, f] of fields) if (!wantField.has(fk)) { group.remove(f.mesh); f.mesh.geometry.dispose(); fields.delete(fk); }
+    const todo = [...want].filter(([k]) => !tiles.has(k)).sort((a, b) => a[1][3] - b[1][3]);
+    for (const [k, [tx, tz, lod]] of todo) {
       if (building >= budget) break;
-      const k = `${tx},${tz}`, old = tiles.get(k);
-      const mesh = buildTile(tx, tz, lod);
-      mesh.updateMatrix();
-      group.add(mesh);
-      if (old) { group.remove(old.mesh); old.mesh.geometry.dispose(); }
-      tiles.set(k, { lod, mesh });
+      tiles.set(k, buildTile(tx, tz, lod));
       building++;
     }
-    return todo.length - building;   // tiles still to build
+    let waiting = 0;
+    for (const [fk, ks] of wantField) {
+      const sig = ks.join(' '), f = fields.get(fk);
+      if (f && f.sig === sig) continue;
+      if (!ks.every(k => tiles.has(k))) { waiting++; continue; }
+      const mesh = joinField(ks.map(k => tiles.get(k)));
+      if (f) { group.remove(f.mesh); f.mesh.geometry.dispose(); }
+      group.add(mesh);
+      fields.set(fk, { mesh, sig });
+    }
+    return Math.max(todo.length - building, waiting);   // tiles still to build (and fields still to join)
   }
 
   // a place's paths and square become trodden earth (the dirt material), softly edged
@@ -334,7 +384,7 @@ export async function loadGround(contentBase, say) {
   const heightTex = new THREE.DataTexture(H, nx, nz, THREE.RedFormat, THREE.FloatType);
   heightTex.needsUpdate = true;
   return {
-    group, height, inside, meta, update, paintEarth, heightTex, means: colors.userData.means, weights: uniforms.tW0.value, weights2: uniforms.tW1.value,
+    group, height, planHeight, inside, meta, update, paintEarth, heightTex, means: colors.userData.means, weights: uniforms.tW0.value, weights2: uniforms.tW1.value,
     setViewDist(d) { viewDist = d; },
     setSoft(v) { uniforms.uSoft.value = v; },
     /** where the land is no ground and is not drawn (the places' holes: [x0, z0, x1, z1], at most eight) */
@@ -349,5 +399,6 @@ export async function loadGround(contentBase, say) {
     setWet(v) { uniforms.uWet.value = v; material.roughness = 0.92 - 0.35 * v; },
     setDetail(on) { const v = on ? 1 : 0; if (v !== detail) { detail = v; material.defines.DETAIL = v; material.needsUpdate = true; } },
     get tileCount() { return tiles.size; },
+    get fieldCount() { return fields.size; },
   };
 }

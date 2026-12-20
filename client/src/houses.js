@@ -11,9 +11,10 @@
 // A house's own frame: x across, z from the door (-z) to the back (+z); furniture faces +z in its own frame.
 
 import * as THREE from 'three';
-import { tinted, boxG, cylG, latheG, discG, stoneG, rng, kit, halo, row, barrelG, flameMaterial, flameSprite } from './build.js';
+import { tinted, boxG, prismG, cylG, latheG, discG, stoneG, rng, kit, halo, row, barrelG, flameMaterial, flameSprite } from './build.js';
 
 const FLOOR = 0.12;
+import { frameWalls, frameGable, dragonHead, louver } from './shire.js';   // Blockshire's own: framed walls, carved heads
 
 // ------------------------------------------------------------------------------------------- shared materials
 let fringeTex = null;
@@ -97,11 +98,12 @@ function candle(k, M, glow, x, y, z) {
   if (k.flames) k.flames.push({ p: k.where(x, y + 0.19, z), g: k.group });   // the flame just over the wick
 }
 function crate(k, M, s = 0.78, y0 = 0) {
-  k.box(s - 0.04, s - 0.04, s - 0.04, M.planks, 0, y0 + s / 2, 0);
+  // (the uprights whole, the battens round top and bottom butt between them: at a corner no three lie in each other)
+  k.box(s - 0.07, s - 0.07, s - 0.07, M.planks, 0, y0 + s / 2, 0);
   for (const [a, b] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
     k.box(0.07, s, 0.07, M.timber, a * (s / 2 - 0.03), y0 + s / 2, b * (s / 2 - 0.03));
-    k.box(s, 0.07, 0.07, M.timber, 0, y0 + s / 2 + a * (s / 2 - 0.03), b * (s / 2 - 0.03));
-    k.box(0.07, 0.07, s, M.timber, a * (s / 2 - 0.03), y0 + s / 2 + b * (s / 2 - 0.03), 0);
+    k.box(s - 0.13, 0.07, 0.07, M.timber, 0, y0 + s / 2 + a * (s / 2 - 0.035), b * (s / 2 - 0.03));
+    k.box(0.07, 0.07, s - 0.13, M.timber, a * (s / 2 - 0.03), y0 + s / 2 + b * (s / 2 - 0.035), 0);
   }
 }
 function jug(k, M, R, x, y, z) {   // a pot, a jug or a bowl
@@ -125,7 +127,7 @@ function tableTop(k, M, R, glow, L, W, H) {   // what lies on a table: plates, m
 function table(k, M, R, glow, L, W, H = 0.78) {
   for (let i = 0; i < 3; i++) k.box(L, 0.06, W / 3 - 0.012, M.planks, 0, H - 0.03, (i - 1) * W / 3);
   for (const [a, b] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) k.box(0.12, H - 0.06, 0.12, M.timber, a * (L / 2 - 0.16), (H - 0.06) / 2, b * (W / 2 - 0.12));
-  k.box(L - 0.3, 0.08, 0.07, M.timber, 0, 0.2, 0);
+  k.box(L - 0.39, 0.08, 0.07, M.timber, 0, 0.2, 0);   // (the long strut butts between the two short ones)
   for (const a of [-1, 1]) k.box(0.07, 0.08, W - 0.24, M.timber, a * (L / 2 - 0.16), 0.2, 0);
   for (const a of [-1, 1]) k.box(L - 0.3, 0.1, 0.05, M.timber, 0, H - 0.11, a * (W / 2 - 0.1));
   tableTop(k, M, R, glow, L, W, H);
@@ -153,7 +155,7 @@ function bed(k, M, blanket) {   // along x, the head at -x
 function shelf(k, M, R) {   // its back at -z
   for (const a of [-1, 1]) k.box(0.05, 1.95, 0.38, M.planks, a * 0.58, 0.975, 0);
   for (const y of [0.12, 0.58, 1.04, 1.5, 1.92]) k.box(1.16, 0.04, 0.36, M.planks, 0, y, 0);
-  k.box(1.2, 1.95, 0.02, M.planks, 0, 0.975, -0.18);
+  k.box(1.11, 1.95, 0.02, M.planks, 0, 0.975, -0.18);   // (the back between the two sides)
   for (const y of [0.14, 0.6, 1.06, 1.52]) for (let i = 0; i < 3; i++) if (R() < 0.75) jug(k, M, R, -0.4 + i * 0.4 + R(-0.08, 0.08), y + 0.02, R(-0.05, 0.08));
 }
 function chest(k, M) {
@@ -335,23 +337,29 @@ export function house(h, M, lights, seed) {
     }
     // a hewn plate on every wall, from its top log up to where the roof and the gables begin (the courses end
     // short of that, the long walls' by most of a log)
-    for (const side of ['l', 'r']) wbox(side, -hd + 0.01, hd - 0.01, logTop[side] - 0.04, wy, 0.155, 0.27, M.timber);
+    for (const side of ['l', 'r']) wbox(side, -hd + 0.04, hd - 0.04, logTop[side] - 0.04, wy, 0.155, 0.27, M.timber);   // (their ends in the gable walls' top logs, not at their faces)
     for (const side of ['f', 'b']) wbox(side, -hw + 0.29, hw - 0.29, logTop[side] - 0.04, wy - 0.004, 0.155, 0.27, M.timber);
+  } else if (h.walls === 'frame') {
+    frameWalls({ k, M, R, SIDES, holes, cut, wbox, wy });   // (shire.js: a timber frame filled with daub)
   } else {
     // a low stone wall, a timber frame on it (posts, sill, top plate), upright boards between
+    // No two timbers lie in each other with a face in one plane (such faces flicker): one post stands at a corner,
+    // the sills butt between the corner posts, the posts end under the plates, the side walls' stone and plates butt
+    // against the front and back walls'
     const yb = 0.55;
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) k.box(0.3, wy - 0.24 - yb, 0.3, M.timber, sx * (hw - 0.15), (yb + wy - 0.24) / 2, sz * (hd - 0.15));
     for (const side of ['f', 'b', 'l', 'r']) {
-      const S = SIDES[side];
-      for (const [a, b] of cut(side, -S.len / 2 - 0.12, S.len / 2 + 0.12, 0, yb, 0)) {
-        wbox(side, a, b, -0.3, yb, 0.16, 0.44, M.stone);
+      const S = SIDES[side], fb = side === 'f' || side === 'b';
+      for (const [a, b] of cut(side, fb ? -S.len / 2 - 0.06 : -S.len / 2 + 0.27, fb ? S.len / 2 + 0.06 : S.len / 2 - 0.27, 0, yb, 0)) {
+        wbox(side, a, b, -0.3, yb, 0.105, 0.33, M.stone);   // (inside it ends with the sill: what stands at the wall does not stand in it)
         for (let u = a + 0.2; u < b - 0.1; u += 0.38) {
           const [x, y, z] = S.P(u + R(-0.05, 0.05), R(0.1, 0.42), -0.04);
           k.put(stoneG(R(0.13, 0.19), M.stone), M.stone, x, y, z, R(0, 3), R(0, 3), R(0, 3), 1.15, 0.8, 1.15);
         }
       }
       // sill and top plate
-      for (const [a, b] of cut(side, -S.len / 2, S.len / 2, yb, yb + 0.2)) wbox(side, a, b, yb, yb + 0.2, 0.15, 0.24, M.timber);
-      wbox(side, -S.len / 2, S.len / 2, wy - 0.24, wy, 0.15, 0.28, M.timber);
+      for (const [a, b] of cut(side, -S.len / 2 + 0.3, S.len / 2 - 0.3, yb, yb + 0.2)) wbox(side, a, b, yb, yb + 0.2, 0.15, 0.24, M.timber);
+      wbox(side, fb ? -S.len / 2 : -S.len / 2 + 0.29, fb ? S.len / 2 : S.len / 2 - 0.29, wy - 0.24, wy, 0.15, 0.28, M.timber);
       // posts: at the corners, beside every opening, and between (no more than 2.2 m apart)
       const posts = new Set([-S.len / 2 + 0.15, S.len / 2 - 0.15]);
       for (const [u0, u1] of holes[side]) { posts.add(u0 - 0.13); posts.add(u1 + 0.13); }
@@ -361,8 +369,8 @@ export function house(h, M, lights, seed) {
         for (let j = 1; j <= m; j++) posts.add(sorted[i] + gap * j / (m + 1));
       }
       for (const u of posts) {
-        if (holes[side].some(([u0, u1]) => u > u0 && u < u1)) continue;
-        wbox(side, u - 0.13, u + 0.13, yb, wy - 0.2, 0.15, 0.3, M.timber);
+        if (holes[side].some(([u0, u1]) => u > u0 && u < u1) || Math.abs(Math.abs(u) - (S.len / 2 - 0.15)) < 1e-6) continue;   // (not in an opening; the corners' stand already)
+        wbox(side, u - 0.13, u + 0.13, yb, wy - 0.24, 0.15, 0.3, M.timber);
       }
       // boards: upright, edge to edge, with the openings left out
       const bw = 0.24, u0 = -S.len / 2 + 0.2, u9 = S.len / 2 - 0.2;
@@ -386,8 +394,11 @@ export function house(h, M, lights, seed) {
   k.box(w - 0.3, 0.08, d - 0.3, M.planks, 0, FLOOR - 0.04, 0);
 
   // ---- the door: frame and lintel in the wall, one leaf or two on hinges (they open inwards)
-  for (const a of [-1, 1]) k.box(0.16, DH + 0.1, 0.36, M.timber, a * (dw / 2 + 0.06), FLOOR + DH / 2, -hd + 0.17);
-  k.box(dw + 0.55, 0.232, 0.38, M.timber, 0, FLOOR + DH + 0.104, -hd + 0.17);   // (a finger below the opening's top: the wall's boards end there, their cut ends are not the lintel's underside)
+  // (the jambs a finger proud of all the wall has there, its stone foot too, outside and in; the lintel a finger proud
+  // of the jambs: none of their faces is another's)
+  const jo = style === 'cabin' ? 0.08 : h.walls === 'frame' ? 0.06 : 0.09;
+  for (const a of [-1, 1]) k.box(0.16, DH + 0.1, 0.35 + jo, M.timber, a * (dw / 2 + 0.06), FLOOR + DH / 2, -hd + (0.35 - jo) / 2);
+  k.box(dw + 0.55, 0.232, 0.41 + jo, M.timber, 0, FLOOR + DH + 0.104, -hd + (0.35 - jo) / 2);   // (a finger below the opening's top: the wall's boards end there, their cut ends are not the lintel's underside)
   k.box(dw + 0.5, 0.12, 0.6, M.stone, 0, 0.06, -hd - 0.15);
   const door = { id: h.door && h.door.id, label: (h.door && h.door.label) || 'Door', leaves: [], open: false, t: 0, w: dw, mid: FLOOR + DH / 2, half: DH / 2 };
   const nLeaf = dw > 1.6 ? 2 : 1, LW = dw / nLeaf - (nLeaf > 1 ? 0.004 : 0.02);
@@ -396,9 +407,10 @@ export function house(h, M, lights, seed) {
     const dk = kit(), nb = Math.max(3, Math.round(LW / 0.2));
     for (let i = 0; i < nb; i++) dk.box(LW / nb, DH - 0.04, 0.06, doorMat, s * (i + 0.5) * LW / nb, 0, 0);
     if (nLeaf > 1 && s < 0) dk.box(0.12, DH - 0.04, 0.03, M.timber, s * (LW - 0.03), 0, -0.045);   // the strip over where they meet
-    for (const y of [-DH * 0.33, DH * 0.33]) dk.box(LW - 0.12, 0.13, 0.04, M.timber, s * LW / 2, y, 0.05);
-    dk.box(0.1, Math.hypot(LW - 0.2, DH * 0.66) - 0.05, 0.035, M.timber, s * LW / 2, 0, 0.05, 0, 0, -s * Math.atan2(LW - 0.2, DH * 0.66));
-    for (const y of [-DH * 0.33, DH * 0.33]) dk.box(LW * 0.6, 0.05, 0.015, M.iron, s * LW * 0.3, y, -0.04);
+    // (the brace half as thick as the ledges it crosses, the bands well proud of the boards)
+    for (const y of [-DH * 0.33, DH * 0.33]) dk.box(LW - 0.12, 0.13, 0.06, M.timber, s * LW / 2, y, 0.06);
+    dk.box(0.1, Math.hypot(LW - 0.2, DH * 0.66) - 0.05, 0.03, M.timber, s * LW / 2, 0, 0.045, 0, 0, -s * Math.atan2(LW - 0.2, DH * 0.66));
+    for (const y of [-DH * 0.33, DH * 0.33]) dk.box(LW * 0.6, 0.05, 0.03, M.iron, s * LW * 0.3, y, -0.045);
     dk.put(new THREE.TorusGeometry(0.06, 0.012, 5, 12), M.iron, s * (LW - 0.16), 0.05, -0.05);
     const leaf = dk.build();
     const hinge = new THREE.Group(); hinge.position.set(-s * dw / 2, FLOOR + DH / 2 - 0.01, -hd + 0.14); hinge.add(leaf); g.add(hinge);
@@ -413,7 +425,7 @@ export function house(h, M, lights, seed) {
     const [px, py, pz] = S.P(u, yc, 0.16);
     pane.position.set(px, py, pz); pane.rotation.y = { f: Math.PI, l: -Math.PI / 2, r: Math.PI / 2 }[side]; g.add(pane);
     // (the frame stands a finger into the opening on every side: its faces there are not the wall posts' and boards')
-    wbox(side, u0 - 0.1, u1 + 0.1, v1 - 0.01, v1 + 0.1, 0.03, 0.12, M.timber);
+    wbox(side, u0 - 0.1, u1 + 0.1, v1 - 0.01, v1 + 0.1, 0.02, 0.14, M.timber);   // (and a finger proud of the wall's posts)
     // the sill goes through the wall: the cross and the pane stand on it, inside it is a ledge
     const deep = style === 'cabin' ? 0.34 : 0.285;
     wbox(side, u0 - 0.16, u1 + 0.16, v0 - 0.08, v0 + 0.01, (deep - 0.14) / 2, deep + 0.14, M.timber);
@@ -428,7 +440,7 @@ export function house(h, M, lights, seed) {
       for (const a of [-1, 1]) wbox(side, a < 0 ? u0 - 0.07 : u1 - 0.006, a < 0 ? u0 + 0.006 : u1 + 0.07, v0, v1, 0.21, 0.24, M.timber);
       wbox(side, u0 - 0.07, u1 + 0.07, v1 - 0.004, v1 + 0.08, 0.21, 0.24, M.timber);
     }
-    for (const a of [-1, 1]) wbox(side, a < 0 ? u0 - 0.1 : u1 - 0.012, a < 0 ? u0 + 0.012 : u1 + 0.1, v0, v1 - 0.01, 0.03, 0.12, M.timber);   // (up to the lintel, not into it)
+    for (const a of [-1, 1]) wbox(side, a < 0 ? u0 - 0.1 : u1 - 0.012, a < 0 ? u0 + 0.012 : u1 + 0.1, v0, v1 - 0.01, 0.02, 0.14, M.timber);   // (up to the lintel, not into it)
     wbox(side, u - 0.02, u + 0.02, v0, v1, 0.1, 0.04, M.timber);
     wbox(side, u0, u1, yc + 0.03, yc + 0.07, 0.1, 0.03, M.timber);   // (thinner than the upright bar: where they cross no two faces lie in one plane)
     for (const sgn of [-1, 1]) {   // shutters
@@ -452,22 +464,23 @@ export function house(h, M, lights, seed) {
     // boards under it all (the ceiling one sees from inside)
     { const [x, y] = P(slope / 2, 0.02); k.box(slope, 0.04, L, M.planks, x, y, 0, 0, 0, -s * pitch); }
     if (roof === 'thatch') {
-      for (let c = 0; c < 4; c++) {   // courses: each reaches less far up and is a step thicker
-        // (each starts a finger's width above the thicker one over it: their cut ends at the eave do not lie in one plane)
-        const f = 1 - c * 0.22, th = 0.3 + c * 0.08, a0 = (3 - c) * 0.012, len = slope * f + (c === 0 ? 0.25 : 0) - a0;
-        const [x, y] = P(a0 + len / 2, 0.04 + th / 2);
-        k.put(boxG(len, th, L + c * 0.05 + (s > 0 ? 0.016 : 0), M.thatch), M.thatch, x, y, 0, 0, 0, -s * pitch);   // (the two slopes meet at the ridge: their ends there not in one plane)
-      }
+      // courses: each reaches less far up and is a step thicker. One body a slope, its outline the steps (boxes would
+      // lie in each other, their hidden faces a finger under the ones seen: from afar those flicker through); cut
+      // upright over the ridge, where the two slopes meet
+      const o = c => 0.34 + c * 0.08, f = c => slope * (1 - c * 0.22);
+      const tg = prismG([[0, 0.04], [slope + tp * 0.04, 0.04], [slope + tp * o(0), o(0)], [f(1), o(0)], [f(1), o(1)], [f(2), o(1)], [f(2), o(2)], [f(3), o(2)], [f(3), o(3)], [0, o(3)]], L, M.thatch);
+      k.put(tg, M.thatch, E[0], E[1], 0, 0, s > 0 ? Math.PI : 0, pitch);
       // the fringe: straw hanging from the eave
       const fr = new THREE.Mesh(new THREE.PlaneGeometry(L + 0.15, 0.5), fringe(M));
       const uv = fr.geometry.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * (L + 0.15) / 1.6);
       const [fx, fy] = P(0.05, 0.3); fr.position.set(fx + s * 0.03, fy - 0.24, 0); fr.rotation.set(0, s * Math.PI / 2, 0); fr.rotateX(-0.25); g.add(fr);
     } else {
-      // shingles: rows of short boards, each lying over the one below
+      // shingles: rows of short boards, each lying over the one below (tilted by as much as a row is thick: it lies on
+      // the next, not in it)
       const rows = Math.ceil(slope / 0.26);
       for (let i = 0; i < rows; i++) {
-        const [x, y] = P(0.16 + i * 0.26, 0.07 + (i % 2) * 0.012);
-        k.put(boxG(0.38, 0.045, L, M.shingle), M.shingle, x, y, 0, 0, 0, -s * pitch + s * 0.07);
+        const [x, y] = P(0.16 + i * 0.26, 0.085);
+        k.put(boxG(0.38, 0.034, L, M.shingle), M.shingle, x, y, 0, 0, 0, -s * pitch + s * 0.135);
       }
     }
     // rafters inside under the boards, beam ends standing out under the eaves (the tie beams, below)
@@ -478,14 +491,19 @@ export function house(h, M, lights, seed) {
   }
   // between the top of a long wall and the roof over it a wedge is open (the roof meets the wall at its outer edge,
   // the wall is thick): a board stands on the wall's inner edge up into the roof's boards
-  for (const side of ['l', 'r']) wbox(side, -hd + 0.22, hd - 0.22, wy - 0.03, wy + 0.3 * tp + 0.02, 0.285, 0.03, M.planks);
+  for (const side of ['l', 'r']) wbox(side, -hd + 0.22, hd - 0.22, wy, wy + 0.3 * tp + 0.02, 0.285, 0.03, M.planks);
   // the ridge
   if (roof === 'thatch') k.cyl(0.32, 0.32, L + 0.12, M.thatch, 10, 0, ridge + 0.3 / Math.cos(pitch) + 0.02, 0, Math.PI / 2, 0, 0);
   else for (const s of [-1, 1]) k.box(0.36, 0.05, L + 0.04, M.shingle, s * 0.12, ridge + 0.16, 0, 0, 0, -s * 0.55);
+  if (h.louver) louver(k, M, ridge, roof === 'thatch' ? M.thatch : M.shingle);   // (shire.js: where a hall's smoke goes out)
   // tie beams across, their ends out under the eaves; in a hall a ridge beam on king posts with braces
-  const tz = [];
+  let tz = [];
   for (let z = -hd + 0.25; z <= hd - 0.24; z += hall ? 2.8 : 2.4) tz.push(z);
   if (tz[tz.length - 1] < hd - 0.6) tz.push(hd - 0.25);
+  // a hall's posts carry its beams: one beam over every row of posts and one at either gable; the bay between the
+  // rows stays open over the fire, up to the louver
+  const rows = hall ? [...new Set((h.layout || []).filter(f => f[0] === 'post').map(f => f[2]))].sort((a, b) => a - b) : [];
+  if (rows.length) tz = [-hd + 0.25, ...rows.filter(z => z > -hd + 0.9 && z < hd - 0.9), hd - 0.25];
   const ty = wy - 0.52;   // low enough that the ends stand out under the eaves
   for (const z of tz) k.box(w + 0.7, 0.24, 0.24, M.timber, 0, ty, z);
   if (hall) {
@@ -499,28 +517,35 @@ export function house(h, M, lights, seed) {
   // gables: upright boards up to the roof, a cross of timbers, barge boards crossing over the ridge
   for (const side of ['f', 'b']) {
     const sz = side === 'f' ? -1 : 1, nb = Math.ceil(w / 0.24), bwg = w / nb;
-    for (let i = 0; i < nb; i++) {
-      // each board as high as the roof over its outer edge (so no wedge of sky is left under the roof)
-      const x = -hw + (i + 0.5) * bwg, top = roofY(Math.abs(x) - bwg / 2) + 0.02;
-      if (top - wy > 0.04) {
-        k.box(bwg, top - wy, 0.07, M.planks, x, (wy + top) / 2, sz * (hd - 0.12));
-        k.box(bwg, top - wy, 0.04, M.planks, x, (wy + top) / 2, sz * (hd - 0.22));
-        if (i < nb - 1) { const xe = x + bwg / 2, te = roofY(Math.abs(xe)); if (te - wy > 0.1) k.box(0.07, te - wy, 0.03, M.timber, xe, (wy + te) / 2, sz * (hd - 0.075)); }
-      }
+    if (h.walls === 'frame') frameGable({ k, M, wy, hw, hd, roofY }, sz);
+    else {
+      // the boards and the lining inside: each one piece that follows the roof, a finger up into its boards (boards
+      // cut square would stand out through a thin roof); a batten over every joint
+      const tri = [[-hw, wy], [hw, wy], [hw, wy + 0.02], [0, ridge + 0.02], [-hw, wy + 0.02]];
+      k.put(prismG(tri, 0.07, M.planks), M.planks, 0, 0, sz * (hd - 0.12));
+      k.put(prismG(tri, 0.04, M.planks), M.planks, 0, 0, sz * (hd - 0.22));
+      for (let i = 0; i < nb - 1; i++) { const xe = -hw + (i + 1) * bwg, te = roofY(Math.abs(xe)); if (te - wy > 0.1) k.box(0.07, te - wy, 0.03, M.timber, xe, (wy + te) / 2, sz * (hd - 0.075)); }
     }
+    // the timbers before the gable, each a finger before the one it crosses or runs into: a framed gable's studs and
+    // collar (shire.js), the cross, the beam along the gable's foot
+    const gz = h.walls === 'frame' ? 0.06 : 0;
     const xr = hw * 0.5, yt = wy + (hw - xr) * tp * 0.92;
     for (const a of [-1, 1]) {
       const ax = a * xr, ay = wy + 0.05, bx = -a * xr * 0.15, by = Math.min(yt, roofY(xr * 0.15) - 0.15);
       // (one a little before the other: they cross)
-      k.box(Math.hypot(bx - ax, by - ay), 0.16, 0.12, M.timber, (ax + bx) / 2, (ay + by) / 2, sz * (hd - 0.06 + a * 0.008), 0, 0, Math.atan2(by - ay, bx - ax));
+      k.box(Math.hypot(bx - ax, by - ay), 0.16, 0.12, M.timber, (ax + bx) / 2, (ay + by) / 2, sz * (hd - 0.06 + gz + (a > 0 ? 0.03 : 0)), 0, 0, Math.atan2(by - ay, bx - ax));
     }
-    k.box(w + 0.3, 0.2, 0.16, M.timber, 0, wy + 0.04, sz * (hd - 0.06));
+    k.box(w + 0.3, 0.2, 0.2 + gz, M.timber, 0, wy + 0.04, sz * (hd - 0.04 + gz / 2));
     for (const s of [-1, 1]) {
       // over the roof's cut edge (as thick as the thatch, or the shingles), reaching past the ridge where they cross
-      const bl = slope + 0.55, up = roof === 'thatch' ? 0.33 : 0.09, bh = roof === 'thatch' ? 0.62 : 0.24;
+      const bl = slope + 0.62, up = roof === 'thatch' ? 0.31 : 0.09, bh = roof === 'thatch' ? 0.68 : 0.24;   // (longer and deeper than the roof's cut end: its faces not the roof's)
       const cx = s * (hw + over) / 2 - s * 0.27 * Math.cos(pitch) + s * Math.sin(pitch) * up;
       const cy = wy - over * tp + (hw + over) * tp / 2 + 0.27 * Math.sin(pitch) + Math.cos(pitch) * up;
-      k.box(bl, bh, 0.08, M.timber, cx, cy, sz * (L / 2 + 0.04 + (s > 0 ? 0.012 : 0)), 0, 0, -s * pitch);   // (one before the other where they cross)
+      // (the roof's cut end lies against them; one board thicker than the other, out and in: where they cross over
+      // the ridge neither's face is the other's)
+      const bt = s > 0 ? 0.14 : 0.08, bz = L / 2 + 0.04;
+      k.box(bl, bh, bt, M.timber, cx, cy, sz * bz, 0, 0, -s * pitch);
+      if (h.finials === 'dragon') dragonHead(k, M, cx - s * Math.cos(pitch) * bl / 2, cy + Math.sin(pitch) * bl / 2, sz * bz, s, pitch);
     }
   }
 
@@ -529,7 +554,7 @@ export function house(h, M, lights, seed) {
     const [pw, pd] = Array.isArray(h.porch) ? h.porch : [Math.min(w - 1, 6), 1.9];
     const py = FLOOR + (hall ? 2.95 : 2.55), z0 = -hd, z1 = -hd - pd;
     k.box(pw, 0.1, pd, M.planks, 0, 0.1, (z0 + z1) / 2);
-    k.box(pw, 0.12, 0.3, M.planks, 0, 0.04, z1 - 0.12);
+    k.box(pw, 0.12, 0.27, M.planks, 0, 0.04, z1 - 0.135);   // (the step before the deck, not in it)
     for (const a of [-1, 1]) {
       const x = a * (pw / 2 - 0.15);
       k.box(0.24, py, 0.24, M.timber, x, py / 2, z1 + 0.15);
@@ -541,14 +566,15 @@ export function house(h, M, lights, seed) {
     const hi = py + 0.75, lo = py + 0.22, run = pd + 0.4, a = Math.atan2(hi - lo, run), len = Math.hypot(hi - lo, run);
     const cz = (z0 + (z1 - 0.4)) / 2, cy = (hi + lo) / 2;
     if (roof === 'thatch') {
-      k.put(boxG(len, 0.32, pw + 0.6, M.thatch), M.thatch, 0, cy + 0.16, cz, 0, Math.PI / 2, -a);
+      // (the thatch lies on the boards, out past them on every side: no face of it is one of theirs)
+      k.put(boxG(len + 0.06, 0.32, pw + 0.66, M.thatch), M.thatch, 0, cy + 0.18 * Math.cos(a), cz - 0.18 * Math.sin(a), 0, Math.PI / 2, -a);
       const fr = new THREE.Mesh(new THREE.PlaneGeometry(pw + 0.6, 0.42), fringe(M));
       const uv = fr.geometry.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * (pw + 0.6) / 1.6);
       fr.position.set(0, lo - 0.05, z1 - 0.42); fr.rotation.x = 0.2; g.add(fr);
     } else {
       for (let i = 0; i * 0.26 < len; i++) {
         const t = (i * 0.26 + 0.13) / len, y = lo + (hi - lo) * t + 0.08, z = (z1 - 0.4) + run * t;
-        k.put(boxG(0.38, 0.045, pw + 0.6, M.shingle), M.shingle, 0, y + (i % 2) * 0.01, z, 0, Math.PI / 2, -a + 0.07);
+        k.put(boxG(0.38, 0.034, pw + 0.6, M.shingle), M.shingle, 0, y, z, 0, Math.PI / 2, -a + 0.135);
       }
     }
     k.box(pw + 0.6, 0.04, len, M.planks, 0, cy, cz, -a, 0, 0);

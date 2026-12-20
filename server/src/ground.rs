@@ -11,7 +11,7 @@ struct Meta {
     nx: usize,
     nz: usize,
     base: f32,
-    sea: f32,
+    sea: f64,
 }
 
 #[allow(dead_code)]
@@ -25,6 +25,8 @@ pub struct Ground {
     nz: usize,
     base: f32,
     pub sea: f32,
+    /// the sea's level as the file says it (the place plans reckon with it: plan.rs)
+    pub sea_plan: f64,
     h: Vec<u16>,
 }
 
@@ -46,7 +48,8 @@ impl Ground {
             nx: meta.nx,
             nz: meta.nz,
             base: meta.base,
-            sea: meta.sea,
+            sea: meta.sea as f32,
+            sea_plan: meta.sea,
             h,
         })
     }
@@ -54,14 +57,24 @@ impl Ground {
     /// (tests) level ground at height `y` from (-size, -size) to (size, size)
     #[cfg(test)]
     pub fn flat(size: f32, y: f32) -> Ground {
-        Ground { x0: -size, z0: -size, x1: size, z1: size, step: size, nx: 3, nz: 3, base: y, sea: 0.0, h: vec![0; 9] }
+        Ground { x0: -size, z0: -size, x1: size, z1: size, step: size, nx: 3, nz: 3, base: y, sea: 0.0, sea_plan: 0.0, h: vec![0; 9] }
     }
 
     /// (tests) land with water through its middle: `y` at x = -size and +size, `mid` along x = 0; the sea at 0
     #[cfg(test)]
     pub fn valley(size: f32, y: f32, mid: f32) -> Ground {
         let (e, m) = (((y - mid) * 100.0) as u16, 0u16);
-        Ground { x0: -size, z0: -size, x1: size, z1: size, step: size, nx: 3, nz: 3, base: mid, sea: 0.0, h: vec![e, m, e, e, m, e, e, m, e] }
+        Ground { x0: -size, z0: -size, x1: size, z1: size, step: size, nx: 3, nz: 3, base: mid, sea: 0.0, sea_plan: 0.0, h: vec![e, m, e, e, m, e, e, m, e] }
+    }
+
+    /// The ground at (x, z) as the place plans reckon with it (plan.rs; the client: ground.js planHeight): straight
+    /// between the four samples about the point, from the file's own centimetres.
+    pub fn plan_height(&self, x: f64, z: f64) -> f64 {
+        let (fx, fz) = ((x - self.x0 as f64) / self.step as f64, (z - self.z0 as f64) / self.step as f64);
+        let (ix, iz) = ((fx.trunc().max(0.0) as usize).min(self.nx.saturating_sub(2)), (fz.trunc().max(0.0) as usize).min(self.nz.saturating_sub(2)));
+        let (tx, tz) = (fx - ix as f64, fz - iz as f64);
+        let v = |i: usize, j: usize| self.base as f64 + self.h[j.min(self.nz - 1) * self.nx + i.min(self.nx - 1)] as f64 / 100.0;
+        (v(ix, iz) * (1.0 - tx) + v(ix + 1, iz) * tx) * (1.0 - tz) + (v(ix, iz + 1) * (1.0 - tx) + v(ix + 1, iz + 1) * tx) * tz
     }
 
     fn at(&self, ix: usize, iz: usize) -> f32 {

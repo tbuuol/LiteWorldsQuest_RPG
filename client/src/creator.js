@@ -1,14 +1,17 @@
-// The character creator: on first entering (and with C later), the player chooses how it looks from what the people
-// kit has (kit.js, checkLook; the house checks it again). A turning preview on the left, the choices on the right;
-// "Roll" rolls a whole new start; "Enter" sends it to the house, which keeps it and shows it to everyone.
+// The character creator: on first entering (and with C later), the player chooses how it looks (a look as kit.js
+// checkLook knows it; the house checks it again). The figure is the person built from code (people.js), as everyone
+// sees it in the world: what is offered here is what that person can show. A turning preview on the left, the choices
+// on the right; "Roll" rolls a whole new start; "Enter" sends it to the house, which keeps it and shows it to everyone.
 
 import * as THREE from 'three';
 import { buildPerson, kitCatalogue, diceLook, checkLook, wearPlaces } from './kit.js';
+import { codePerson, CODE_PEOPLE, EYE_COLOURS, HAIR_CHOICES, hairStyle } from './people.js';
 
 const HAIR_NAMES = { short01: 'Short', short02: 'Cropped', short03: 'Side', short04: 'Tousled', bob01: 'Bob', bob02: 'Long bob',
   long01: 'Long', ponytail01: 'Ponytail', braid01: 'Braid', afro01: 'Curls' };
-const EYE_COLOURS = { blue: '#4a78b0', bluegreen: '#3f8a8a', brown: '#5a3a22', brownlight: '#8a6238', deepblue: '#2a4a8a', green: '#4a7a3a',
-  grey: '#7a8288', ice: '#a8c4d8', lightblue: '#7aa8d0' };
+// the hair the people built from code grow, and their beards (a look keeps both under the kit's names)
+const STYLE_NAMES = { short: 'Short', swept: 'Swept back', long: 'Long' };
+const BEARD_NAMES_CODE = { stubble: 'Short beard', short: 'Full beard', moustache: 'Moustache', goatee: 'Goatee' };
 const AGE_NAMES = { young: 'Young', middleage: 'Middle-aged', old: 'Old' };
 const SLIDER_NAMES = { height: 'Height', weight: 'Weight', muscle: 'Muscle', nose_wide: 'Nose width', nose_long: 'Nose length', nose_hump: 'Nose bridge',
   jaw_wide: 'Jaw', chin: 'Chin', cheekbones: 'Cheekbones', mouth_wide: 'Mouth', face_round: 'Roundness', eyes_big: 'Eyes', african: 'Southerner', asian: 'Easterner',
@@ -142,9 +145,12 @@ export async function openCreator({ contentBase, id, look = null, onDone, player
   });
   async function show() {
     const n = ++building;
-    const p = await buildPerson(contentBase, rec, { share: false }).catch(e => { console.warn('creator', e); return null; });
+    // (seen from near, the face filling the picture: the finest stage, and that stays)
+    const made = CODE_PEOPLE ? codePerson(contentBase, rec, { player: true, lod: 0 }).catch(e => { console.warn('creator: code person', e); return buildPerson(contentBase, rec, { share: false }); })
+      : buildPerson(contentBase, rec, { share: false });
+    const p = await made.catch(e => { console.warn('creator', e); return null; });
     if (!p || n !== building || !alive) return;
-    stage.traverse(o => { if (o.geometry?.userData.own) o.geometry.dispose(); });
+    stage.traverse(o => { if (o.geometry && (o.geometry.userData.own || CODE_PEOPLE)) o.geometry.dispose(); });
     stage.clear(); stage.add(p.scene);
     head = p.scene.getObjectByName('Head') || null;
     // it stands as people stand, and holds still: a face is not shaped on a moving head
@@ -162,13 +168,15 @@ export async function openCreator({ contentBase, id, look = null, onDone, player
       <h2>Skin</h2><div data-g="tone">${swatches(cat.tones, cat.tones[rec.tone])}</div>
       <h2>Age</h2><div data-g="age">${chips(cat.ages.map(a => [a, AGE_NAMES[a] || a]), rec.age)}</div>
       <h2>Eyes</h2><div data-g="eyes">${swatches(cat.eyes, rec.eyes, c => EYE_COLOURS[c] || cat.eyesMore?.[c] || '#666')}</div>
-      <h2>Hair</h2><div data-g="hair">${chips([...cat.hair[rec.base].map(h => [h, HAIR_NAMES[h] || h]), ['', 'None']], rec.hair || '')}</div>
+      <h2>Hair</h2><div data-g="hair">${CODE_PEOPLE
+        ? chips([...HAIR_CHOICES[rec.base].map(([h, st]) => [h, STYLE_NAMES[st] || st]), ['', 'None']], rec.hair ? (HAIR_CHOICES[rec.base].find(c => c[1] === hairStyle(rec)) || [''])[0] : '')
+        : chips([...cat.hair[rec.base].map(h => [h, HAIR_NAMES[h] || h]), ['', 'None']], rec.hair || '')}</div>
       <div data-g="hairColor" style="margin-top:8px">${swatches(cat.hairColors, rec.hairColor)}</div>
-      <h2>Brows</h2><div data-g="brows">${chips(cat.brows.map((x, i) => [x, String(i + 1)]), rec.brows)}</div>
-      ${(cat.beards?.[rec.base] || []).length ? `<h2>Beard</h2><div data-g="beard">${chips([...cat.beards[rec.base].map(x => [x, BEARD_NAMES[x] || x]), ['', 'None']], rec.beard || '')}</div>` : ''}
+      ${CODE_PEOPLE ? '' : `<h2>Brows</h2><div data-g="brows">${chips(cat.brows.map((x, i) => [x, String(i + 1)]), rec.brows)}</div>`}
+      ${(cat.beards?.[rec.base] || []).length ? `<h2>Beard</h2><div data-g="beard">${chips([...cat.beards[rec.base].map(x => [x, (CODE_PEOPLE ? BEARD_NAMES_CODE : BEARD_NAMES)[x] || x]), ['', 'None']], rec.beard || '')}</div>` : ''}
       ${!clothes ? '' : (cat.wear || []).map(k => `<h2>${WEAR_NAMES[k] || k}</h2><div data-g="wear" data-w="${k}"><div class="chips" style="margin-bottom:6px"><button class="chip${rec.wear?.[k] ? '' : ' on'}" data-k="">None</button></div>${swatches(cat.wearColors, rec.wear?.[k])}</div>`).join('')}
       <h2>Build</h2>${slider('height', rec.height, [-1, 1])}${[...cat.shape.body, ...(cat.shape.build || [])].filter(k => !cat.shape.only?.[k] || cat.shape.only[k] === rec.base).map(k => slider(k, rec.shape[k], rangeOf(k))).join('')}
-      <h2>Face</h2>${[...cat.shape.face, ...cat.shape.origin].map(k => slider(k, rec.shape[k], rangeOf(k))).join('')}`;
+      <h2>Face</h2>${[...cat.shape.face, ...(CODE_PEOPLE ? [] : cat.shape.origin)].map(k => slider(k, rec.shape[k], rangeOf(k))).join('')}`;
   }
   const rangeOf = k => cat.shape.range[k] || (cat.shape.origin.includes(k) ? [0, 1] : [-1, 1]);
   const slider = (k, v, [lo, hi]) => `<div class="row"><label>${SLIDER_NAMES[k] || k}</label><input type="range" data-s="${k}" min="${lo}" max="${hi}" step="0.05" value="${v || 0}"></div>`;

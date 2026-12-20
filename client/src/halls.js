@@ -18,7 +18,7 @@
 // it), the guild's sign swings in the gusts, the hearth burns.
 
 import * as THREE from 'three';
-import { boxG, cylG, latheG, discG, stoneG, rng, kit, halo, row, tinted, K, flameMaterial } from './build.js';
+import { boxG, prismG, cylG, latheG, discG, stoneG, rng, kit, halo, row, tinted, K, flameMaterial } from './build.js';
 import { wind } from './wind.js';
 
 const RAD = Math.PI / 180;
@@ -71,22 +71,30 @@ function wall(k, m, along, c, t, a0, a1, y0, y1, holes = []) {
   }
   seg(a, a1, y0, y1);
 }
-/** a window in such a wall: a timber frame in the opening, a cross of bars, the pane (its own kit: it glows at night) */
+/**
+ * a window in such a wall: a timber frame in the opening (head and sill rail from side to side, the stiles between
+ * them), a cross of bars between those (the upright one whole, the level one in two), four panes between frame and
+ * bars (their own kit: they glow at night). No part runs into another.
+ */
 function windowIn(k, kg, M, glass, along, c, t, mid, lo, hi, w) {
-  const f = 0.09, d = t + 0.06, h = hi - lo, yc = (lo + hi) / 2;
+  const f = 0.09, d = t + 0.06, h = hi - lo, yc = (lo + hi) / 2, b = 0.05, pw = (w - 2 * f - b) / 2, ph = (h - 2 * f - b) / 2;
   const put = (kk, m, wa, hh, dd, a, y) => (along === 'x' ? kk.box(wa, hh, dd, m, a, y, c) : kk.box(dd, hh, wa, m, c, y, a));
   put(k, M.timber, w, f, d, mid, lo + f / 2); put(k, M.timber, w, f, d, mid, hi - f / 2);
-  put(k, M.timber, f, h, d, mid - w / 2 + f / 2, yc); put(k, M.timber, f, h, d, mid + w / 2 - f / 2, yc);
-  put(k, M.timber, 0.05, h, 0.07, mid, yc); put(k, M.timber, w, 0.05, 0.07, mid, yc);
-  put(kg, glass, w - 2 * f, h - 2 * f, 0.03, mid, yc);
+  for (const s of [-1, 1]) put(k, M.timber, f, h - 2 * f, d, mid + s * (w / 2 - f / 2), yc);
+  put(k, M.timber, b, h - 2 * f, 0.07, mid, yc);
+  for (const s of [-1, 1]) put(k, M.timber, pw, b, 0.07, mid + s * (b / 2 + pw / 2), yc);
+  for (const s of [-1, 1]) for (const u of [-1, 1]) put(kg, glass, pw, ph, 0.03, mid + s * (b / 2 + pw / 2), yc + u * (b / 2 + ph / 2));
   put(k, M.stone, w + 0.3, 0.08, t + 0.24, mid, lo - 0.04);                   // the sill
 }
-/** a roof of two slabs over a hall w long (x), d deep (z), from the eaves up at pitch p; returns the ridge's height */
+/**
+ * a roof over a hall w long (x), d deep (z), from the eaves up at pitch p: one body from eave over the ridge to eave
+ * (two slabs would lie in each other at the ridge), the eaves cut square to the slope; returns the ridge's height
+ */
 function roof(k, m, w, d, eaves, pitch, over = 0.6, thick = 0.24, endOver = 0.5) {
-  const run = d / 2 + over, L = run / Math.cos(pitch) + 0.1, rise = Math.tan(pitch), yLow = eaves - over * rise;
-  const yc = yLow + run * rise / 2 + thick / 2, ridge = eaves + d / 2 * rise;
-  k.box(w + 2 * endOver, thick, L, m, 0, yc, -run / 2, -pitch, 0, 0);
-  k.box(w + 2 * endOver, thick, L, m, 0, yc, run / 2, pitch, 0, 0);
+  const run = d / 2 + over, rise = Math.tan(pitch), yLow = eaves - over * rise, ridge = eaves + d / 2 * rise;
+  const c = Math.cos(pitch), s = Math.sin(pitch), h = thick / 2, ex = run + 0.05 * c, ey = yLow + h - 0.05 * s, mid = yLow + h + run * rise, v = h / c;
+  const pts = [[-ex + s * h, ey - c * h], [0, mid - v], [ex - s * h, ey - c * h], [ex + s * h, ey + c * h], [0, mid + v], [-ex - s * h, ey + c * h]];
+  k.put(prismG(pts, w + 2 * endOver, m), m, 0, 0, 0, 0, Math.PI / 2, 0);
   return ridge;
 }
 /** a table: top w x d at height h on four legs (and a stretcher) */
@@ -128,7 +136,7 @@ function canvasMaterial(w, h, draw, fallback) {
   try {
     const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-    return new THREE.MeshStandardMaterial({ map: t, roughness: 1 });
+    return new THREE.MeshStandardMaterial({ map: t, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 });   // (painted on a board or lying on a table: drawn as on it at every distance)
   } catch (e) { return new THREE.MeshStandardMaterial({ color: fallback, roughness: 1 }); }
 }
 /** the town's plan as the place's file has it: wall, streets, plots, squares, the fountain; on parchment */
@@ -238,10 +246,11 @@ function townhall(def, p, ox, oz, M, lights, ground) {
 
   // the floor (flagstones a hand above the ground), a broad stone apron and a shallow step before the door
   k.box(m.w - 2 * T, 0.06, m.d - 2 * T, ash, 0, 0.0, 0);
-  k.box(5.2, 0.06, 2.2, ash, 0, 0.0, -hz - 1.1); k.box(3.6, 0.05, 0.9, ash, 0, 0.045, -hz - 0.45);
+  k.box(5.2, 0.06, 2.2, ash, 0, 0.0, -hz - 1.1); k.box(3.6, 0.05, 0.9, ash, 0, 0.055, -hz - 0.45);   // (the step lies on the apron)
   // ---- the stone storey: walls with the door and tall windows
   const dw = m.door / 2, DH = 3.0, lowF = [-7.6, -3.9, 3.9, 7.6], WLO = 1.1, WHI = 3.0, WW = 1.2;
-  const holesF = [{ a: -dw, b: dw, lo: 0, hi: DH }, ...lowF.map(x => ({ a: x - WW / 2, b: x + WW / 2, lo: WLO, hi: WHI }))];
+  // (the doorway is left wide and high enough for its surround: the jambs and the lintel stand in the wall, not in its stone)
+  const holesF = [{ a: -dw - 0.3, b: dw + 0.3, lo: 0, hi: DH + 0.36 }, ...lowF.map(x => ({ a: x - WW / 2, b: x + WW / 2, lo: WLO, hi: WHI }))];
   wall(k, M.stone, 'x', -hz + T / 2, T, -hx, hx, 0, S, holesF);
   wall(k, M.stone, 'x', hz - T / 2, T, -hx, hx, 0, S, []);
   for (const s of [-1, 1]) wall(k, M.stone, 'z', s * (hx - T / 2), T, -hz + T, hz - T, 0, S, [{ a: -WW / 2, b: WW / 2, lo: WLO, hi: WHI }]);
@@ -250,38 +259,46 @@ function townhall(def, p, ox, oz, M, lights, ground) {
   // quoins at the corners, a plinth, a string course under the upper storey
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) for (let i = 0; i < 6; i++)
     k.box(i % 2 ? 0.9 : 0.6, 0.5, i % 2 ? 0.6 : 0.9, ash, sx * (hx - (i % 2 ? 0.42 : 0.27)) + sx * 0.04, 0.3 + i * 0.6, sz * (hz - (i % 2 ? 0.27 : 0.42)) + sz * 0.04);
-  k.box(m.w + 0.3, 0.16, m.d + 0.3, ash, 0, S + 0.02, 0);
+  // (the string course: a band on the walls' top all round, a hand proud outside and a finger inside; the hall is open above it)
+  for (const sz of [-1, 1]) k.box(m.w + 0.3, 0.16, T + 0.19, ash, 0, S + 0.02, sz * (hz - T / 2 + 0.055));
+  for (const sx of [-1, 1]) k.box(T + 0.19, 0.16, m.d - 2 * T - 0.08, ash, sx * (hx - T / 2 + 0.055), S + 0.02, 0);
   // the door: a dressed surround, a heavy lintel, two leaves stood open into the hall
   for (const s of [-1, 1]) k.box(0.3, DH, T + 0.16, ash, s * (dw + 0.15), DH / 2, -hz + T / 2);
   k.box(m.door + 0.9, 0.36, T + 0.2, ash, 0, DH + 0.18, -hz + T / 2);
   for (const s of [-1, 1]) k.frame(s * dw, 0, -hz + T, s * 100 * RAD, () => {
     k.box(dw, DH - 0.06, 0.08, M.planks, -s * dw / 2, DH / 2, 0.04);
-    for (const y of [0.5, 1.5, 2.5]) k.box(dw - 0.06, 0.07, 0.02, M.iron, -s * dw / 2, y, 0.09);
+    for (const y of [0.5, 1.5, 2.5]) k.box(dw - 0.06, 0.07, 0.03, M.iron, -s * dw / 2, y, 0.095);
   });
   // ---- the upper storey: plaster panels in a timber frame (seen from both sides), windows between the posts
-  const U0 = S + 0.1, t2 = 0.42, upX = [-8.4, -4.2, 0, 4.2, 8.4], ULO = 4.5, UHI = 6.3, UW = 1.1;
+  // (its frame stands 7 cm proud of the plaster on both sides: sill and head plate from corner to corner, the posts
+  // between them, a square one at each corner, one between every two windows; braces and struts half as proud. Parts
+  // butt, or their faces lie 3 cm and more apart.)
+  const U0 = S + 0.1, t2 = 0.42, PF = t2 + 0.14, upX = [-8.4, -4.2, 0, 4.2, 8.4], ULO = 4.5, UHI = 6.3, UW = 1.1;
   const uh = upX.map(x => ({ a: x - UW / 2, b: x + UW / 2, lo: ULO, hi: UHI }));
   for (const sz of [-1, 1]) {
     const c = sz * (hz - t2 / 2);
-    wall(k, M.plaster, 'x', c, t2, -hx, hx, U0, E, uh);
+    wall(k, M.plaster, 'x', c, t2, -hx, hx, U0 + 0.22, E - 0.22, uh);   // (between sill and head plate)
     for (const x of upX) windowIn(k, kg, M, H.glass, 'x', c, t2, x, ULO, UHI, UW);
-    for (let i = 0; i <= 10; i++) { const x = -hx + 0.11 + i * (m.w - 0.22) / 10; k.box(0.2, E - U0, t2 + 0.08, M.timber, x, (U0 + E) / 2, c); }
-    k.box(m.w, 0.22, t2 + 0.1, M.timber, 0, U0 + 0.11, c); k.box(m.w, 0.22, t2 + 0.1, M.timber, 0, E - 0.11, c);
+    for (const x of [-6.3, -2.1, 2.1, 6.3]) k.box(0.2, E - U0 - 0.44, PF, M.timber, x, (U0 + E) / 2, c);
+    for (const sx of [-1, 1]) k.box(PF, E - U0 - 0.44, PF, M.timber, sx * (hx - t2 / 2), (U0 + E) / 2, c);
+    k.box(m.w + 0.14, 0.22, PF, M.timber, 0, U0 + 0.11, c); k.box(m.w + 0.14, 0.22, PF, M.timber, 0, E - 0.11, c);
     for (const sx of [-1, 1]) k.box(2.9, 0.16, t2 + 0.07, M.timber, sx * (hx - 1.2), (U0 + E) / 2, c, 0, 0, sx * 1.0);   // braces at the corners
   }
   const uz = [-3.2, 3.2].map(z => ({ a: z - UW / 2, b: z + UW / 2, lo: ULO, hi: UHI }));
   for (const sx of [-1, 1]) {
     const c = sx * (hx - t2 / 2);
-    wall(k, M.plaster, 'z', c, t2, -hz + t2, hz - t2, U0, E, uz);
+    wall(k, M.plaster, 'z', c, t2, -hz + t2, hz - t2, U0 + 0.22, E - 0.22, uz);
     for (const h of uz) windowIn(k, kg, M, H.glass, 'z', c, t2, (h.a + h.b) / 2, ULO, UHI, UW);
-    for (let i = 1; i < 6; i++) { const z = -hz + i * m.d / 6; k.box(t2 + 0.08, E - U0, 0.2, M.timber, c, (U0 + E) / 2, z); }
-    k.box(t2 + 0.1, 0.22, m.d, M.timber, c, U0 + 0.11, 0); k.box(t2 + 0.1, 0.22, m.d, M.timber, c, E - 0.11, 0);
+    for (let i = 1; i < 6; i++) { const z = -hz + i * m.d / 6; k.box(PF, E - U0 - 0.44, 0.2, M.timber, c, (U0 + E) / 2, z); }
+    for (const y of [U0 + 0.11, E - 0.11]) k.box(PF, 0.22, m.d - 2 * t2 - 0.14, M.timber, c, y, 0);   // (between the long walls' plates)
     // the gable above: plaster, its frame, a round light under the ridge
     const gh = hz * Math.tan(PITCH);
     k.put(gableG(m.d, gh, t2, M.plaster), M.plaster, c, E, 0);
-    k.box(t2 + 0.08, gh - 0.3, 0.22, M.timber, c, E + (gh - 0.3) / 2, 0);
-    for (const s of [-1, 1]) { k.box(t2 + 0.08, gh * 0.48, 0.18, M.timber, c, E + gh * 0.24, s * hz * 0.5); k.box(t2 + 0.07, 0.16, hz * 0.62, M.timber, c, E + gh * 0.36, s * hz * 0.27, s * 0.55, 0, 0); }
-    k.box(t2 + 0.09, 0.2, m.d * 0.5, M.timber, c, E + gh * 0.5, 0);
+    k.box(PF, gh - 0.3, 0.22, M.timber, c, E + (gh - 0.3) / 2, 0);
+    for (const s of [-1, 1]) {
+      k.box(PF, gh * 0.48, 0.18, M.timber, c, E + gh * 0.24, s * hz * 0.5); k.box(t2 + 0.07, 0.16, hz * 0.62, M.timber, c, E + gh * 0.36, s * hz * 0.27, s * 0.55, 0, 0);
+      k.box(PF, 0.2, m.d * 0.25 - 0.11, M.timber, c, E + gh * 0.5, s * (0.11 + (m.d * 0.25 - 0.11) / 2));   // the collar: a half on either side of the king post
+    }
   }
   // ---- the roof: slate on two slabs, tie beams, king posts and struts, purlins, a ridge board
   const ridge = roof(k, slate, m.w, m.d, E, PITCH, 0.6, 0.26, 0.55);
@@ -295,11 +312,13 @@ function townhall(def, p, ox, oz, M, lights, ground) {
   // ---- the bell turret astride the ridge: four posts, a little roof, the bell
   const ty = ridge + 0.1;
   k.box(1.9, 0.5, 1.9, M.timber, 0, ty + 0.05, 0);
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) k.box(0.16, 1.9, 0.16, M.timber, sx * 0.72, ty + 1.2, sz * 0.72);
-  for (const s of [-1, 1]) { k.box(1.6, 0.14, 0.14, M.timber, 0, ty + 2.1, s * 0.72); k.box(0.14, 0.14, 1.6, M.timber, s * 0.72, ty + 2.1, 0); k.box(1.6, 0.1, 0.1, M.timber, 0, ty + 0.95, s * 0.72); k.box(0.1, 0.1, 1.6, M.timber, s * 0.72, ty + 0.95, 0); }
-  k.put(cylG(1.4, 0.03, 1.9, slate, 4), slate, 0, ty + 3.1, 0, 0, Math.PI / 4, 0);
+  // (the posts end under the head rails, two of those lie on them from post to post, two between; the middle rails
+  // stand between the posts; the little roof sits on the head rails)
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) k.box(0.16, 1.78, 0.16, M.timber, sx * 0.72, ty + 1.14, sz * 0.72);
+  for (const s of [-1, 1]) { k.box(1.6, 0.14, 0.16, M.timber, 0, ty + 2.1, s * 0.72); k.box(0.16, 0.14, 1.28, M.timber, s * 0.72, ty + 2.1, 0); k.box(1.28, 0.1, 0.1, M.timber, 0, ty + 0.95, s * 0.72); k.box(0.1, 0.1, 1.28, M.timber, s * 0.72, ty + 0.95, 0); }
+  k.put(cylG(1.4, 0.03, 1.9, slate, 4), slate, 0, ty + 3.12, 0, 0, Math.PI / 4, 0);
   k.cyl(0.03, 0.03, 0.9, M.iron, 5, 0, ty + 4.4, 0); k.put(new THREE.SphereGeometry(0.1, 8, 6), brass, 0, ty + 4.9, 0);
-  k.box(0.1, 0.1, 1.5, M.timber, 0, ty + 1.95, 0);
+  k.box(0.1, 0.1, 1.5, M.timber, 0, ty + 1.98, 0);   // (the bell's beam, under the head rails)
   k.put(latheG([[0.4, 0], [0.36, 0.08], [0.24, 0.34], [0.2, 0.52], [0.1, 0.6], [0.03, 0.62]], brass, 14, 0.03), brass, 0, ty + 1.25, 0);
   k.cyl(0.015, 0.015, 0.5, M.iron, 4, 0, ty + 1.3, 0); k.put(new THREE.SphereGeometry(0.06, 6, 5), M.iron, 0, ty + 1.07, 0);
 
@@ -348,7 +367,7 @@ function townhall(def, p, ox, oz, M, lights, ground) {
   // wall lamps: lanterns on iron brackets between the windows (they glow; the chandelier lights the hall)
   const wl = [[-5.8, 2.5, -hz + T + 0.32], [5.8, 2.5, -hz + T + 0.32], [-hx + T + 0.32, 2.5, -5.2], [hx - T - 0.32, 2.5, -4.4], [hx - T - 0.32, 2.5, 4.9], [-hx + T + 0.32, 2.5, 5.2]];
   for (const [x, y, z] of wl) {
-    k.frame(x, y, z, 0, () => lanternBody(k, kg, M, H.lampGlass, 1));
+    k.frame(x, y, z, 0, () => kg.frame(x, y, z, 0, () => lanternBody(k, kg, M, H.lampGlass, 1)));   // (its glass too: the glass has its own kit)
     const nx = Math.abs(x) > hx - 2 ? Math.sign(x) : 0, nz = nx ? 0 : Math.sign(z);
     k.log(0.014, M.iron, x, y + 0.3, z, x + nx * 0.3, y + 0.42, z + nz * 0.3, 4); k.cyl(0.01, 0.01, 0.1, M.iron, 4, x, y + 0.31, z);
   }
@@ -371,37 +390,45 @@ function guild(def, p, ox, oz, M, lights, ground) {
   k.box(3.4, 0.06, 1.6, M.stone, 0, 0.0, -hz - 0.8);
   // walls: a stone footing, upright boards above, posts and a middle rail; windows front and left
   const dw = m.door / 2, DH = 2.6, WLO = 1.4, WHI = 2.9, WW = 1.2, fx = [-5.6, 5.6];
-  const holesF = [{ a: -dw, b: dw, lo: 0, hi: DH }, ...fx.map(x => ({ a: x - WW / 2, b: x + WW / 2, lo: WLO, hi: WHI }))];
-  wall(k, M.stone, 'x', -hz + T / 2, T + 0.1, -hx - 0.05, hx + 0.05, 0, PL, [{ a: -dw, b: dw, lo: 0, hi: PL }]);
+  // (the doorway is left wide and high enough for its posts and lintel: they stand in the wall, not in its boards)
+  const holesF = [{ a: -dw - 0.26, b: dw + 0.26, lo: 0, hi: DH + 0.3 }, ...fx.map(x => ({ a: x - WW / 2 - 0.26, b: x + WW / 2 + 0.26, lo: WLO, hi: WHI }))];   // (the posts beside a window stand in its hole)
+  wall(k, M.stone, 'x', -hz + T / 2, T + 0.1, -hx - 0.05, hx + 0.05, 0, PL, [{ a: -dw - 0.26, b: dw + 0.26, lo: 0, hi: PL }]);
   wall(k, M.stone, 'x', hz - T / 2, T + 0.1, -hx - 0.05, hx + 0.05, 0, PL, []);
-  for (const s of [-1, 1]) wall(k, M.stone, 'z', s * (hx - T / 2), T + 0.1, -hz + T, hz - T, 0, PL, []);
-  wall(k, boards, 'x', -hz + T / 2, T - 0.14, -hx, hx, PL, E, holesF);
-  wall(k, boards, 'x', hz - T / 2, T - 0.14, -hx, hx, PL, E, []);
+  for (const s of [-1, 1]) wall(k, M.stone, 'z', s * (hx - T / 2), T + 0.1, -hz + T + 0.05, hz - T - 0.05, 0, PL, []);   // (between the long footings)
+  wall(k, boards, 'x', -hz + T / 2, T - 0.14, -hx, hx, PL, E - 0.24, holesF);   // (the boards end under the head plates)
+  wall(k, boards, 'x', hz - T / 2, T - 0.14, -hx, hx, PL, E - 0.24, []);
   const lz = [-2.8, 2.8].map(z => ({ a: z - WW / 2, b: z + WW / 2, lo: WLO, hi: WHI }));
-  wall(k, boards, 'z', -(hx - T / 2), T - 0.14, -hz + T - 0.07, hz - T + 0.07, PL, E, lz);
-  wall(k, boards, 'z', hx - T / 2, T - 0.14, -hz + T - 0.07, hz - T + 0.07, PL, E, [{ a: -1.0, b: 1.0, lo: PL, hi: 2.2 }]);   // (the hearth's mouth)
+  wall(k, boards, 'z', -(hx - T / 2), T - 0.14, -hz + T - 0.07, hz - T + 0.07, PL, E - 0.24, lz.map(h => ({ ...h, a: h.a - 0.26, b: h.b + 0.26 })));
+  wall(k, boards, 'z', hx - T / 2, T - 0.14, -hz + T - 0.07, hz - T + 0.07, PL, E - 0.24, [{ a: -1.0, b: 1.0, lo: PL, hi: 2.2 }]);   // (the hearth's mouth)
   for (const x of fx) windowIn(k, kg, M, H.glass, 'x', -hz + T / 2, T - 0.14, x, WLO, WHI, WW);
   for (const h of lz) windowIn(k, kg, M, H.glass, 'z', -(hx - T / 2), T - 0.14, (h.a + h.b) / 2, WLO, WHI, WW);
+  // The frame: posts between the footing and the head plate, a square one at each corner, none in a window or in
+  // the doorway (one on either side of a window instead); the head plates of the long walls from corner to corner,
+  // the gable walls' between them; the middle rail 3 cm behind the posts' faces, ending in the corner posts. Parts
+  // butt, or their faces lie 3 cm and more apart.
+  const px = i => -hx + 0.13 + i * (m.w - 0.26) / 6, flank = WW / 2 + 0.13, ph = E - PL - 0.24, py = (PL + E - 0.24) / 2;
   for (const sz of [-1, 1]) {
     const c = sz * (hz - T / 2);
-    for (let i = 0; i <= 6; i++) { const x = -hx + 0.13 + i * (m.w - 0.26) / 6; if (sz < 0 && Math.abs(x) < dw + 0.1) continue; k.box(0.26, E - PL, T + 0.04, M.timber, x, (PL + E) / 2, c); }
-    k.box(m.w, 0.24, T + 0.06, M.timber, 0, E - 0.12, c);
-    for (const sx of [-1, 1]) { k.box(sz < 0 ? hx - dw - 0.2 : hx, 0.16, T + 0.02, M.timber, sx * (sz < 0 ? (hx + dw + 0.2) / 2 : hx / 2), 3.3, c); }
+    for (const x of sz < 0 ? [fx[0] - flank, fx[0] + flank, px(2), px(4), fx[1] - flank, fx[1] + flank] : [1, 2, 3, 4, 5].map(px)) k.box(0.26, ph, T + 0.04, M.timber, x, py, c);
+    for (const sx of [-1, 1]) k.box(T + 0.04, ph, T + 0.04, M.timber, sx * (hx - T / 2), py, c);
+    k.box(m.w + 0.06, 0.24, T + 0.06, M.timber, 0, E - 0.12, c);
+    for (const sx of [-1, 1]) { const a = sz < 0 ? dw + 0.26 : 0, b = hx - 0.3; k.box(b - a, 0.16, T - 0.02, M.timber, sx * (a + b) / 2, 3.3, c); }
   }
-  for (const s of [-1, 1]) { k.box(0.26, DH + 0.2, T + 0.08, M.timber, s * (dw + 0.13), (DH + 0.2) / 2, -hz + T / 2); }
+  for (const s of [-1, 1]) { k.box(0.26, DH, T + 0.08, M.timber, s * (dw + 0.13), DH / 2, -hz + T / 2); }   // (the door's posts, under the lintel)
   k.box(m.door + 0.7, 0.3, T + 0.1, M.timber, 0, DH + 0.15, -hz + T / 2);
   k.frame(-dw, 0, -hz + T, -105 * RAD, () => {                                   // the door, stood open into the hall
     k.box(m.door, DH - 0.05, 0.08, M.planks, m.door / 2, DH / 2, 0.04);
-    for (const y of [0.45, 1.3, 2.15]) k.box(m.door - 0.1, 0.08, 0.02, M.iron, m.door / 2, y, 0.09);
+    for (const y of [0.45, 1.3, 2.15]) k.box(m.door - 0.1, 0.08, 0.03, M.iron, m.door / 2, y, 0.095);
   });
   const gh = hz * Math.tan(PITCH);
   for (const sx of [-1, 1]) {
     const c = sx * (hx - T / 2);
-    for (let i = 0; i <= 4; i++) { const z = -hz + 0.13 + i * (m.d - 0.26) / 4; if (sx > 0 && i === 2) continue; k.box(T + 0.04, E - PL, 0.26, M.timber, c, (PL + E) / 2, z); }
-    k.box(T + 0.06, 0.24, m.d, M.timber, c, E - 0.12, 0);
+    const pz = i => -hz + 0.13 + i * (m.d - 0.26) / 4;   // (the left wall has the windows: posts beside them; the right one the hearth: none in its middle)
+    for (const z of sx < 0 ? [lz[0].a - 0.13, lz[0].b + 0.13, 0, lz[1].a - 0.13, lz[1].b + 0.13] : [pz(1), pz(3)]) k.box(T + 0.04, ph, 0.26, M.timber, c, py, z);
+    k.box(T + 0.06, 0.24, m.d - 2 * T - 0.06, M.timber, c, E - 0.12, 0);
     k.put(gableG(m.d, gh, T - 0.14, boards), boards, c, E, 0);
     for (const s of [-1, 1]) k.box(T - 0.06, 0.18, hz / Math.cos(PITCH), M.timber, c, E + gh * 0.5 - 0.12, s * hz * 0.5, s * PITCH, 0, 0);   // the verge rafters
-    k.box(T - 0.06, 0.2, m.d * 0.52, M.timber, c, E + gh * 0.48, 0);
+    k.box(T, 0.2, m.d * 0.52, M.timber, c, E + gh * 0.48, 0);   // (the collar: 3 cm before the verge rafters it crosses)
   }
   // the roof: thatch, tie beams with king posts, purlins, a ridge roll
   const thick = 0.42, ridge = roof(k, M.thatch, m.w, m.d, E, PITCH, 0.7, thick, 0.6);
@@ -466,9 +493,9 @@ function guild(def, p, ox, oz, M, lights, ground) {
   for (let i = 0; i < 3; i++) { const x = 0.6 + i * 1.15; k.put(cylG(0.42, 0.42, 0.05, paint[i], 14), paint[i], x, 2.6 + (i % 2) * 0.35, hz - T - 0.06, Math.PI / 2, 0, 0); k.put(new THREE.SphereGeometry(0.09, 8, 5), M.iron, x, 2.6 + (i % 2) * 0.35, hz - T - 0.1, 0, 0, 0, 1, 1, 0.5); }
   for (const s of [-1, 1]) { k.log(0.016, M.timber, X - T - 0.48, 3.0, -s * 1.1, X - T - 0.48, 4.3, s * 1.1, 5); k.put(cylG(0.03, 0.002, 0.22, steel, 4), steel, X - T - 0.48, 4.36, s * 1.17, s * 0.7, 0, 0); }
   // a lantern from the middle tie beams (the hall's lamp), and one by the door outside
-  k.cyl(0.012, 0.012, 1.4, M.iron, 4, -2, E - 0.7, 0); k.frame(-2, E - 1.6, 0, 0, () => lanternBody(k, kg, M, H.lampGlass, 1.5));
+  k.cyl(0.012, 0.012, 1.4, M.iron, 4, -2, E - 0.7, 0); k.frame(-2, E - 1.6, 0, 0, () => kg.frame(-2, E - 1.6, 0, 0, () => lanternBody(k, kg, M, H.lampGlass, 1.5)));
   H.lamp(-2, E - 1.6, 0, 7, 15, 2.6);
-  k.log(0.016, M.iron, -dw - 0.5, 2.5, -hz - 0.05, -dw - 0.5, 2.62, -hz - 0.45, 4); k.frame(-dw - 0.5, 2.3, -hz - 0.45, 0, () => lanternBody(k, kg, M, H.lampGlass, 1));
+  k.log(0.016, M.iron, -dw - 0.5, 2.5, -hz - 0.05, -dw - 0.5, 2.62, -hz - 0.45, 4); k.frame(-dw - 0.5, 2.3, -hz - 0.45, 0, () => kg.frame(-dw - 0.5, 2.3, -hz - 0.45, 0, () => lanternBody(k, kg, M, H.lampGlass, 1)));
   H.glows([[-dw - 0.5, 2.3, -hz - 0.45]]);
   // ---- the sign: an iron bracket over the door's right, a painted board hanging from it (it swings in the gusts)
   const sx0 = dw + 1.1, sy = 3.9;
@@ -502,40 +529,44 @@ function stables(def, p, ox, oz, M, lights, ground) {
 
   k.box(m.w - 0.1, 0.05, m.d - 0.1, tinted(M.plaster, new THREE.Color(0.62, 0.5, 0.36), { roughness: 1 }), 0, 0.0, 0);   // trodden earth and chaff
   // back and side walls of boards on a low stone sill; the front stands open on posts
-  wall(k, M.stone, 'x', hz - T / 2, T + 0.08, -hx, hx, 0, 0.4, []); wall(k, boards, 'x', hz - T / 2, T - 0.08, -hx, hx, 0.4, E, []);
-  for (const s of [-1, 1]) { wall(k, M.stone, 'z', s * (hx - T / 2), T + 0.08, -hz, hz - T, 0, 0.4, []); wall(k, boards, 'z', s * (hx - T / 2), T - 0.08, -hz, hz - T, 0.4, E, []); }
+  // (the back sill from corner to corner, the side walls between the front corner posts and the back wall; the boards
+  // end under the plates; posts stand on the sill and under the plates: parts butt, none runs into another)
+  wall(k, M.stone, 'x', hz - T / 2, T + 0.08, -hx - 0.04, hx + 0.04, 0, 0.4, []); wall(k, boards, 'x', hz - T / 2, T - 0.08, -hx, hx, 0.4, E - 0.2, []);
+  for (const s of [-1, 1]) { wall(k, M.stone, 'z', s * (hx - T / 2), T + 0.08, -hz + 0.22, hz - T - 0.04, 0, 0.4, []); wall(k, boards, 'z', s * (hx - T / 2), T - 0.08, -hz + 0.22, hz - T + 0.04, 0.4, E - 0.2, []); }
   for (let i = 0; i <= N; i++) {
     const x = -hx + 0.11 + i * (m.w - 0.22) / N;
-    k.box(0.22, E, 0.22, M.timber, x, E / 2, -hz + 0.11);                                    // front posts
-    k.box(0.2, E, T + 0.04, M.timber, x, E / 2, hz - T / 2);
+    k.box(0.22, E - 0.24, 0.22, M.timber, x, (E - 0.24) / 2, -hz + 0.11);                    // front posts, under their plate
+    k.box(0.2, E - 0.6, T + 0.04, M.timber, x, 0.4 + (E - 0.6) / 2, hz - T / 2);             // the back wall's: on the sill, under the plate
     if (i > 0 && i < N) { for (const s of [-1, 1]) k.box(0.9, 0.12, 0.12, M.timber, x + s * 0.3, E - 0.42, -hz + 0.11, 0, 0, s * -0.8); }
   }
   k.box(m.w, 0.24, 0.26, M.timber, 0, E - 0.12, -hz + 0.13); k.box(m.w, 0.2, T + 0.06, M.timber, 0, E - 0.1, hz - T / 2);
   const gh = hz * Math.tan(PITCH);
-  for (const s of [-1, 1]) { k.put(gableG(m.d, gh, T - 0.08, boards), boards, s * (hx - T / 2), E, 0); k.box(T + 0.04, 0.2, m.d, M.timber, s * (hx - T / 2), E - 0.1, 0); }
+  for (const s of [-1, 1]) { k.put(gableG(m.d, gh, T - 0.08, boards), boards, s * (hx - T / 2), E, 0); k.box(T + 0.04, 0.2, m.d - 0.59, M.timber, s * (hx - T / 2), E - 0.1, -0.035); }   // (the side beams: between the front plate and the back one)
   const ridge = roof(k, M.thatch, m.w, m.d, E, PITCH, 0.7, 0.36, 0.5);
   k.put(cylG(0.3, 0.3, m.w + 1.1, M.thatch, 8), M.thatch, 0, ridge + 0.14, 0, 0, 0, Math.PI / 2);
-  for (let i = 0; i <= N; i++) { const x = -hx + 0.11 + i * (m.w - 0.22) / N; k.box(0.18, 0.2, m.d - 0.2, M.timber, x, E + 0.0, 0); k.box(0.16, ridge - E - 0.4, 0.16, M.timber, x, (E + ridge - 0.4) / 2, 0); }
+  for (let i = 1; i < N; i++) { const x = -hx + 0.11 + i * (m.w - 0.22) / N; k.box(0.18, 0.2, m.d - 0.2, M.timber, x, E + 0.0, 0); k.box(0.16, ridge - E - 0.4, 0.16, M.timber, x, (E + ridge - 0.4) / 2, 0); }
   // the six boxes: partitions, a post at each front, half doors (shut), a rail panel beside each door
   for (let i = 0; i < N; i++) {
     const x0 = -hx + i * BW, xc = x0 + BW / 2;
     if (i > 0) { k.box(0.08, 1.5, hz - T - FZ, boards, x0, 0.75, (FZ + hz - T) / 2); k.box(0.1, 0.1, hz - T - FZ, M.timber, x0, 1.55, (FZ + hz - T) / 2); solid(x0, (FZ + hz - T) / 2, 0.07, (hz - T - FZ) / 2, 1.5); }
-    if (i > 0) k.box(0.16, E, 0.16, M.timber, x0, E / 2, FZ);
-    const dwid = 1.25, px = BW - dwid - 0.2;                                                  // the door at the left of the box's front, a fixed panel right of it
+    if (i > 0) k.box(0.16, E - 0.1, 0.16, M.timber, x0, (E - 0.1) / 2, FZ);   // (up to under the tie beams)
+    const dwid = 1.25, px = BW - dwid - 0.2 - (i === N - 1 ? 0.28 : 0);           // (the last panel ends at the side wall)                                                  // the door at the left of the box's front, a fixed panel right of it
     k.frame(x0 + 0.1, 0, FZ, 0, () => {
-      k.box(dwid, 1.15, 0.06, boards, dwid / 2, 0.68, 0); k.box(dwid, 0.08, 0.09, M.timber, dwid / 2, 1.28, 0); k.box(dwid, 0.08, 0.09, M.timber, dwid / 2, 0.14, 0);
-      k.box(1.5, 0.07, 0.03, M.timber, dwid / 2, 0.7, -0.045, 0, 0, 0.72);
-      for (const y of [0.3, 1.1]) k.box(0.3, 0.05, 0.02, M.iron, 0.16, y, -0.05); k.box(0.16, 0.04, 0.03, M.iron, dwid - 0.06, 0.8, -0.05);
+      // (the ledges 3 cm proud of the boards on both sides, the brace between them on the boards, the hinges on the ledges)
+      k.box(dwid, 1.15, 0.06, boards, dwid / 2, 0.68, 0); k.box(dwid, 0.08, 0.12, M.timber, dwid / 2, 1.28, 0); k.box(dwid, 0.08, 0.12, M.timber, dwid / 2, 0.14, 0);
+      k.box(1.44, 0.07, 0.03, M.timber, dwid / 2, 0.71, -0.045, 0, 0, 0.72);
+      for (const y of [0.14, 1.28]) k.box(0.3, 0.05, 0.03, M.iron, 0.16, y, -0.075); k.box(0.16, 0.04, 0.03, M.iron, dwid - 0.09, 0.8, -0.045);
       k.box(0.12, 1.4, 0.12, M.timber, dwid + 0.06, 0.7, 0);
-      k.box(px, 1.15, 0.06, boards, dwid + 0.12 + px / 2, 0.68, 0); k.box(px, 0.08, 0.09, M.timber, dwid + 0.12 + px / 2, 1.28, 0);
+      k.box(px, 1.15, 0.06, boards, dwid + 0.12 + px / 2, 0.68, 0); k.box(px, 0.08, 0.12, M.timber, dwid + 0.12 + px / 2, 1.28, 0);
     });
     solid(xc, FZ, BW / 2, 0.07, 1.4);
     // inside: straw on the floor, a hay heap, a trough on the back wall, a hay rack above it
     k.box(BW - 0.2, 0.05, hz - T - FZ - 0.2, straw, xc, 0.03, (FZ + hz - T) / 2);
     k.put(stoneG(0.6, straw), straw, x0 + 0.75 + R(-0.1, 0.1), 0.18, hz - T - 1.0 + R(-0.2, 0.2), R(0, 3), R(0, 3), 0, 1.25, 0.6, 1.1);
     k.frame(xc + 0.5, 0, hz - T - 0.3, 0, () => {
-      k.box(1.2, 0.05, 0.4, boards, 0, 0.55, 0); for (const s of [-1, 1]) { k.box(1.2, 0.28, 0.04, boards, 0, 0.7, s * 0.2); k.box(0.04, 0.28, 0.4, boards, s * 0.6, 0.7, 0); }
-      for (const s of [-1, 1]) k.box(0.07, 0.55, 0.07, M.timber, s * 0.5, 0.275, 0);
+      // (the trough: its sides stand on its bottom, the ends between them, the legs under it)
+      k.box(1.2, 0.05, 0.44, boards, 0, 0.55, 0); for (const s of [-1, 1]) { k.box(1.2, 0.28, 0.04, boards, 0, 0.715, s * 0.2); k.box(0.04, 0.28, 0.36, boards, s * 0.58, 0.715, 0); }
+      for (const s of [-1, 1]) k.box(0.07, 0.525, 0.07, M.timber, s * 0.5, 0.2625, 0);
       for (let j = 0; j < 7; j++) k.log(0.012, M.timber, -0.54 + j * 0.18, 1.35, 0.22, -0.54 + j * 0.18, 1.95, -0.14, 4);
       k.box(1.2, 0.05, 0.05, M.timber, 0, 1.95, -0.15); k.box(1.2, 0.05, 0.05, M.timber, 0, 1.35, 0.2);
       k.put(stoneG(0.3, straw), straw, 0, 1.72, 0.1, 0.4, 0.2, 0, 1.7, 0.7, 0.5);
@@ -555,7 +586,7 @@ function stables(def, p, ox, oz, M, lights, ground) {
   k.put(latheG([[0.13, 0], [0.16, 0.3]], boards, 10, 0.015), boards, tx + 0.35, 0.02, -3.75);
   solid(tx + 0.25, -2.4, 0.3, 1.4, 1.6);
   // a lantern on the middle front post
-  k.log(0.014, M.iron, 0.0, 2.75, -hz + 0.22, 0.0, 2.85, -hz + 0.55, 4); k.frame(0.0, 2.55, -hz + 0.55, 0, () => lanternBody(k, kg, M, H.lampGlass, 1.1));
+  k.log(0.014, M.iron, 0.0, 2.75, -hz + 0.22, 0.0, 2.85, -hz + 0.55, 4); k.frame(0.0, 2.55, -hz + 0.55, 0, () => kg.frame(0.0, 2.55, -hz + 0.55, 0, () => lanternBody(k, kg, M, H.lampGlass, 1.1)));
   H.lamp(0.0, 2.55, -hz + 0.55, 5, 12, 1.9);
 
   group.add(k.build()); group.add(kg.build(false));
@@ -603,10 +634,11 @@ function cathedral(def, p, ox, oz, M, lights, ground) {
   const PITCH = 55 * RAD, ridge = NH + NX * Math.tan(PITCH);
   const bays = [-4.4, 0, 4.4], butt = [-6.6, -2.2, 2.2, 6.6];
   /** a window on a wall's face: a frame of dressed stone standing out of the wall, the glass in front of it */
-  const lancet = (x, z, ry, w, ys, h, y) => k.frame(x, y, z, ry, () => {
+  // (the glass has its own kit: it is put in the same frame as the stone, else it would stand at the hall's middle)
+  const lancet = (x, z, ry, w, ys, h, y) => k.frame(x, y, z, ry, () => kg.frame(x, y, z, ry, () => {
     k.put(pointedG(w + 0.5, ys, h + 0.45, 0.24, ash), ash, 0, -0.2, 0.12);
     kg.put(pointedG(w, ys, h, 0.06, H.glass), H.glass, 0, 0, 0.27);
-  });
+  }));
 
   // ---- the plinth all round
   k.box(2 * AX + 1.2, 0.6, ZA - Z0 + 0.6, ash, 0, 0.3, (Z0 + ZA) / 2);
@@ -623,7 +655,7 @@ function cathedral(def, p, ox, oz, M, lights, ground) {
   k.cyl(0.05, 0.05, 1.4, gilt, 4, 0, ridge + 9.9, 2.5); k.box(0.7, 0.08, 0.08, gilt, 0, ridge + 10.2, 2.5);
   // ---- the aisles: walls with tall windows between buttresses, lean-to roofs against the nave, flying buttresses
   for (const s of [-1, 1]) {
-    wall(k, S, 'z', s * (AX - 0.5), 1.0, ZT, ZA, 0, AH, []);
+    wall(k, S, 'z', s * (AX - 0.5), 1.0, ZT, ZA - 1.0, 0, AH, []);   // (up to the aisle's end wall)
     for (const z of bays) { lancet(s * AX, z, s * Math.PI / 2, 1.6, 4.4, 6.4, 2.2); k.box(0.45, 0.12, 2.3, ash, s * (AX + 0.2), 1.95, z); }
     const run = AX - NX - NW / 2 + 0.6, rise = 2.4, L = Math.hypot(run, rise), ang = Math.atan2(rise, run);
     k.box(L, 0.25, ZA - ZS + 0.4, lead, s * (NX + NW / 2 + run / 2 - 0.3), AH + rise / 2 + 0.15, (ZS + ZA) / 2, 0, 0, -s * ang);
@@ -659,17 +691,17 @@ function cathedral(def, p, ox, oz, M, lights, ground) {
     for (const cx2 of [-1, 1]) for (const cz2 of [-1, 1]) {
       const bx = tx + cx2 * (TW / 2 + 0.2), bz = tz + cz2 * (TW / 2 + 0.2);
       k.box(1.2, 24, 1.2, S, bx, 12, bz); k.box(0.9, 4, 0.9, S, bx, 26, bz);
-      k.cyl(0.4, 0.4, 1.4, ash, 4, bx, TH + 0.7, bz, 0, Math.PI / 4, 0); k.put(spireG(0.55, 3.6, ash, 4), ash, bx, TH + 1.4, bz, 0, Math.PI / 4, 0);
+      k.cyl(0.4, 0.4, 1.4, ash, 4, bx, TH + 1.7, bz, 0, Math.PI / 4, 0); k.put(spireG(0.55, 3.6, ash, 4), ash, bx, TH + 2.4, bz, 0, Math.PI / 4, 0);   // (on the parapet's ring)
     }
-    for (const [nx, nz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) k.frame(tx + nx * TW / 2, 0, tz + nz * TW / 2, Math.atan2(nx, nz), () => {
+    for (const [nx, nz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) k.frame(tx + nx * TW / 2, 0, tz + nz * TW / 2, Math.atan2(nx, nz), () => kg.frame(tx + nx * TW / 2, 0, tz + nz * TW / 2, Math.atan2(nx, nz), () => {
       for (const o of [-1.5, 1.5]) {
         k.put(pointedG(2.1, 3.6, 5.6, 0.2, ash), ash, o, 19.8, 0.06);
         k.put(pointedG(1.6, 3.6, 5.2, 0.1, dark), dark, o, 20.0, 0.2);
         for (let j = 0; j < 6; j++) k.box(1.5, 0.08, 0.24, M.timber, o, 20.35 + j * 0.62, 0.32, -0.5, 0, 0);
       }
-      kg.put(pointedG(1.1, 3.2, 4.6, 0.06, H.glass), H.glass, 0, 13.0, 0.14);
+      kg.put(pointedG(1.1, 3.2, 4.6, 0.06, H.glass), H.glass, 0, 13.0, 0.13);   // (on its stone's face)
       k.put(pointedG(1.6, 3.2, 5.0, 0.2, ash), ash, 0, 12.8, 0.0);
-    });
+    }));
     k.box(TW + 0.8, 1.0, TW + 0.8, ash, tx, TH + 0.5, tz);
     k.put(spireG(TW / 2 - 0.2, 15, lead, 8), lead, tx, TH + 1.0, tz, 0, Math.PI / 8, 0);
     k.cyl(0.06, 0.06, 2.0, gilt, 4, tx, TH + 16.8, tz); k.box(1.0, 0.1, 0.1, gilt, tx, TH + 17.2, tz);
@@ -706,7 +738,7 @@ function cathedral(def, p, ox, oz, M, lights, ground) {
     k.cyl(0.32, 0.32, 1.4, ash, 8, 0, 6.45, Z0 + 0.25); k.put(spireG(0.42, 0.55, ash, 8), ash, 0, 7.15, Z0 + 0.25);
     for (const s of [-1, 1]) k.put(spireG(0.5, 2.8, ash, 4), ash, s * (PW / 2 + 2.3), 10.6, (PF + PB) / 2, 0, Math.PI / 4, 0);
     k.box(PW + 6, 0.06, 3.2, ash, 0, 0.03, Z0 - 1.6);                                  // the threshold's flags (flush)
-    for (const s of [-1, 1]) { k.log(0.03, M.iron, s * (PW / 2 + 1.6), 4.2, PF, s * (PW / 2 + 1.6), 4.2, PF - 0.6, 4); k.frame(s * (PW / 2 + 1.6), 3.9, PF - 0.65, 0, () => lanternBody(k, kg, M, H.lampGlass, 1.6)); }
+    for (const s of [-1, 1]) { k.log(0.03, M.iron, s * (PW / 2 + 1.6), 4.2, PF, s * (PW / 2 + 1.6), 4.2, PF - 0.6, 4); k.frame(s * (PW / 2 + 1.6), 3.9, PF - 0.65, 0, () => kg.frame(s * (PW / 2 + 1.6), 3.9, PF - 0.65, 0, () => lanternBody(k, kg, M, H.lampGlass, 1.6))); }
     H.lamp(0, 4.2, PF - 2.0, 6, 16, 2.2);   // one light for both lanterns (the light pool: only the near ones are lit)
     H.glows([[-(PW / 2 + 1.6), 3.9, PF - 0.65], [PW / 2 + 1.6, 3.9, PF - 0.65]]);
   }
@@ -734,9 +766,9 @@ function cathedral(def, p, ox, oz, M, lights, ground) {
       const [sx0, sz0, sx1, sz1] = [Math.min(st.rect[0], st.rect[2]) + ox, Math.min(st.rect[1], st.rect[3]) + oz, Math.max(st.rect[0], st.rect[2]) + ox, Math.max(st.rect[1], st.rect[3]) + oz];
       const n = Math.max(2, Math.round(Math.abs(st.to - st.from) / 0.16)), run = (sz1 - sz0) / n;
       let slo = Infinity; for (let i = 0; i <= 6; i++) for (let j = 0; j <= 4; j++) slo = Math.min(slo, G(sx0 + (sx1 - sx0) * i / 6, sz0 + (sz1 - sz0) * j / 4));
-      const sb = Math.min(slo, st.from) - 0.5;
+      const sb = Math.min(slo, st.from) - 0.5, zc = Math.abs(sz0 - z1) < 0.05 ? z1 + 0.2 : sz0;   // (the last step ends at the coping's edge: their tops lie in one plane)
       for (let i = 0; i < n; i++) {
-        const top = st.from + (st.to - st.from) * (i + 1) / n, za = sz1 - run * (i + 1), zb = sz1 - run * i;
+        const top = st.from + (st.to - st.from) * (i + 1) / n, za = Math.max(sz1 - run * (i + 1), zc), zb = sz1 - run * i;
         pk.box(sx1 - sx0, top - sb, run + 0.01, i % 2 ? ash : S, (sx0 + sx1) / 2, (top + sb) / 2, (za + zb) / 2);
       }
     }

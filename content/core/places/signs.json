@@ -5,7 +5,7 @@
   0,
   0
  ],
- "note": "the old game's signpost east of Blockshire; baked by tools/bake/site.py from tools/bake/sites/signs.py",
+ "note": "the old game's signpost east of Blockshire",
  "props": [
   {
    "kind": "signpost",
@@ -28,19 +28,5 @@
     ]
    ]
   }
- ],
- "solids": [
-  [
-   40.0,
-   6.0,
-   0.1,
-   0.1,
-   0,
-   2.3
-  ]
- ],
- "doors": [],
- "switches": [],
- "level": 14.0,
- "baked_by": "site.py"
+ ]
 }

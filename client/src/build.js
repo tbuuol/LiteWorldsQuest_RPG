@@ -12,6 +12,7 @@ export async function material(base, name, meters, extra = {}) {
   c.colorSpace = THREE.SRGBColorSpace;
   const m = new THREE.MeshStandardMaterial({ map: c, normalMap: n, roughness: 0.92, metalness: 0, ...extra });
   m.userData.meters = meters;   // one repeat of the texture covers this many metres
+  m.name = name;                // (told apart when a place is measured)
   return m;
 }
 export const tinted = (m, color, extra = {}) => { const c = m.clone(); c.color = new THREE.Color(color); Object.assign(c, extra); c.userData = { ...m.userData }; return c; };
@@ -22,6 +23,31 @@ export function boxG(w, h, d, m) {
   const g = new THREE.BoxGeometry(w, h, d), uv = g.attributes.uv, k = K(m);
   const dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];   // px nx py ny pz nz
   for (let f = 0; f < 6; f++) for (let i = 0; i < 4; i++) { const j = f * 4 + i; uv.setXY(j, uv.getX(j) * dims[f][0] * k, uv.getY(j) * dims[f][1] * k); }
+  return g;
+}
+/**
+ * A prism: the outline pts ([[x, y], ...], counter-clockwise; it need not be convex) drawn out over depth along z, its
+ * middle at z = 0. One body where boxes would lie in each other (a stepped thatch, a gable under its roof): nothing of it
+ * is hidden a finger under what one sees. UVs in metres like boxG's: the two outlines by x and y; a side that runs
+ * mostly along x by its length and z, one that runs mostly along y by z and its length.
+ */
+export function prismG(pts, depth, m) {
+  const k = K(m), h = depth / 2, P = [], N = [], U = [];
+  const v = (x, y, z, nx, ny, nz, u, w) => { P.push(x, y, z); N.push(nx, ny, nz); U.push(u * k, w * k); };
+  for (const t of THREE.ShapeUtils.triangulateShape(pts.map(p => new THREE.Vector2(p[0], p[1])), [])) {
+    const [a, b, c] = t.map(i => pts[i]), f = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0 ? [a, b, c] : [a, c, b];
+    for (const p of f) v(p[0], p[1], h, 0, 0, 1, p[0], p[1]);
+    for (const p of [f[0], f[2], f[1]]) v(p[0], p[1], -h, 0, 0, -1, p[0], p[1]);
+  }
+  let run = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy), flat = Math.abs(dx) >= Math.abs(dy);
+    for (const [p, t, z] of [[a, 0, h], [b, len, -h], [b, len, h], [a, 0, h], [a, 0, -h], [b, len, -h]])
+      v(p[0], p[1], z, dy / len, -dx / len, 0, flat ? run + t : z + h, flat ? z + h : run + t);
+    run += len;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(N), 3)); g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(U), 2));
   return g;
 }
 export function cylG(r0, r1, h, m, seg = 12, open = false) {
@@ -149,10 +175,11 @@ export const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) /
 
 export function barrelG(k, M, x, y, z, h = 0.95, r = 0.3, open = false) {
   const prof = []; for (let i = 0; i <= 8; i++) { const t = i / 8; prof.push([r + 0.055 * Math.sin(Math.PI * t), t * h]); }
-  if (!open) { prof.unshift([0, 0]); prof.push([0, h]); }
+  // (closed: the staves rise 3 cm over the head, the chime; the head of end grain closes them, its corners on theirs)
+  if (!open) { prof.unshift([0, 0]); prof.push([r - 0.025, h], [r - 0.025, h - 0.03]); }
   k.put(latheG(prof, M.planks, 14, open ? 0.03 : 0), M.planks, x, y, z);   // an open one (a tub, a bucket): staves with an inside
   for (const t of [0.12, 0.38, 0.62, 0.88]) k.put(new THREE.TorusGeometry(r + 0.055 * Math.sin(Math.PI * t) + 0.008, 0.018, 4, 18), M.iron, x, y + t * h, z, Math.PI / 2);
-  if (!open) k.put(discG(r * 0.98, M.ends, 14), M.ends, x, y + h + 0.002, z, -Math.PI / 2);
+  if (!open) k.put(discG(r - 0.025, M.ends, 14), M.ends, x, y + h - 0.03, z, -Math.PI / 2, 0, -Math.PI / 2);   // (turned so its corners meet the staves')
 }
 
 // ------------------------------------------------------------------------------------------------- the fire

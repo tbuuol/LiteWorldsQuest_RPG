@@ -149,20 +149,20 @@ export function buildCity(p, ox, oz, M, lights, ground, group, bare, tickers, ha
           const s = sector(mx, mz), k = s.near; s.yb = Math.min(s.yb, yb);
           k.frame(mx, yb, mz, ry, () => {
             const Z = v => v * -o;   // own z of a thing v metres outward
-            k.box(Lc + 0.02, hh, th, wallM, 0, hh / 2, 0);
+            k.box(Lc, hh, th, wallM, 0, hh / 2, 0);   // (the stretches butt: nothing of one lies in the next)
             // the battered foot, outside
             k.put(quadG(...(o < 0
               ? [[-Lc / 2, 0, Z(th / 2 + 0.75)], [Lc / 2, 0, Z(th / 2 + 0.75)], [Lc / 2, 2.4, Z(th / 2)], [-Lc / 2, 2.4, Z(th / 2)]]
               : [[Lc / 2, 0, Z(th / 2 + 0.75)], [-Lc / 2, 0, Z(th / 2 + 0.75)], [-Lc / 2, 2.4, Z(th / 2)], [Lc / 2, 2.4, Z(th / 2)]]), wallM), wallM);
-            k.box(Lc + 0.02, 0.22, th + 0.16, wallM, 0, hh - 0.75, 0);                      // a string course under the walk
+            for (const sd of [-1, 1]) k.box(Lc, 0.22, 0.08, wallM, 0, hh - 0.75, sd * (th / 2 + 0.04));   // (the string course: a band on either face, not a slab through the wall)                      // a string course under the walk
             const nb = Math.max(1, Math.round(Lc / 1.2));
-            for (let j = 0; j < nb; j++) k.box(0.32, 0.42, 0.5, wallM, -Lc / 2 + (j + 0.5) * Lc / nb, hh - 0.2, Z(th / 2 + 0.2));   // corbels
-            k.box(Lc + 0.02, 1.05, 0.5, wallM, 0, hh + 0.52, Z(th / 2 + 0.2));               // the parapet, corbelled out
+            for (let j = 0; j < nb; j++) k.box(0.32, 0.42, 0.5, wallM, -Lc / 2 + (j + 0.5) * Lc / nb, hh - 0.21, Z(th / 2 + 0.2));   // corbels
+            k.box(Lc, 1.05, 0.5, wallM, 0, hh + 0.525, Z(th / 2 + 0.2));               // the parapet, corbelled out
             const nm = Math.max(1, Math.round(Lc / 2.3)), ml = Lc / nm * 0.6;
-            for (let j = 0; j < nm; j++) k.box(ml, 0.9, 0.5, wallM, -Lc / 2 + (j + 0.5) * Lc / nm, hh + 1.5, Z(th / 2 + 0.2));       // merlons
-            k.box(Lc + 0.02, 0.9, 0.35, wallM, 0, hh + 0.45, Z(-th / 2 + 0.175));            // the plain parapet inside
+            for (let j = 0; j < nm; j++) k.box(ml, 0.9, 0.5, wallM, -Lc / 2 + (j + 0.5) * Lc / nm, hh + 1.5, Z(th / 2 + 0.2));   // (on the parapet)       // merlons
+            k.box(Lc, 0.9, 0.35, wallM, 0, hh + 0.45, Z(-th / 2 + 0.175));            // the plain parapet inside
           });
-          s.far.frame(mx, yb, mz, ry, () => { s.far.box(Lc + 0.02, hh + 1.2, th + 0.5, wallM, 0, (hh + 1.2) / 2, -o * 0.1); });
+          s.far.frame(mx, yb, mz, ry, () => { s.far.box(Lc, hh + 1.2, th + 0.5, wallM, 0, (hh + 1.2) / 2, -o * 0.1); });
           bare.push([mx, mz, Lc / 2 + 0.1, th / 2 + 0.95, ry / RAD]);
         }
       }
@@ -196,7 +196,7 @@ export function buildCity(p, ox, oz, M, lights, ground, group, bare, tickers, ha
         const Z = v => v * -o;
         k.put(eg, wallM);
         // battlements of the block, a row of corbels (machicolations) outside
-        k.box(WB * 2, 1.05, 0.5, wallM, 0, H1 + 0.52, Z(D / 2 + 0.2)); k.box(WB * 2, 0.9, 0.35, wallM, 0, H1 + 0.45, Z(-D / 2 + 0.175));
+        k.box(WB * 2, 1.05, 0.5, wallM, 0, H1 + 0.525, Z(D / 2 + 0.2)); k.box(WB * 2, 0.9, 0.35, wallM, 0, H1 + 0.45, Z(-D / 2 + 0.175));
         const nm = Math.max(2, Math.round(WB * 2 / 2.3)), ml = WB * 2 / nm * 0.6;
         for (let j = 0; j < nm; j++) k.box(ml, 0.9, 0.5, wallM, -WB + (j + 0.5) * WB * 2 / nm, H1 + 1.5, Z(D / 2 + 0.2));
         const nb = Math.max(2, Math.round(WB * 2 / 1.1));
@@ -277,19 +277,19 @@ export function buildCity(p, ox, oz, M, lights, ground, group, bare, tickers, ha
           const s = sector(mx, mz), k = s.near; s.yb = Math.min(s.yb, yb);
           const Z = v => v * out;
           k.frame(mx, yb, mz, ry, () => {
-            k.box(Lc + 0.02, hh, th, wallM, 0, hh / 2, 0);
+            k.box(Lc, hh, th, wallM, 0, hh / 2, 0);   // (the stretches butt: nothing of one lies in the next)
             k.put(quadG(...(out > 0
               ? [[-Lc / 2, 0, Z(th / 2 + 0.75)], [Lc / 2, 0, Z(th / 2 + 0.75)], [Lc / 2, 2.4, Z(th / 2)], [-Lc / 2, 2.4, Z(th / 2)]]
               : [[Lc / 2, 0, Z(th / 2 + 0.75)], [-Lc / 2, 0, Z(th / 2 + 0.75)], [-Lc / 2, 2.4, Z(th / 2)], [Lc / 2, 2.4, Z(th / 2)]]), wallM), wallM);
-            k.box(Lc + 0.02, 0.22, th + 0.16, wallM, 0, hh - 0.75, 0);
+            for (const sd of [-1, 1]) k.box(Lc, 0.22, 0.08, wallM, 0, hh - 0.75, sd * (th / 2 + 0.04));   // (the string course: a band on either face, not a slab through the wall)
             const nb = Math.max(1, Math.round(Lc / 1.2));
-            for (let j = 0; j < nb; j++) k.box(0.32, 0.42, 0.5, wallM, -Lc / 2 + (j + 0.5) * Lc / nb, hh - 0.2, Z(th / 2 + 0.2));
-            k.box(Lc + 0.02, 1.05, 0.5, wallM, 0, hh + 0.52, Z(th / 2 + 0.2));
+            for (let j = 0; j < nb; j++) k.box(0.32, 0.42, 0.5, wallM, -Lc / 2 + (j + 0.5) * Lc / nb, hh - 0.21, Z(th / 2 + 0.2));
+            k.box(Lc, 1.05, 0.5, wallM, 0, hh + 0.525, Z(th / 2 + 0.2));
             const nm = Math.max(1, Math.round(Lc / 2.3)), ml = Lc / nm * 0.6;
-            for (let j = 0; j < nm; j++) k.box(ml, 0.9, 0.5, wallM, -Lc / 2 + (j + 0.5) * Lc / nm, hh + 1.5, Z(th / 2 + 0.2));
-            k.box(Lc + 0.02, 0.9, 0.35, wallM, 0, hh + 0.45, Z(-th / 2 + 0.175));
+            for (let j = 0; j < nm; j++) k.box(ml, 0.9, 0.5, wallM, -Lc / 2 + (j + 0.5) * Lc / nm, hh + 1.5, Z(th / 2 + 0.2));   // (on the parapet)
+            k.box(Lc, 0.9, 0.35, wallM, 0, hh + 0.45, Z(-th / 2 + 0.175));
           });
-          s.far.frame(mx, yb, mz, ry, () => { s.far.box(Lc + 0.02, hh + 1.2, th + 0.5, wallM, 0, (hh + 1.2) / 2, out * 0.1); });
+          s.far.frame(mx, yb, mz, ry, () => { s.far.box(Lc, hh + 1.2, th + 0.5, wallM, 0, (hh + 1.2) / 2, out * 0.1); });
           bare.push([mx, mz, Lc / 2 + 0.1, th / 2 + 0.95, ry / RAD]);
         }
       }
@@ -399,7 +399,7 @@ export function buildCity(p, ox, oz, M, lights, ground, group, bare, tickers, ha
   if (plots.length) {
     const N = plots.length, mt = new THREE.Matrix4(), q4 = new THREE.Quaternion(), v3 = new THREE.Vector3(), sc = new THREE.Vector3();
     const stoneG2 = cylG(0.14, 0.1, 0.46, kerbM, 4), cordM = new THREE.MeshStandardMaterial({ color: 0xcdbf9a, roughness: 1 });
-    const stones = new THREE.InstancedMesh(stoneG2, kerbM, N * 4), cords = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.022, 0.022), cordM, N * 4);
+    const stoneAt = [], runs = [];   // (a corner that plots share has one stone, a side they share one cord: gathered first)
     const posts = new THREE.InstancedMesh(cylG(0.05, 0.045, 1.05, M.timber, 5), M.timber, N);
     // the boards: one sheet of all the numbers, each board showing its own
     const cols = 16, rows = Math.ceil(N / cols), cw = 128, ch = 44, tw = cols * cw, thh = Math.max(64, 2 ** Math.ceil(Math.log2(rows * ch)));
@@ -423,10 +423,8 @@ export function buildCity(p, ox, oz, M, lights, ground, group, bare, tickers, ha
       const Wd = (lx, lz) => { const x = cx + lx * c + lz * s, z = cz - lx * s + lz * c; return [x, H(x, z), z]; };
       const cs = [Wd(-hw, -hd), Wd(hw, -hd), Wd(hw, hd), Wd(-hw, hd)];
       cs.forEach((q, j) => {
-        mt.makeRotationY(a + j * 0.7).setPosition(q[0], q[1] + 0.16, q[2]); stones.setMatrixAt(i * 4 + j, mt);
-        const r = cs[(j + 1) % 4], dx = r[0] - q[0], dy = r[1] - q[1], dz = r[2] - q[2], len = Math.hypot(dx, dy, dz) || 1;
-        q4.setFromUnitVectors(v3.set(1, 0, 0), sc.set(dx / len, dy / len, dz / len));
-        mt.compose(v3.set((q[0] + r[0]) / 2, (q[1] + r[1]) / 2 + 0.3, (q[2] + r[2]) / 2), q4, sc.set(len, 1, 1)); cords.setMatrixAt(i * 4 + j, mt);
+        if (!stoneAt.some(e => Math.abs(e[0][0] - q[0]) < 0.08 && Math.abs(e[0][2] - q[2]) < 0.08)) stoneAt.push([q, a + j * 0.7]);
+        runs.push([q, cs[(j + 1) % 4]]);
       });
       const f = Wd(0, -hd + 0.35);   // the post: at the middle of the street side, a step inside the plot
       mt.makeRotationY(a).setPosition(f[0], f[1] + 0.5, f[2]); posts.setMatrixAt(i, mt);
@@ -439,14 +437,39 @@ export function buildCity(p, ox, oz, M, lights, ground, group, bare, tickers, ha
         for (const [pt, u, v] of [[A, u0, v0], [Bb, u1, v0], [C, u1, v1], [A, u0, v0], [C, u1, v1], [Dd, u0, v1]]) { bp.push(...pt); bn.push(...n); bu.push(u, v); }
       }
     });
+    // the cords: every stretch from stone to stone once, however many plots it bounds. The sides are sorted onto
+    // their lines (one way along, how far from the middle), each line cut at every stone on it.
+    const lines = [], cordAt = [];
+    for (const [q, r] of runs) {
+      let dx = r[0] - q[0], dz = r[2] - q[2]; const l = Math.hypot(dx, dz); if (l < 0.05) continue;
+      dx /= l; dz /= l; if (dx < -1e-6 || (Math.abs(dx) <= 1e-6 && dz < 0)) { dx = -dx; dz = -dz; }
+      const off = q[2] * dx - q[0] * dz, t0 = q[0] * dx + q[2] * dz, t1 = r[0] * dx + r[2] * dz;
+      let L = lines.find(e => Math.abs(e.dx * dz - e.dz * dx) < 1e-3 && Math.abs(e.off - off) < 0.03);
+      if (!L) lines.push(L = { dx, dz, off, spans: [] });
+      L.spans.push([Math.min(t0, t1), Math.max(t0, t1)]);
+    }
+    for (const L of lines) {
+      const ts = []; for (const sp of L.spans) for (const t of sp) if (!ts.some(u => Math.abs(u - t) < 0.05)) ts.push(t);
+      ts.sort((p, q) => p - q);
+      const at = t => { const x = t * L.dx - L.off * L.dz, z = t * L.dz + L.off * L.dx; return [x, H(x, z), z]; };
+      for (let j = 0; j < ts.length - 1; j++) { const mid = (ts[j] + ts[j + 1]) / 2; if (L.spans.some(sp => sp[0] < mid && sp[1] > mid)) cordAt.push([at(ts[j]), at(ts[j + 1])]); }
+    }
+    const stones = new THREE.InstancedMesh(stoneG2, kerbM, stoneAt.length), cords = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.022, 0.022), cordM, Math.max(1, cordAt.length));
+    stoneAt.forEach(([q, ry], j) => { mt.makeRotationY(ry).setPosition(q[0], q[1] + 0.16, q[2]); stones.setMatrixAt(j, mt); });
+    cordAt.forEach(([q, r], j) => {
+      const dx = r[0] - q[0], dy = r[1] - q[1], dz = r[2] - q[2], len = Math.hypot(dx, dy, dz) || 1;
+      q4.setFromUnitVectors(v3.set(1, 0, 0), sc.set(dx / len, dy / len, dz / len));
+      mt.compose(v3.set((q[0] + r[0]) / 2, (q[1] + r[1]) / 2 + 0.3, (q[2] + r[2]) / 2), q4, sc.set(len, 1, 1)); cords.setMatrixAt(j, mt);
+    });
+    cords.count = cordAt.length;
     const bg = new THREE.BufferGeometry();
     bg.setAttribute('position', new THREE.Float32BufferAttribute(bp, 3)); bg.setAttribute('normal', new THREE.Float32BufferAttribute(bn, 3)); bg.setAttribute('uv', new THREE.Float32BufferAttribute(bu, 2));
     const boards = new THREE.Mesh(bg, boardM); boards.receiveShadow = true;
     for (const im of [stones, cords, posts]) { im.instanceMatrix.needsUpdate = true; if (im.computeBoundingSphere) im.computeBoundingSphere(); im.receiveShadow = true; }
     posts.castShadow = true;
     group.add(stones, cords, posts, boards);
-    stats.instances += N * 9; stats.draws += 4;
-    stats.tris += N * 4 * (stoneG2.attributes.position.count / 3 || 0) + N * 4 * 12 + N * (posts.geometry.attributes.position.count / 3 || 0) + N * 4;
+    stats.instances += stoneAt.length + cordAt.length + N; stats.draws += 4;
+    stats.tris += stoneAt.length * (stoneG2.attributes.position.count / 3 || 0) + cordAt.length * 12 + N * (posts.geometry.attributes.position.count / 3 || 0) + N * 4;
   }
 
   // -- the sectors: near and far as one LOD each; the wall's stone knows how high over its foot each point is

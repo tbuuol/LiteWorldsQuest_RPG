@@ -16,7 +16,8 @@ import { createMirror } from './mirror.js';
 import { createLightPool } from './lightpool.js';
 import { createBudget } from './budget.js';
 import { GROUND_REACH } from './ground.js';
-import { loadPlaces, collide } from './places.js';
+import { loadPlaces, collide, SIGHT_MAIN } from './places.js';
+import { updateSeen } from './seen.js';
 import { createSky } from './sky.js';
 import { createPlayer } from './player.js';
 import { createRemotes } from './remotes.js';
@@ -34,6 +35,7 @@ import { createDummies, createFloats, createPulses } from './fight.js';
 import { createVeins } from './veins.js';
 import { createGather } from './gather.js';
 import { createLand } from './land.js';
+import { createShowcase } from './showcase.js';
 import { createCraft } from './craft.js';
 import { createGrade } from './grade.js';
 import { underground } from './cave.js';   // cave.js
@@ -107,6 +109,7 @@ async function start() {
   }
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(70, (VW() / VH()) || 1, 0.1, 3000);
+  camera.layers.enable(SIGHT_MAIN);   // what is too small for the water's mirror, but not yet for the picture (places.js)
   const lightPool = createLightPool(scene);   // the few real point lights for all the world's lights (lightpool.js): first, so their number never changes
 
   if (Q.has('time')) setClock({ hour: Number(Q.get('time')) });
@@ -125,7 +128,8 @@ async function start() {
   const qStart = { start: TOUCH ? 0 : 2, forced: Q.has('q') ? Number(Q.get('q')) : null };   // phones and tablets: light, no shadows
   const flora = await loadFlora(CONTENT, ground, scene, renderer, say, { small: firstLevel(qStart) <= 1 });
   const far = createFar(ground, flora, scene);   // the land beyond the ground tiles, out to the horizon
-  sky.onShadowPass(() => flora.shadowPass(true));   // the trees' shadow throwers: in the shadow picture only
+  let placesShade = null;   // the places' joined shadow throwers (once the places stand)
+  sky.onShadowPass(() => { flora.shadowPass(true); if (placesShade) placesShade(true); });   // the trees' and the places' shadow throwers: in the shadow picture only
   setCanopy(flora.canopy, flora.canopyExtent);   // the crowns' shade on the forest floor (mood.js)
   const grass = createGrass(ground, scene);
   const clutter = await loadClutter(CONTENT, ground, scene, say, flora);
@@ -142,6 +146,7 @@ async function start() {
   const rain = createRain(scene, renderer);
   const audio = createAudio();
   const places = await loadPlaces(CONTENT, ground, scene, say);
+  placesShade = on => places.shadowPass(on);
   lightPool.adopt();   // the places' lights become sources the pool moves to (every point light is made by the places, at once)
   const dummies = createDummies(scene, places.dummies);   // the practice dummies (fight.js)
   // what one can gather from: veins of ore (veins.js; solids like the place's), and with them trees and plants (gather.js)
@@ -174,6 +179,7 @@ async function start() {
   const land = createLand(floraMeta.solid, flora, clutter, ground);   // trunks, rocks and logs stand in one's way (land.js)
   const remotes = createRemotes(scene, camera, $('#hud'), CONTENT, ground, places);
   const things = createThings(scene);   // what lies where someone set it down (the house says)
+  const showcase = createShowcase(scene, ground, CONTENT);   // the man and the boar made wholly from code, on the road north of Blockshire
   things.onHand((kind, x, z, put) => remotes.handover(kind, x, z, put));
   remotes.people(places.npcs);   // the villagers as their places describe them
   remotes.onCrank(a => places.crank(a));
@@ -604,6 +610,7 @@ async function start() {
     things.update(dt);   // before the people: whose hands let go this moment hides its piece in this same picture
     remotes.update(now, dt);
     dummies.update(dt); floats.update(dt); pulses.update(dt); veins.update(now);
+    showcase.update(dt, camera.position);
     bar.tick(now);
     if (working) { const k = (now - working.from) / working.dur; if (k >= 1) { working = null; workEl.style.display = 'none'; } else workEl.style.setProperty('--k', k); }
     player.setPace(myLook ? own.pace : 1);   // (the house: one who has not chosen a look goes at pace 1)
@@ -662,12 +669,13 @@ async function start() {
       remotes.each(o => { const w = s.weight(o.position.x, o.position.y, o.position.z); if (w > 0) carried.push([s, s.carry(o, w)]); });
     }
     lightPool.update(camera.position);   // after the places set their lights, before both pictures
+    camera.updateMatrixWorld(); updateSeen(camera);   // what throws a shadow: only what is near the view (seen.js)
     mirror.render();   // the water's picture of the world, before the world itself
     grade.render();
     for (const [s, k] of carried) s.restore(k);
     carried.length = 0;
     budget.end();
-    flora.shadowPass(false);   // the shadow throwers leave again: they are no part of the picture
+    flora.shadowPass(false); places.shadowPass(false);   // the shadow throwers leave again: they are no part of the picture
     if (film) return;
     quality.frame(now, pending > 6);
     if (now - statAt > 500) {
@@ -737,7 +745,7 @@ async function start() {
       frame(10000 + t * 1000, film);
       if (gdx) {   // test: the grass grid's centre moved, the camera not (stable grass must look the same)
         grass.update(x + gdx, z, t);
-        grade.render(); flora.shadowPass(false);
+        grade.render(); flora.shadowPass(false); places.shadowPass(false);
       }
       if (world && world.caption !== false) return filmCaption(world, q);
       return renderer.domElement.toDataURL('image/jpeg', q);

@@ -376,6 +376,11 @@ function clips(base, hips) {
   return clipsFor.get(key);
 }
 
+/** the game's clips fitted to a body whose hips rest at `hips` (for bodies not made by this kit: bench/human) */
+export const kitClips = (base, hips) => clips(base, hips);
+/** how much a seated body of this scale and these hips is lifted to sit on the seat, not in it (as buildPerson reckons it; after its clips are loaded) */
+export const seatUpFor = (scale, hips) => libHips ? SEAT_H * (1 - scale * hips.length() / libHips) : 0;
+
 /**
  * A clip that loops without a jolt: one whose last key is not its first again (the library's jog ends a frame short:
  * the hips would jump 2 cm at every turn of the loop, and the own eyes with them) gets one more key, a frame later,

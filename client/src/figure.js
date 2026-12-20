@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { buildPerson, kitCatalogue, diceLook, lookForNpc, checkLook } from './kit.js';
+import { codePerson } from './people.js';
 
 /**
  * speed (m/s) at which each clip's feet keep pace with the ground, for the standard body (1.75 m tall, its hips
@@ -42,10 +43,20 @@ export async function recipeFor(base, m, npc = null) {
   return (m.look && checkLook(cat, m.look)) || diceLook(cat, m.id);
 }
 
-/** a person ready for createBody(), or null if it could not be made */
-export async function personFor(base, m, npc = null) {
+/**
+ * a person ready for createBody(), or null if it could not be made; code: built wholly from code (people.js: the
+ * villagers and the players), the kit only if that fails; lod: a stage of detail that stays (the own body)
+ */
+export async function personFor(base, m, npc = null, code = false, { lod = null } = {}) {
   try {
     const look = await recipeFor(base, m, npc);
+    if (code) {
+      try {
+        const p = await codePerson(base, look, { player: !npc, lod });
+        // (a player goes as fast as the house reckons for its look: by the height the house knows)
+        return npc ? p : { ...p, tall: await tallFor(base, look) };
+      } catch (e) { console.warn('code person', m.id, e); }
+    }
     return { ...await buildPerson(base, look), tall: await tallFor(base, look) };
   } catch (e) {
     console.warn('person', m.id, e);
@@ -173,10 +184,17 @@ export function makeTool(kind) {
     for (const [y, r] of [[-0.18, 0.131], [-0.32, 0.118]]) add(new THREE.TorusGeometry(r, 0.006, 4, 16), iron, 0, y, 0).rotation.x = Math.PI / 2;
   } else if (kind === 'wood') {
     // an armful of split logs across the body: three side by side, one on top; the origin is the middle one's middle
-    const bark = TOOL_MAT.bark ||= new THREE.MeshStandardMaterial({ color: 0x5a4532, roughness: 1 });
-    const cut = TOOL_MAT.cut ||= new THREE.MeshStandardMaterial({ color: 0xc9a777, roughness: 0.9 });
+    // bark round the side, the cut wood on the ends: one material, the colour in the vertices (one draw a log, not three)
+    const logMat = TOOL_MAT.log ||= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+    const barkC = new THREE.Color(0x5a4532), cutC = new THREE.Color(0xc9a777);
+    const logGeo = (r, len) => {
+      const g = new THREE.CylinderGeometry(r, r * 0.94, len, 7), n = g.attributes.position.count, col = new Float32Array(n * 3);
+      for (const gr of g.groups) for (let k = gr.start; k < gr.start + gr.count; k++) { const v = g.index.getX(k), c = gr.materialIndex === 0 ? barkC : cutC; col[v * 3] = c.r; col[v * 3 + 1] = c.g; col[v * 3 + 2] = c.b; }
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.clearGroups();
+      return g;
+    };
     for (const [y, z, len, r, sh, tw] of [[0, -0.095, 0.54, 0.044, 0.02, 0.05], [0, 0, 0.5, 0.045, -0.02, -0.04], [0, 0.095, 0.56, 0.043, 0.01, 0.03], [0.078, -0.047, 0.48, 0.042, -0.01, -0.06]]) {
-      const log = add(new THREE.CylinderGeometry(r, r * 0.94, len, 7), [bark, cut, cut], sh, y, z);
+      const log = add(logGeo(r, len), logMat, sh, y, z);
       log.rotation.set(0, tw, Math.PI / 2);
     }
   } else if (kind === 'basket') {

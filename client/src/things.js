@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import { makeTool, BAIL, LOG_R } from './figure.js';
+import { shadowWhereSeen } from './seen.js';
 
 const DELAY = 120;                            // as remotes.js
 const RADIUS = { wood: 0.32, bucket: 0.17 }, BODY = 0.32;   // a thing's circle; the player's (as places.js collide)
@@ -78,6 +79,7 @@ export function createThings(scene) {
       t = { id: m.id, kind, n: 0, group: new THREE.Group(), parts: [] };
       if (kind === 'wood') t.group.add(stakes());
       scene.add(t.group); all.set(m.id, t);
+      shadowWhereSeen(t.group, null, 1.5);   // seen.js: a pile behind the camera throws no shadow
     }
     t.x = m.x; t.y = m.y; t.z = m.z; t.yaw = m.yaw || 0;
     t.group.position.set(m.x, m.y, m.z); t.group.rotation.y = t.yaw;

@@ -7,6 +7,7 @@
 
 import * as THREE from 'three';
 import { personFor, createBody } from './figure.js';
+import { CODE_PEOPLE } from './people.js';
 
 const EYES_UP = 0.075, EYES_FWD = 0.11;   // the eyes from the head bone's root: up, and forward along the look
 const SWAY = 2.5;                         // how quickly the camera follows the head fore, aft and sideways (1/s)
@@ -21,9 +22,12 @@ function headless(mesh) {
   if (!si || !sw) return;
   const head = new Float32Array(si.count);
   let any = false;
+  // (hair grown from code hangs on more bones than the head: none of it is drawn from inside, long as it may be)
+  const whole = mesh.name === 'hair';
   for (let i = 0; i < si.count; i++) {
     let w = 0;
     for (let k = 0; k < 4; k++) if (bones[si.getComponent(i, k)]?.name === 'Head') w += sw.getComponent(i, k);
+    if (whole) w = 1;
     head[i] = w; if (w > 0.35) any = true;
   }
   if (!any) return;
@@ -31,6 +35,7 @@ function headless(mesh) {
   geo.setAttribute('fpHead', new THREE.BufferAttribute(head, 1));
   mesh.geometry = geo;
   const mat = mesh.material.clone();
+  mat.userData = mesh.material.userData;   // (a person's own values for its shader live there: the very same, not a copy)
   const prev = mesh.material.onBeforeCompile, prevKey = mesh.material.customProgramCacheKey?.() || '';
   mat.onBeforeCompile = (sh, r) => {
     prev?.call(mat, sh, r);
@@ -69,7 +74,8 @@ export function createSelf(scene, contentBase, camera = null) {
       const key = JSON.stringify([id, look]);
       if (key === want || !contentBase) return;
       want = key;
-      loading = personFor(contentBase, { id, look }).then(g => {
+      // (the own body is always seen from near: its finest stage, and that stays)
+      loading = personFor(contentBase, { id, look }, null, CODE_PEOPLE, { lod: 0 }).then(g => {
         if (!g || want !== key) return;
         if (body) scene.remove(body.obj);
         body = createBody(g, { yawBase: Math.PI, own: true, fp: true, faceLook: true, arms: true });
