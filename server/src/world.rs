@@ -52,6 +52,12 @@ const ROOM: f32 = 0.5;
 /// at most this many messages a second from one connection
 const RATE: u32 = 60;
 const SAVE_EVERY: Duration = Duration::from_secs(30);
+/// Security fix 2026-12-21 (A-L02, user: 30 min): one who sends nothing at all for this long gives the place free
+const IDLE: Duration = Duration::from_secs(30 * 60);
+/// (A-L03, user) chat: one line a second, up to this many in a row; more are dropped
+const SAY_BURST: f32 = 5.0;
+/// (A-L03) doors and candles are written at most this often (what everyone sees changes at once)
+const DOORS_EVERY: Duration = Duration::from_secs(1);
 /// how close a player must stand to talk to a villager (metres)
 const TALK: f32 = 4.0;
 /// how long a villager stays with someone who spoke to it (seconds)
@@ -105,6 +111,11 @@ struct Player {
     rate_n: u32,
     rate_at: Instant,
     saved_at: Instant,
+    /// (A-L02) the last message of any kind from this player
+    heard_at: Instant,
+    /// (A-L03) chat lines it may still say now, and when that was counted
+    say_left: f32,
+    say_at: Instant,
     /// the next line each villager will say to this player
     talked: HashMap<u32, usize>,
     /// how this player looks (a checked recipe), once chosen
@@ -282,6 +293,11 @@ pub struct World {
     dots: Vec<spells::Dot>,
     /// the lands by name and where one who fell wakes (zones.rs); none: no names, everyone wakes in the hall
     lands: Option<crate::zones::Lands>,
+    /// (A-L03) doors or candles changed since they were last written, and when that was
+    doors_dirty: bool,
+    doors_saved_at: Instant,
+    /// (A-L02) IDLE; shorter in tests
+    idle: Duration,
 }
 
 fn cell_of(x: f32, z: f32) -> (i32, i32) {
@@ -322,6 +338,9 @@ impl World {
             runes: None,
             dots: Vec::new(),
             lands: None,
+            doors_dirty: false,
+            doors_saved_at: Instant::now(),
+            idle: IDLE,
         };
         w.replay_things();
         w
@@ -402,7 +421,7 @@ impl World {
         }
     }
 
-    pub async fn run(mut self, mut rx: mpsc::UnboundedReceiver<Event>) {
+    pub async fn run(mut self, mut rx: mpsc::Receiver<Event>) {
         let mut every = tokio::time::interval(Duration::from_millis(1000 / HZ as u64));
         every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -416,6 +435,9 @@ impl World {
         }
         for p in self.players.values() {
             self.store.save(&p.key, &p.tag, p.saved());
+        }
+        if self.doors_dirty {
+            self.store.save_doors(&self.places.kept_states());
         }
         self.store.flush();
     }
@@ -557,7 +579,7 @@ impl World {
                     let Some(p) = self.players.get(&conn) else { return };
                     let (x, z) = (p.pos[0], p.pos[2]);
                     if let Some(on) = self.places.toggle_switch(&id, x, z) {
-                        self.store.save_doors(&self.places.kept_states());
+                        self.doors_dirty = true;
                         let msg = json!({"t": "switch", "id": id, "on": on});
                         for q in self.players.values() {
                             q.send_text(msg.clone());
@@ -565,7 +587,7 @@ impl World {
                         return;
                     }
                     if let Some(open) = self.places.toggle_door(&id, x, z) {
-                        self.store.save_doors(&self.places.kept_states());
+                        self.doors_dirty = true;
                         let msg = json!({"t": "door", "id": id, "open": open});
                         for q in self.players.values() {
                             q.send_text(msg.clone());
@@ -594,7 +616,15 @@ impl World {
                     if text.trim().is_empty() {
                         return;
                     }
-                    let Some(p) = self.players.get(&conn) else { return };
+                    let Some(p) = self.players.get_mut(&conn) else { return };
+                    // (A-L03) one line a second, up to SAY_BURST in a row; a line over that is dropped
+                    p.say_left = (p.say_left + p.say_at.elapsed().as_secs_f32()).min(SAY_BURST);
+                    p.say_at = Instant::now();
+                    if p.say_left < 1.0 {
+                        return;
+                    }
+                    p.say_left -= 1.0;
+                    let p = &self.players[&conn];
                     let (from, at) = (p.tag.clone(), p.pos);
                     let msg = json!({"t": "say", "from": from, "text": text});
                     for q in self.players.values() {
@@ -614,6 +644,7 @@ impl World {
             p.rate_n = 0;
         }
         p.rate_n += 1;
+        p.heard_at = Instant::now();
         if p.rate_n > RATE {
             let _ = p.out.send(Out::Close("too many messages".into()));
             return false;
@@ -672,6 +703,9 @@ impl World {
             rate_n: 0,
             rate_at: now,
             saved_at: now,
+            heard_at: now,
+            say_left: SAY_BURST,
+            say_at: now,
             talked: HashMap::new(),
             look,
             book,
@@ -977,7 +1011,8 @@ impl World {
         if first {
             p.send_text(json!({"t": "rec", "rec": self.rules.view(&p.book)}));
         }
-        self.store.save(&key, &tag, saved);
+        // (A-L03) not written here any more: the player's regular save (SAVE_EVERY) and leaving write it
+        let _ = (key, tag, saved);
         let msg = json!({"t": "look", "id": id, "look": look});
         for q in self.players.values() {
             if q.known.contains(&id) {
@@ -1393,7 +1428,7 @@ impl World {
             }
         }
         if !opened.is_empty() || !shut.is_empty() {
-            self.store.save_doors(&self.places.kept_states());
+            self.doors_dirty = true;
             for (id, open) in opened.into_iter().map(|i| (i, true)).chain(shut.into_iter().map(|i| (i, false))) {
                 let msg = json!({"t": "door", "id": id, "open": open});
                 for q in self.players.values() {
@@ -1532,6 +1567,21 @@ impl World {
                 self.npc_changed.insert(n.id);
             }
         }
+        // (A-L03) doors and candles: written at most every DOORS_EVERY
+        if self.doors_dirty && self.doors_saved_at.elapsed() >= DOORS_EVERY {
+            self.doors_dirty = false;
+            self.doors_saved_at = Instant::now();
+            self.store.save_doors(&self.places.kept_states());
+        }
+        // (A-L02) one who sent nothing for IDLE gives the place free
+        let limit = self.idle;
+        let idle: Vec<u64> = self.players.values().filter(|p| p.heard_at.elapsed() >= limit).map(|p| p.conn).collect();
+        for c in idle {
+            if let Some(p) = self.players.get(&c) {
+                let _ = p.out.send(Out::Close("away too long".into()));
+            }
+            self.leave(c);
+        }
         for p in self.players.values_mut() {
             p.changed = false;
             if p.saved_at.elapsed() >= SAVE_EVERY {
@@ -1621,6 +1671,46 @@ mod tests {
 
     fn send(w: &mut World, conn: u64, v: Value) {
         w.event(Event::Text { conn, data: v.to_string() });
+    }
+
+    /// A-L03: chat is one line a second, up to SAY_BURST in a row; lines over that reach nobody
+    #[test]
+    fn chat_has_its_own_limit() {
+        let mut w = world(PLACE, 9.9);
+        let mut a = join(&mut w, 1, "a");
+        let mut b = join(&mut w, 2, "b");
+        texts(&mut a);
+        texts(&mut b);
+        for i in 0..8 {
+            send(&mut w, 1, json!({"t": "say", "text": format!("line {i}")}));
+        }
+        let heard = texts(&mut b).iter().filter(|m| m["t"] == "say").count();
+        assert_eq!(heard, SAY_BURST as usize, "five lines get through, three are dropped");
+        // a second later one more may be said
+        w.players.get_mut(&1).unwrap().say_at -= Duration::from_secs(1);
+        send(&mut w, 1, json!({"t": "say", "text": "later"}));
+        assert!(texts(&mut b).iter().any(|m| m["t"] == "say" && m["text"] == "later"));
+    }
+
+    /// A-L02: one who sends nothing for IDLE is told so and leaves; one who sends something stays
+    #[test]
+    fn an_idle_player_gives_the_place_free() {
+        let mut w = world(PLACE, 9.9);
+        let mut a = join(&mut w, 1, "a");
+        let _b = join(&mut w, 2, "b");
+        w.idle = Duration::from_millis(200);
+        std::thread::sleep(Duration::from_millis(250));
+        send(&mut w, 2, json!({"t": "say", "text": "still here"}));
+        w.step();
+        assert!(!w.players.contains_key(&1), "the idle one is gone");
+        assert!(w.players.contains_key(&2), "the one who spoke stays");
+        let mut closed = false;
+        while let Ok(o) = a.try_recv() {
+            if let Out::Close(why) = o {
+                closed = why == "away too long";
+            }
+        }
+        assert!(closed);
     }
 
     fn steps(w: &mut World, n: u32) {
